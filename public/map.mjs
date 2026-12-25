@@ -613,11 +613,17 @@ export function map(canvas,get,select){
      pen.box(ax,ay,34.4,62,8.5,2.6,season===3?'#e8eef0':'#324a42')
      pen.box(ax,ay+2.8,28.5,38,0.6,5.2,'#fff3d4')
     }
-    // 远山与环城丘陵：让 3D 世界视野显得更加辽阔有层次。
-    const hillCol=season===3?['#8c9ea8','#dfe8ee']:season===2?['#7c7d5c','#b58a4f']:['#557d4d','#769e5d']
-    for(const [hx,hy,rx,ry,rz] of [[-520,-520,240,140,120],[-120,-580,260,150,155],[320,-560,280,145,140],[860,-570,290,155,165],[1380,-530,270,150,130],[1720,-220,200,220,115],[-720,40,180,240,105]]){
-     pen.ball(hx,hy,0,rx,ry,rz,hillCol[0])
-     pen.ball(hx,hy,rz*.28,rx*.58,ry*.58,rz*.68,hillCol[1])
+    // 棱角分明的立体多面山峰（替换原本像圆蛋的椭圆球体）。
+    const hillPal=season===3?['#6a7b85','#9aaab5','#eef4f7']:season===2?['#6b6452','#9c7c4c','#d4cbbd']:['#4d6b47','#6d8f56','#cfd9d4']
+    const peak=(hx,hy,rx,ry,h)=>{
+     const a=[hx-rx,hy+ry*0.3,0],b=[hx+rx,hy+ry*0.2,0],c=[hx+rx*0.15,hy-ry,0],d=[hx-rx*0.2,hy+ry,0],top=[hx,hy,h]
+     pen.tri(a,d,top,hillPal[0]);pen.tri(d,b,top,hillPal[1]);pen.tri(b,c,top,hillPal[1]);pen.tri(c,a,top,hillPal[0])
+     const s=0.34,st=[hx,hy,h+0.4]
+     const sa=[hx-rx*s,hy+ry*0.3*s,h*(1-s)],sb=[hx+rx*s,hy+ry*0.2*s,h*(1-s)],sc=[hx+rx*0.15*s,hy-ry*s,h*(1-s)],sd=[hx-rx*0.2*s,hy+ry*s,h*(1-s)]
+     pen.tri(sa,sd,st,hillPal[2]);pen.tri(sd,sb,st,hillPal[2]);pen.tri(sb,sc,st,hillPal[2]);pen.tri(sc,sa,st,hillPal[2])
+    }
+    for(const [hx,hy,rx,ry,h] of [[-540,-540,220,160,150],[-140,-590,240,170,195],[290,-570,260,160,175],[810,-580,270,180,210],[1350,-540,240,165,165],[1740,-210,210,220,145],[-740,40,190,240,130]]){
+     peak(hx,hy,rx,ry,h)
     }
     // 路边 3D 垃圾桶 + 镇郊 3D 垃圾站（环卫回收中心）
     for(const bid of w.sanitation?.bins||[]){
@@ -645,11 +651,21 @@ export function map(canvas,get,select){
     pen.box(hx,hy+12,0.6,360,2.2,0.5,'#a3abb0')
     pen.box(hx,hy-28,14,120,28,28,'#e5eaee')
     pen.box(hx,hy-28,29,128,34,3,'#3e6385')
+    // 精确检测道路线段距离，彻底禁止任何 3D 树木长在马路、人行道或十字路口里。
+    const nearRoad=(tx,ty)=>{
+     for(const rd of roads)for(let i=1;i<rd.length;i++){
+      const ax=rd[i-1].x,ay=rd[i-1].y,bx=rd[i].x,by=rd[i].y
+      const vx=bx-ax,vy=by-ay,len2=vx*vx+vy*vy||1
+      const tProj=Math.max(0,Math.min(1,((tx-ax)*vx+(ty-ay)*vy)/len2))
+      if(Math.hypot(tx-(ax+vx*tProj),ty-(ay+vy*tProj))<48)return true
+     }
+     return false
+    }
     let ts=131
     const tr=n=>{ts=(ts*16807)%2147483647;return Math.floor(ts/2147483647*n)}
     for(let x=-740;x<1900;x+=88)for(let y=-660;y<1560;y+=88){
      const tx=x+tr(50)-25,ty=y+tr(50)-25
-     if(Math.abs(tx-740)<62||B.some(b=>Math.abs(tx-b.x)<72&&ty>b.y-58&&ty<b.road.y+42))continue
+     if(Math.abs(tx-740)<62||nearRoad(tx,ty)||B.some(b=>Math.abs(tx-b.x)<72&&ty>b.y-58&&ty<b.road.y+42))continue
      if(tr(4)===0)continue
      const s=0.8+tr(55)/100
      if(tr(3)===0){
@@ -831,16 +847,20 @@ export function map(canvas,get,select){
      pen.box(l.x+29,l.y,.2,1.2,28,.2,'#f7e29a')
      pen.box(l.x,l.y-29,.2,28,1.2,.2,'#f7e29a')
      pen.box(l.x,l.y+29,.2,28,1.2,.2,'#f7e29a')
-     // 横向（东西向）信号灯杆：左下角，双灯头红绿分明
+     // 横向（东西向）信号灯杆：左下角，双面红绿灯在任意旋转视角下都清晰可见
      const hx=l.x-22,hy=l.y+21
-     pen.box(hx,hy,10,1.6,1.6,20,'#324343');pen.box(hx,hy,22,5.5,4.2,11,'#1e2b2d')
-     pen.ball(hx,hy+2.1,24.5,1.8,1.1,1.8,hg?'#3f2422':'#ff4d3d')
-     pen.ball(hx,hy+2.1,19.5,1.8,1.1,1.8,hg?'#4aff80':'#1d3826')
-     // 纵向（南北向）信号灯杆：右上角，显示相反通行状态
+     pen.box(hx,hy,10,1.6,1.6,20,'#324343');pen.box(hx,hy,22,5.6,4.6,11.5,'#1e2b2d')
+     for(const dy of [-2.2,2.2]){
+      pen.ball(hx,hy+dy,24.8,1.9,1.0,1.9,hg?'#3f2422':'#ff4d3d')
+      pen.ball(hx,hy+dy,19.2,1.9,1.0,1.9,hg?'#4aff80':'#1d3826')
+     }
+     // 纵向（南北向）信号灯杆：右上角，双面红绿灯显示相反通行状态
      const vx=l.x+22,vy=l.y-21
-     pen.box(vx,vy,10,1.6,1.6,20,'#324343');pen.box(vx,vy,22,4.2,5.5,11,'#1e2b2d')
-     pen.ball(vx-2.1,vy,24.5,1.1,1.8,1.8,hg?'#ff4d3d':'#3f2422')
-     pen.ball(vx-2.1,vy,19.5,1.1,1.8,1.8,hg?'#1d3826':'#4aff80')
+     pen.box(vx,vy,10,1.6,1.6,20,'#324343');pen.box(vx,vy,22,4.6,5.6,11.5,'#1e2b2d')
+     for(const dx of [-2.2,2.2]){
+      pen.ball(vx+dx,vy,24.8,1.0,1.9,1.9,hg?'#ff4d3d':'#3f2422')
+      pen.ball(vx+dx,vy,19.2,1.0,1.9,1.9,hg?'#1d3826':'#4aff80')
+     }
     }
     for(let [i,obj] of [...w.cars,v,w.car].entries()){
      let type=obj===v?'ambulance':obj===w.car?'police':'auto'
@@ -858,15 +878,15 @@ export function map(canvas,get,select){
       if(obj.wait)for(const s of [-4,4])pen.ball(lx-cYaw*15-sYaw*s,ly-sYaw*15+cYaw*s,4.2,1.6,1.6,1.2,'#ff3b30')
      }
     }
-    // 夜晚路口暖黄路灯（按区域精准断电熄灭）
+    // 夜晚路口暖黄路灯（移除在无透明混合 WebGL 下会变成实心黄八边形的地面假光晕）
     const outageZone=w.grid?.outage?.zone||null
     const zoneOfX=x=>x<east(650)?'west':x>east(1050)?'east':'core'
     for(let l of lights){
      if(!visible(l))continue
-     const sx=l.x+24,sy=l.y+24,down=outageZone===zoneOfX(l.x)
-     pen.rod(sx,sy,0.4,sx,sy,24,0.65,'#3c474a')
-     pen.ball(sx,sy,24.5,2.2,2.2,2.2,night&&!down?'#ffe28a':'#788285')
-     if(night&&!down)pen.ball(sx,sy,0.25,16,16,0.2,'#ffe9a8')
+     const sx=l.x+25,sy=l.y+25,down=outageZone===zoneOfX(l.x)
+     pen.box(sx,sy,1.2,2.6,2.6,2.4,'#525d61')
+     pen.rod(sx,sy,2.0,sx,sy,24,0.65,'#3c474a')
+     pen.ball(sx,sy,24.6,2.2,2.2,2.2,night&&!down?'#ffe28a':'#788285')
     }
     // 环卫垃圾车（转运垃圾往返垃圾站）
     if(w.sanitation?.truckActive){

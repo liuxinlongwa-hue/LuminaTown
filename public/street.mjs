@@ -22,8 +22,8 @@ function wheel(pen, x, y, a, lx, ly) {
 export function car(pen, x, y, angle, type, color, t) {
   const a = angle || 0, ti = (((color | 0) % 4) + 4) % 4;
   const kind = type === 'ambulance' || type === 'police' ? type : 'auto';
-  const base = kind === 'ambulance' ? '#f3f5f7' : CAR_COLORS[ti];
-  const stripe = kind === 'ambulance' ? CAR_ACCENT[ti] : kind === 'police' ? (ti === 3 ? '#2b4fa8' : '#eef0f4') : null;
+  const base = kind === 'ambulance' ? '#f3f5f7' : kind === 'police' ? '#eef3f8' : CAR_COLORS[ti];
+  const stripe = kind === 'ambulance' ? CAR_ACCENT[ti] : kind === 'police' ? '#204b87' : null;
   for (const lx of [9.5, -9.5]) for (const ly of [6.1, -6.1]) wheel(pen, x, y, a, lx, ly);
   place(pen, x, y, 4.7, 30, 12.8, 4.6, base, a);
   place(pen, x, y, 2.3, 29, 12.4, 0.7, '#2b3038', a);
