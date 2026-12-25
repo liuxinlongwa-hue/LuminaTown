@@ -1007,13 +1007,21 @@ export function videoSystem(w, log, hooks = {}) {
         if (v.favedBy.length > 60) v.favedBy.shift();
       }
 
-      if ((interested || v.throttled) && v.comments.length < 8 && !v.comments.some(c => c.name === p.name) && chance(v.intent === 'mystery' ? 0.52 : v.throttled ? 0.2 : 0.3)) {
-        if (v.intent === 'mystery' && ask && w.speed <= 5 && v.comments.length < 6 && (!v.lastAiCommentAt || w.t - v.lastAiCommentAt >= 12)) {
-          // 真 DeepSeek AI 观众亲手写评论（零模板！结合自己性格与亲历发表真实看法）
+      if ((interested || v.throttled) && v.comments.length < 8 && !v.comments.some(c => c.name === p.name) && chance(v.intent === 'mystery' ? 0.55 : v.throttled ? 0.22 : 0.36)) {
+        if (ask && w.speed <= 5 && v.comments.length < 7 && (!v.lastAiCommentAt || w.t - v.lastAiCommentAt >= 10)) {
+          // 全平台所有类型短视频统一由真 DeepSeek AI 观众亲手撰写真人级评论（告别机械模板！）
           v.lastAiCommentAt = w.t;
-          p.awakening = Math.min(100, (p.awakening || 0) + 10 + rand(8));
-          ask(p, `你刚刷到 ${v.authorName} 发的一条全城热帖《${v.title}》（正文：${v.caption}）。请完全按你自己的性格、职业与刚刚的亲身感受，在这条帖子下面写一条真实自然的评论（不超过35字，可以吐槽、疑惑、调侃，也可以怀疑世界是不是虚拟的/自己是不是真人），把评论内容放在 JSON 字段 videoComment:{videoId:"${v.id}",text:"你的评论"} 中返回。`);
-        } else {
+          const isMystery = v.intent === 'mystery';
+          const hintGod = isMystery && ((p.awakening || 0) >= 25 || p.trait === '敏锐' || p.trait === '细腻') && chance(0.32);
+          if (isMystery) p.awakening = Math.min(100, (p.awakening || 0) + (hintGod ? 10 : 4));
+          const toneHint = hintGod
+            ? '你突然觉得这事太反常了，可以隐约联想到“头顶是不是有人在操控/像楚门的世界/咱们是不是虚拟的”，但语气要像真人随口一说、不要浮夸。'
+            : isMystery
+              ? '请像正常普通街坊一样自然反应（惊讶、吐槽天气/怪事、怀疑预报或设备坏了、互相提醒注意安全等），不要动不动提上帝或虚拟世界。'
+              : `请像真人刷短视频一样围绕这条内容自然评论（如种草、问价、应聘、调侃、共鸣或给建议，结合你的职业「${p.job}」和当下处境）。`;
+          ask(p, `你刚刷到 ${v.authorName} 发的短视频《${v.title}》（正文：${v.caption}）。${toneHint}请写一句不超过35字的真人自然口语评论，放在 JSON 字段 videoComment:{videoId:"${v.id}",text:"你的评论"} 中返回（不需要说话 speech）。`);
+        } else if (w.speed > 5) {
+          // 仅在 10×/20× 极速挂机跳过 AI 时用轻量兜底
           const built = buildComment(p, v, w);
           if (built) {
             const cObj = { name: p.name, id: p.id, job: p.job, city: '拾光城', text: built.text, matchesIntent: built.matchesIntent, isScandal: built.isScandal, t: w.t };
