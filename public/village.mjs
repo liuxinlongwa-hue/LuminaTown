@@ -1,22 +1,22 @@
 const palette = {
-  grass: '#879870', shadow: '#6b7b5d', stone: '#c7bca6',
-  trim: '#eee0c7', wood: '#785943', soil: '#765747',
-  glass: '#77939a', lit: '#ffc77f', leaf: '#627e4c', tip: '#8a9f62',
+  grass: '#9ec07c', shadow: '#7b9868', stone: '#dfd8c8',
+  trim: '#f7f1e3', wood: '#87644b', soil: '#80614e',
+  glass: '#7ec0cc', lit: '#ffd787', leaf: '#75b060', tip: '#9fd07d',
 };
 const skipped = new Set([7]);
-const home = ['home', '#e6c5a4', '#a95d46'];
-const flats = ['flats', '#dcc5a9', '#7b7569'];
-const factory = ['factory', '#a59e8d', '#666e68'];
+const home = ['home', '#f4e6cf', '#c96f53'];
+const flats = ['flats', '#eee3cf', '#8c867c'];
+const factory = ['factory', '#d9d3c5', '#76827c'];
 
 const landmarks = {
-  0: ['market', '#e9d9ae', '#6b815d'], 1: ['clinic', '#ebdfcb', '#a95c56'],
-  2: ['school', '#dfb98b', '#98614d'], 3: ['restaurant', '#d8ab87', '#9e5443'],
-  6: factory, 8: ['bank', '#d0c2aa', '#76796e'],
-  9: ['police', '#c1c8c1', '#596d7a'], 42: ['bar', '#ae8779', '#694c55'],
-  44: ['library', '#c9a18a', '#786453'], 45: ['cafe', '#dbc0a5', '#668277'],
-  46: ['gym', '#c3bba8', '#566c68'], 47: ['inn', '#ddbb98', '#9c6c55'],
-  49: ['pet', '#dfc6ad', '#81718d'], 50: ['school', '#e2c59d', '#92614e'], 51: ['school', '#e2c59d', '#92614e'],
-  52: ['school', '#e2c59d', '#92614e'], 53: ['civic', '#e7d9bd', '#777e6d'], 54: ['civic', '#e7d9bd', '#777e6d'],
+  0: ['market', '#f5e7c4', '#6d9468'], 1: ['clinic', '#f7f4ec', '#d16258'],
+  2: ['school', '#f0d2a8', '#b86c54'], 3: ['restaurant', '#ecc39f', '#c2614d'],
+  6: factory, 8: ['bank', '#e8dfd0', '#7e867c'],
+  9: ['police', '#dce4e8', '#527394'], 42: ['bar', '#c49d90', '#7b5563'],
+  44: ['library', '#e0bea8', '#8a725d'], 45: ['cafe', '#f0dcc5', '#689184'],
+  46: ['gym', '#dcd6c6', '#5e7e7a'], 47: ['inn', '#f0d4b2', '#b57b60'],
+  49: ['pet', '#f0dcc7', '#9481a3'], 50: ['school', '#f0d7b2', '#b06d58'], 51: ['school', '#f0d7b2', '#b06d58'],
+  52: ['school', '#f0d7b2', '#b06d58'], 53: ['civic', '#f5ebd6', '#868f7c'], 54: ['civic', '#f5ebd6', '#868f7c'],
 };
 
 export function village(pen, B, night, season = 0) {
@@ -114,10 +114,10 @@ export function village(pen, B, night, season = 0) {
       continue;
     }
     const homeStyles = [
-      ['home', '#e6c5a4', '#a95d46'], // 普通小民房
-      ['home', '#b86a56', '#744036'], // 红砖房
-      ['home', '#f2ead9', '#4f6f7f'], // 小洋楼
-      ['flats', '#dcc5a9', '#7b7569'], // 多层公寓
+      ['home', '#f4e6cf', '#c96f53'], // 奶油陶土小屋
+      ['home', '#d88b74', '#8e5144'], // 暖红砖房
+      ['home', '#faf6ee', '#5b8291'], // 象牙白小洋楼
+      ['flats', '#eee3cf', '#8c867c'], // 暖沙色多层公寓
     ];
     const dynHome = ((id >= 12 && id <= 41) || (kind >= 0 && kind <= 2))
       ? (/桂花/.test(`${b.district ?? ''} ${b.name ?? ''}`) ? flats : homeStyles[id % homeStyles.length])
@@ -149,11 +149,11 @@ export function village(pen, B, night, season = 0) {
       rod([u, v, 0.4], [u + side * 0.6 * s, v, 11 * s], 1.35 * s, palette.wood);
       rod([u + side * 0.3 * s, v, 7.5 * s], [u - 4.2 * s, v + 1.6 * s, 14.5 * s], 0.85 * s, palette.wood);
       rod([u + side * 0.3 * s, v, 8.2 * s], [u + 4.4 * s, v - 1.8 * s, 15.2 * s], 0.85 * s, palette.wood);
-      const springCherry = season === 0 && (seed % 4 === 0);
+      const springCherry = season === 0 && (seed % 3 === 0);
       const autumnMaple = season === 2 && (seed % 3 === 0);
-      const c1 = springCherry ? '#d988a1' : season === 2 ? (autumnMaple ? '#b84b39' : '#c99338') : season === 3 ? '#5e766b' : '#3f6338';
-      const c2 = springCherry ? '#f0adc2' : season === 2 ? (autumnMaple ? '#d96645' : '#e0b048') : season === 3 ? '#89a198' : palette.leaf;
-      const c3 = springCherry ? '#f8cfe0' : season === 2 ? (autumnMaple ? '#eb8b5a' : '#f2cf66') : season === 3 ? '#e8f1f5' : palette.tip;
+      const c1 = springCherry ? '#e58ca8' : season === 2 ? (autumnMaple ? '#c95a44' : '#d6a042') : season === 3 ? '#6d877c' : '#58904e';
+      const c2 = springCherry ? '#f5b0c6' : season === 2 ? (autumnMaple ? '#e67652' : '#ebc058') : season === 3 ? '#98b0a7' : palette.leaf;
+      const c3 = springCherry ? '#ffd6e4' : season === 2 ? (autumnMaple ? '#f79c6a' : '#fae078') : season === 3 ? '#f0f6f8' : palette.tip;
       ball(u, v, 15.5 * s, 7.4 * s, 6.8 * s, 7.2 * s, c1);
       ball(u - 4.4 * s, v + 1.4 * s, 15.2 * s, 5.4 * s, 5.0 * s, 5.2 * s, c2);
       ball(u + 4.4 * s, v - 1.6 * s, 16.0 * s, 5.2 * s, 4.8 * s, 5.0 * s, c2);
@@ -283,37 +283,41 @@ export function village(pen, B, night, season = 0) {
           break;
         }
 
-        // 1) 现代玻璃幕墙摩天大厦 / 写字楼 / 创投中心（6–11 层随机高度 + 三色幕墙 + 停机坪/通讯塔/空中花园自由组合）
+        // 1) 现代青绿反光玻璃幕墙摩天大厦 / 写字楼 / 创投中心（6–11 层错落 + 斜切玻璃顶冠 + 空中花园）
         if (ik === 'office_tower' || /大厦|写字楼|创投|商业中心/.test(nm)) {
           const towerFloors = 5 + (h1 % 6); // 5~10 层错落天际线
           const towerH = 24 + towerFloors * 13;
-          const glassPal = [['#3d5a73', '#7bb8d6', '#b9c6d0'], ['#364d59', '#88c5cf', '#d2d8dc'], ['#544d47', '#c9b38f', '#e0d6c5']][h2 % 3];
-          box(0, 1, 11, 66, 50, 22, '#cbd4db'); // 挑高石材裙房
+          const glassPal = [['#568b94', '#8ed0d6', '#eef3f5'], ['#4d7b8c', '#8acbe0', '#f2f5f7'], ['#6c7f8c', '#b4d6e0', '#f4f0e8']][h2 % 3];
+          box(0, 1, 11, 66, 50, 22, '#ebe7de'); // 奶油石材挑高裙房
           box(0, 26.4, 10, 26, 2.2, 15, night ? '#ffe5a8' : glassPal[1]);
           box(0, 1, 22 + (towerH - 22) / 2, 54, 42, towerH - 22, glassPal[0]);
           for (let f = 0; f < towerFloors; f++) {
             const zf = 29 + f * 13;
             const lit = night && ((f + id) % 3 !== 0);
-            const colF = lit ? ((f + h1) % 2 ? '#ffe099' : '#bce6ff') : glassPal[1];
-            box(0, 22.3, zf, 48, 0.8, 7.4, colF);
-            box(0, -20.3, zf, 48, 0.8, 7.4, lit ? '#ffd480' : glassPal[1]);
-            box(-27.3, 1, zf, 0.8, 34, 7.4, colF);
-            box(27.3, 1, zf, 0.8, 34, 7.4, colF);
-            box(0, 1, zf - 5.2, 55.5, 43.5, 1.1, glassPal[2]);
+            const colF = lit ? ((f + h1) % 2 ? '#ffe4a3' : '#c8ecff') : glassPal[1];
+            box(0, 22.3, zf, 48, 0.8, 7.6, colF);
+            box(0, -20.3, zf, 48, 0.8, 7.6, lit ? '#ffd88a' : glassPal[1]);
+            box(-27.3, 1, zf, 0.8, 34, 7.6, colF);
+            box(27.3, 1, zf, 0.8, 34, 7.6, colF);
+            box(0, 1, zf - 5.2, 55.8, 43.8, 1.3, glassPal[2]);
           }
-          box(0, 1, towerH + 1.6, 56, 44, 3.2, '#2d4356');
+          box(0, 1, towerH + 1.6, 56, 44, 3.0, glassPal[2]);
           if (h3 % 3 === 0) {
-            ball(0, 1, towerH + 3.4, 13, 13, 0.4, '#5a6872'); // 屋顶停机坪
+            // 现代微缩建筑标志性斜切玻璃顶冠（Angled Crown）
+            quad([-26, -20, towerH + 3], [26, -20, towerH + 3], [26, 22, towerH + 3], [-26, 22, towerH + 17], glassPal[1]);
+            tri([-26, -20, towerH + 3], [-26, 22, towerH + 17], [-26, 22, towerH + 3], glassPal[2]);
+            tri([26, -20, towerH + 3], [-26, 22, towerH + 17], [26, 22, towerH + 3], glassPal[0]);
           } else if (h3 % 3 === 1) {
-            box(0, 1, towerH + 3.5, 42, 30, 0.8, '#5a9155'); // 空中屋顶花园
-            ball(-12, 6, towerH + 7, 5.5, 5.5, 4.5, '#68ad62');
-            ball(12, -5, towerH + 7, 5.0, 5.0, 4.2, '#7bc072');
+            box(0, 1, towerH + 3.5, 42, 30, 0.8, '#7ab562'); // 空中屋顶花园
+            ball(-12, 6, towerH + 7, 5.5, 5.5, 4.5, '#f5b0c6');
+            ball(12, -5, towerH + 7, 5.0, 5.0, 4.2, '#95cc76');
           } else {
-            box(-12, -6, towerH + 6, 18, 14, 8, '#455966'); // 玻璃退台顶阁
+            box(-10, -5, towerH + 6.5, 22, 16, 9, glassPal[1]); // 玻璃退台顶阁
+            box(-10, -5, towerH + 11.4, 24, 18, 1.2, glassPal[2]);
           }
-          rod([0, 1, towerH + 3], [0, 1, towerH + 24], 1.0, '#cfd9e0');
-          ball(0, 1, towerH + 25, 2.0, 2.0, 2.0, '#ff3b30');
-          box(0, 27, 21, 42, 7.2, 2.0, glassPal[0]);
+          rod([0, 1, towerH + 3], [0, 1, towerH + 22], 0.95, '#e8eef2');
+          ball(0, 1, towerH + 23, 1.8, 1.8, 1.8, '#ff4d45');
+          box(0, 27, 21, 42, 7.2, 2.0, glassPal[2]);
           break;
         }
 
@@ -347,18 +351,18 @@ export function village(pen, B, night, season = 0) {
           break;
         }
 
-        // 4) 娱乐夜生活（私人影院 / KTV / Livehouse / 剧本杀 / 电竞馆）：现代暗色退台 + 彩色霓虹灯箱 + 红毯/光带
+        // 4) 娱乐夜生活（私人影院 / KTV / Livehouse / 剧本杀 / 电竞馆）：浅灰/绛紫潮酷立面 + 明亮粉青霓虹边框
         if (['private_cinema', 'ktv', 'livehouse', 'script_kill', 'esports_hub'].includes(ik) || /影院|KTV|Livehouse|酒馆|剧本杀|电竞|娱乐/.test(nm)) {
-          const neonCols = [['#ff5ca8', '#52e0ff'], ['#a855f7', '#fbbf24'], ['#38bdf8', '#f43f5e'], ['#34d399', '#f472b6']][h1 % 4];
-          const bodyCol = ['#2c3342', '#342c3d', '#243540'][h2 % 3];
+          const neonCols = [['#ff6bb5', '#5ce6ff'], ['#b572ff', '#ffd257'], ['#54ccff', '#ff647f'], ['#4de3ad', '#ff7cc2']][h1 % 4];
+          const bodyCol = ['#464e63', '#524660', '#3d5161'][h2 % 3];
           const extraH = 42 + (h3 % 3) * 10;
           box(0, 1, extraH / 2, half * 2 + 4, 48, extraH, bodyCol);
           box(0, 1, extraH + 1.6, half * 2 + 8, 52, 2.8, neonCols[0]);
-          box(0, 27, 1.0, 26, 7.5, 2.0, ik === 'private_cinema' ? '#c44545' : '#3a4252'); // 迎宾台阶
-          box(0, 25.8, extraH - 9, 44, 1.6, 8.5, night ? neonCols[0] : '#4b5563'); // 霓虹大灯箱
-          box(0, 26.8, extraH - 9, 36, 0.6, 3.6, night ? '#fff8d6' : neonCols[1]);
-          for (const s of [-24, 24]) box(s, 25.4, extraH / 2, 1.4, 1.4, extraH - 4, night ? neonCols[1] : '#64748b'); // 竖向光带
-          if (h2 % 2 === 0) ball(0, 0, extraH + 7, 14, 12, 8, night ? neonCols[1] : '#4fa8c2');
+          box(0, 27, 1.0, 26, 7.5, 2.0, ik === 'private_cinema' ? '#d95757' : '#535e73'); // 迎宾台阶
+          box(0, 25.8, extraH - 9, 44, 1.6, 8.8, neonCols[0]); // 全天候明快霓虹灯箱
+          box(0, 26.8, extraH - 9, 36, 0.7, 3.8, night ? '#fff9db' : neonCols[1]);
+          for (const s of [-24, 24]) box(s, 25.4, extraH / 2, 1.5, 1.5, extraH - 4, neonCols[1]); // 竖向霓虹光带
+          if (h2 % 2 === 0) ball(0, 0, extraH + 7, 14, 12, 8, night ? neonCols[1] : '#76c7de');
           break;
         }
 

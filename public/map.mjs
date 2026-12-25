@@ -374,17 +374,21 @@ function ground(plots,night,w=null){
  const GX=-3200,GY=-2200,GW=7800,GH=5600
  let canvas=document.createElement('canvas');canvas.width=3900;canvas.height=2800;c=canvas.getContext('2d')
  c.scale(0.5,0.5);c.translate(-GX,-GY)
- r(GX,GY,GW,GH,depth?'#a7be79':'#a1cd69')
+ r(GX,GY,GW,GH,depth?'#a8c784':'#a1cd69')
  for(let i=0;i<18000;i++){
   let x=GX+random(GW),y=GY+random(GH)
-  r(x,y,4+random(10),4,i%2?'#91bf5b':'#b5d976')
-  if(i%8===0){r(x,y,4,5,'#6ca44d');r(x+5,y-3,4,6,'#7eae4b');r(x,y-3,5,5,i%3?'#fff2b5':'#fc9777')}
+  r(x,y,4+random(10),4,i%2?'#99bc72':'#b9d693')
+  if(i%8===0){r(x,y,4,5,'#82ad62');r(x+5,y-3,4,6,'#92bd6d');r(x,y-3,5,5,i%3?'#fff6d1':'#f7b2c4')}
  }
  for(let y=GY;y<GY+GH;y+=10){
-  // 仅保留穿城而过的拾光河，彻底移除左右割裂的旧岛屿蓝边，让四大片区草地浑然一体！
+  // 拾光河 + 两侧红砖滨河步道与浅石堤岸（河水色满足 WebGL 动态反光波纹着色器阈值）
   let x=740+Math.round(11*Math.sin(y/90)+5*Math.sin(y/32))
-  r(x-46,y,94,10,'#749e52');r(x-42,y,86,10,'#ecca82');r(x-38,y,78,10,'#66d5cc');r(x-33,y,68,10,'#4abace')
-  r(x-28+random(45),y,random(12)+3,4,'#99e4dc')
+  r(x-64,y,130,10,'#dcd4c2')
+  r(x-60,y,122,10,'#cf8d7e')
+  r(x-44,y,90,10,'#e8e2d3')
+  r(x-40,y,82,10,'#63bed1')
+  r(x-35,y,72,10,'#49a4c4')
+  r(x-28+random(45),y,random(12)+3,4,'#9ee4ec')
  }
  for(let x=-810;x<2010;x+=22)for(let y=-750;y<1670;y+=23){
   let tx=x+random(21),ty=y+random(19)
@@ -428,16 +432,16 @@ function ground(plots,night,w=null){
   }
  }
  const allRoads=[...roads,...extraConnectors]
- // 现代市政主干道 + 全部接驳支路：路缘石 + 浅灰人行道 + 深炭灰沥青 + 圆角平滑拐弯与自然融合路口 + 双向黄线与斑马线
+ // 现代微缩城市道路 + 全部接驳支路：柔和浅石路缘 + 奶油石材人行道 + 柔暖石板灰沥青 + 清晰双黄线与白虚线
  c.lineJoin=c.lineCap='round'
- for(let [width,color] of [[78,'#9ea3a1'],[72,'#cfd3ce'],[46,'#eef0ec'],[42,depth?'#3f464d':'#60666b']]){
+ for(let [width,color] of [[78,'#c6bfb0'],[72,'#e6e0d2'],[46,'#f7f4ec'],[42,depth?'#5c636c':'#687078']]){
   for(let road of allRoads){
    c.beginPath()
    for(let n of road)c.lineTo(n.x,n.y)
    c.strokeStyle=color;c.lineWidth=width;c.stroke()
   }
  }
- // 双向中心黄线与路口斑马线
+ // 双向中心黄线与白色虚线车道
  for(let road of allRoads)for(let [i,a] of road.entries()){
   if(!i)continue
   let b=road[i-1]
@@ -446,11 +450,11 @@ function ground(plots,night,w=null){
   const ux=(a.x-b.x)/len,uy=(a.y-b.y)/len,nx=-uy,ny=ux
   // 连续双黄中线
   for(const off of [-2.2,2.2]){
-   c.strokeStyle='rgba(235,196,88,0.82)';c.lineWidth=1.5
+   c.strokeStyle='rgba(244,209,104,0.88)';c.lineWidth=1.5
    c.beginPath();c.moveTo(b.x+ux*18+nx*off,b.y+uy*18+ny*off);c.lineTo(a.x-ux*18+nx*off,a.y-uy*18+ny*off);c.stroke()
   }
   // 白色车道虚线
-  c.strokeStyle='rgba(244,246,248,0.58)';c.lineWidth=1.4;c.setLineDash([12,14])
+  c.strokeStyle='rgba(252,250,245,0.72)';c.lineWidth=1.5;c.setLineDash([12,14])
   for(const laneOff of [-12,12]){
    c.beginPath();c.moveTo(b.x+ux*24+nx*laneOff,b.y+uy*24+ny*laneOff);c.lineTo(a.x-ux*24+nx*laneOff,a.y-uy*24+ny*laneOff);c.stroke()
   }
@@ -833,14 +837,14 @@ export function map(canvas,get,select){
       const p1=[a1+nx*hw,b1+ny*hw,z],p2=[a1-nx*hw,b1-ny*hw,z],p3=[a2-nx*hw,b2-ny*hw,z],p4=[a2+nx*hw,b2+ny*hw,z]
       pen.tri(p1,p2,p3,col);pen.tri(p1,p3,p4,col)
      }
-     strip(rw/2+11,0.08,'#9ea3a1')
-     strip(rw/2+8,0.12,'#cfd3ce')
-     strip(rw/2+1.2,0.16,'#eef0ec')
-     strip(rw/2,0.20,'#3f464d')
+     strip(rw/2+11,0.08,'#c6bfb0')
+     strip(rw/2+8,0.12,'#e6e0d2')
+     strip(rw/2+1.2,0.16,'#f7f4ec')
+     strip(rw/2,0.20,'#5c636c')
      // 双黄中心线
      for(const off of [-1.5,1.5]){
       const ox=nx*off,oy=ny*off
-      strip(0.65,0.26,'#ebc458',x1+ox,y1+oy,x2+ox,y2+oy)
+      strip(0.65,0.26,'#f4d168',x1+ox,y1+oy,x2+ox,y2+oy)
      }
      // 白色车道虚线
      if(rw>=26&&len>48){
@@ -848,7 +852,7 @@ export function map(canvas,get,select){
        const ox=nx*off,oy=ny*off
        for(let d=24;d<len-24;d+=34){
         const d2=Math.min(len-20,d+14)
-        strip(0.55,0.25,'#edf1f5',x1+ux*d+ox,y1+uy*d+oy,x1+ux*d2+ox,y1+uy*d2+oy)
+        strip(0.55,0.25,'#fcfaf5',x1+ux*d+ox,y1+uy*d+oy,x1+ux*d2+ox,y1+uy*d2+oy)
        }
       }
      }
@@ -918,9 +922,9 @@ export function map(canvas,get,select){
     }
     village(pen,B.filter(b=>b.id!==room&&(b.id<baseCount||w.plots[b.id-baseCount]?.open)),night,season)
     park(pen,B[7].x,B[7].y)
-    // 沿街与镇郊撒入更茂密的四季 3D 树木与 3D 小区牌楼。
-    const leafPal=[['#588542','#88b863','#e8a7b8'],['#3e6d37','#6e9851','#8db264'],['#b56b32','#d98e3a','#e8be55'],['#5e6d68','#9aa8a4','#e8eef0']][season]
-    const pinePal=[['#2d6146','#4d8e5c','#67ad72'],['#25573e','#387249','#4f8e57'],['#395740','#5e7344','#8d8848'],['#3d524e','#708782','#eef4f6']][season]
+    // 沿街与镇郊撒入更茂密的四季 3D 树木与 3D 小区牌楼（春季柔粉樱花 + 奶油抹茶绿）
+    const leafPal=[['#629956','#87bf6b','#f5afc4'],['#528a49','#7bb562','#a2cf7e'],['#c87b40','#e3a04c','#f2cb68'],['#6e7f79','#a4b3ae','#eef3f5']][season]
+    const pinePal=[['#3c7354','#5ca16b','#7bc282'],['#35694c','#4d8a5b','#6ba86e'],['#49694f','#6e8554','#9ea05a'],['#4b615d','#7d948f','#f0f5f7']][season]
     // 3D 小区牌楼：改为垂直于东西向道路（沿南北 ay ± 44 横跨马路两侧人行道外沿），绝不再顺着双黄线插在马路中央！
     for(const [ax,ay,col] of [[east(110),south(244),'#3f7363'],[east(327),south(735),'#8a5a3a']]){
      for(const s of [-1,1]){
@@ -931,24 +935,53 @@ export function map(canvas,get,select){
      pen.box(ax,ay,36.4,8.8,104,2.6,season===3?'#e8eef0':'#324a42')
      pen.box(ax+2.9,ay,30.5,0.6,58,5.2,'#fff3d4')
     }
-    // 已按要求移除全部山体，保留开阔草地与自然田野风光
-    // 高端现代斜拉跨河大桥（精准对齐 south(354) 与 south(613) 地面桥面，移除压在十字路口上的冲突高架）
-    for(const by of [south(354),south(613)]){
-     const bx=east(740)
-     pen.box(bx,by,0.9,224,42,1.8,'#4f575e') // 与地面齐平的桥面沥青
-     pen.box(bx,by-20,5.2,224,2.2,4.4,'#cfd6d9')
-     pen.box(bx,by+20,5.2,224,2.2,4.4,'#cfd6d9')
-     for(const px of [-82,82]){
-      pen.box(bx+px,by-19,30,7.2,5.2,60,'#e8edf0')
-      pen.box(bx+px,by+19,30,7.2,5.2,60,'#e8edf0')
-      pen.box(bx+px,by,58,7.2,42,4.0,'#dfe6ea')
-      for(const dx of [-58,-34,-12,12,34,58]){
-       const tx=bx+px+dx*0.95
-       pen.rod(bx+px,by-19,54,tx,by-19,5.5,0.45,'#c7d4dd')
-       pen.rod(bx+px,by+19,54,tx,by+19,5.5,0.45,'#c7d4dd')
+    // 拾光河两岸 3D 滨河白石护栏 + 复古小路灯 + 樱花/抹茶滨河景观树（自动避让两座跨河大桥）
+    const bridgeYs=[south(354),south(613)]
+    const riverX=y=>740+Math.round(11*Math.sin(y/90)+5*Math.sin(y/32))
+    for(let ry=-240;ry<=1320;ry+=36){
+     const nearBridge=bridgeYs.some(by=>Math.abs(ry-by)<46)
+     const nextNearBridge=bridgeYs.some(by=>Math.abs(ry+36-by)<46)
+     if(nearBridge)continue
+     const rx=riverX(ry),rx2=riverX(ry+36)
+     for(const side of [-1,1]){
+      const ux=rx+side*43,ux2=rx2+side*43
+      pen.box(ux,ry,2.6,1.6,1.6,5.2,'#f4f1e8')
+      if(!nextNearBridge&&ry+36<=1320){
+       pen.rod(ux,ry,4.6,ux2,ry+36,4.6,0.55,'#ede8dc')
+       pen.rod(ux,ry,2.5,ux2,ry+36,2.5,0.4,'#dfd9cc')
       }
-      pen.box(bx+px,by-13,-4,16,12,12,'#6f777a')
-      pen.box(bx+px,by+13,-4,16,12,12,'#6f777a')
+      // 每隔一段在滨河步道外侧点缀柔和粉樱或抹茶小树
+      if((Math.abs(ry)%144)===0){
+       const tx=rx+side*68,ty=ry
+       const hitB=B.some(b=>b&&Math.hypot(b.x-tx,b.y-ty)<62)
+       if(!hitB){
+        const isSakura=season===0||((ry/144+side)%2===0)
+        pen.rod(tx,ty,0.2,tx,ty,11,1.25,'#7f5c44')
+        pen.ball(tx,ty,15.5,7.4,7.4,6.8,isSakura?'#ea97b1':'#69a358')
+        pen.ball(tx-3.2,ty+2.2,18.2,5.0,5.0,4.8,isSakura?'#f7b8cc':'#8bc26c')
+        pen.ball(tx+2.8,ty-1.8,19.4,4.2,4.2,4.0,isSakura?'#ffd6e3':'#a9d684')
+       }
+      }
+     }
+    }
+    // 洁白现代斜拉跨河大桥（精准对齐 south(354) 与 south(613) 地面桥面，呈现微缩模型陶瓷白质感）
+    for(const by of bridgeYs){
+     const bx=east(740)
+     pen.box(bx,by,0.9,224,42,1.8,'#606873') // 柔暖灰桥面沥青
+     pen.box(bx,by-20,5.2,224,2.4,4.8,'#f3f0e8')
+     pen.box(bx,by+20,5.2,224,2.4,4.8,'#f3f0e8')
+     for(const px of [-82,82]){
+      pen.box(bx+px,by-19,31,7.4,5.4,62,'#f7f5f0')
+      pen.box(bx+px,by+19,31,7.4,5.4,62,'#f7f5f0')
+      pen.box(bx+px,by,59,7.6,42,4.2,'#eef1f4')
+      pen.box(bx+px,by,34,5.2,40,3.2,'#e5e9ed')
+      for(const dx of [-58,-38,-18,18,38,58]){
+       const tx=bx+px+dx*0.95
+       pen.rod(bx+px,by-19,56,tx,by-19,5.5,0.48,'#e5ecf0')
+       pen.rod(bx+px,by+19,56,tx,by+19,5.5,0.48,'#e5ecf0')
+      }
+      pen.box(bx+px,by-13,-4,17,13,12,'#a4abae')
+      pen.box(bx+px,by+13,-4,17,13,12,'#a4abae')
      }
     }
     // 美化外围大世界自然风貌：湖泊与麦田严格做动态避让（凡与任何道路、建筑、公共机构、规划片区重叠一律跳过，绝不断路/淹楼！）

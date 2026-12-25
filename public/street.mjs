@@ -1,7 +1,7 @@
 // 拾光镇街景：低多边形车、宠物与公园设施（零依赖 ES module）
 const cos = Math.cos, sin = Math.sin;
-const CAR_COLORS = ['#d1493f', '#3f7ed8', '#e5b23a', '#eef0f4', '#4ea89b', '#6c7a89'];
-const CAR_ACCENT = ['#d9413a', '#3f7ed8', '#e5b23a', '#8d97a8', '#4ea89b', '#6c7a89'];
+const CAR_COLORS = ['#e46458', '#6ba8de', '#f3c84c', '#f5f2ea', '#72c79f', '#ec8f4e'];
+const CAR_ACCENT = ['#e46458', '#6ba8de', '#f3c84c', '#c7ced6', '#72c79f', '#ec8f4e'];
 // 局部坐标绕 z 旋转 a 并平移到世界坐标
 function pt(x, y, a, lx, ly) {
   const c = cos(a), s = sin(a);
@@ -22,19 +22,19 @@ function wheel(pen, x, y, a, lx, ly) {
 export function car(pen, x, y, angle, type, color, t, night = false) {
   const a = angle || 0, ti = (((color | 0) % CAR_COLORS.length) + CAR_COLORS.length) % CAR_COLORS.length;
   const kind = type === 'ambulance' || type === 'police' || type === 'fire' ? type : 'auto';
-  const base = kind === 'ambulance' ? '#f3f5f7' : kind === 'police' ? '#eef3f8' : kind === 'fire' ? '#d43c33' : CAR_COLORS[ti];
-  const stripe = kind === 'ambulance' ? '#d9413a' : kind === 'police' ? '#204b87' : kind === 'fire' ? '#f5d24c' : null;
+  const base = kind === 'ambulance' ? '#fbfcfd' : kind === 'police' ? '#f4f7fb' : kind === 'fire' ? '#e34b42' : CAR_COLORS[ti];
+  const stripe = kind === 'ambulance' ? '#e0483e' : kind === 'police' ? '#2c5da1' : kind === 'fire' ? '#f7d859' : null;
   // 车底柔和阴影
-  place(pen, x, y, 0.18, 31.5, 14.2, 0.12, '#3a423d', a);
+  place(pen, x, y, 0.18, 31.2, 14.0, 0.12, '#4a524e', a);
   for (const lx of [9.5, -9.5]) for (const ly of [6.1, -6.1]) wheel(pen, x, y, a, lx, ly);
   place(pen, x, y, 4.7, 30, 12.8, 4.6, base, a);
-  place(pen, x, y, 2.3, 29, 12.4, 0.7, '#2b3038', a);
-  place(pen, x, y, 8, 15, 11, 2.4, base, a, -1.6, 0);
-  place(pen, x, y, 9.3, 13.5, 9.8, 0.5, base, a, -1.6, 0);
-  place(pen, x, y, 8, 0.5, 9.4, 1.8, '#9ccbe8', a, 5.75, 0);
-  place(pen, x, y, 8, 0.5, 9.4, 1.8, '#9ccbe8', a, -8.95, 0);
-  for (const sy of [5.52, -5.52]) for (const wx of [1.6, -4.8])
-    place(pen, x, y, 8, 4.6, 0.3, 1.7, '#9ccbe8', a, wx, sy);
+  place(pen, x, y, 2.3, 29, 12.4, 0.7, '#3b424a', a);
+  place(pen, x, y, 8.1, 15.2, 11.2, 2.5, base, a, -1.5, 0);
+  place(pen, x, y, 9.5, 13.4, 9.6, 0.65, base, a, -1.5, 0);
+  place(pen, x, y, 8.1, 0.5, 9.5, 1.9, '#b2ddf5', a, 5.9, 0);
+  place(pen, x, y, 8.1, 0.5, 9.5, 1.9, '#b2ddf5', a, -8.9, 0);
+  for (const sy of [5.62, -5.62]) for (const wx of [1.6, -4.8])
+    place(pen, x, y, 8.1, 4.6, 0.3, 1.8, '#b2ddf5', a, wx, sy);
   for (const sy of [4.3, -4.3]) {
     place(pen, x, y, 5.9, 0.6, 2.4, 1.3, night ? '#fff7c2' : '#ffe9a6', a, 14.8, sy);
     place(pen, x, y, 5.9, 0.6, 2.4, 1.3, night ? '#ff3b30' : '#e8453c', a, -14.8, sy);
