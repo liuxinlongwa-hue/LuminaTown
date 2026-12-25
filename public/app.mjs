@@ -152,6 +152,25 @@ function growth(p){
  <p>希望留存 ¥${reserve(p)}　可用于娱乐 ¥${Math.max(0,p.cash-reserve(p))}</p>
  ${p.changes.length?'<h3>什么改变了我</h3>'+p.changes.slice(0,3).map(x=>`<p><small>${stamp(x.t)}</small><br>${esc(x.msg)}</p>`).join(''):''}`
 }
+function relationGraph(p){
+ const nodes=[],seen=new Set([p.id])
+ const push=(q,role,color)=>{if(!q||seen.has(q.id)||nodes.length>=10)return;seen.add(q.id);nodes.push({q,role,color})}
+ if(p.partner!=null)push(w.people[p.partner],'伴侣','#d65a6e')
+ for(const q of w.people)if(p.parents.includes(q.id))push(q,'父母','#c98a32')
+ for(const q of w.people)if(q.parents.includes(p.id))push(q,'孩子','#c98a32')
+ for(const q of w.people)if(p.parents.length&&q.parents.some(i=>p.parents.includes(i)))push(q,'兄弟姐妹','#c98a32')
+ for(const [i,r] of Object.entries(p.rel).sort((a,b)=>(Math.abs(b[1].like)+Math.abs(b[1].trust))-(Math.abs(a[1].like)+Math.abs(a[1].trust)))){
+  const q=w.people[i];if(!q)continue
+  const col=r.trust<0?'#b2493b':r.like>=20?'#3f8a58':'#8aa18a'
+  const role=r.trust<0?'有隔阂':r.like>=20?'朋友':'熟人'
+  push(q,role,col)
+ }
+ if(!nodes.length)return ''
+ const cx=155,cy=110,rad=78
+ const lines=nodes.map((n,i)=>{const a=i/nodes.length*Math.PI*2-Math.PI/2,x=cx+Math.cos(a)*rad,y=cy+Math.sin(a)*rad;return `<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${n.color}" stroke-width="${n.role==='伴侣'?3:2}" opacity="0.85"/>`}).join('')
+ const dots=nodes.map((n,i)=>{const a=i/nodes.length*Math.PI*2-Math.PI/2,x=cx+Math.cos(a)*rad,y=cy+Math.sin(a)*rad;return `<g style="cursor:pointer" data-node="${n.q.id}"><title>${esc(n.q.name)}（${n.role}${n.q.dead?'·已故':''}）</title><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="15" fill="${n.q.dead?'#cfd4ce':'#fffaf0'}" stroke="${n.color}" stroke-width="2.5"/><text x="${x.toFixed(1)}" y="${(y+4).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="700" fill="#314536">${esc(n.q.name.slice(0,2))}</text></g>`}).join('')
+ return `<h3>关系图谱</h3><div class="box" style="padding:6px;text-align:center"><svg viewBox="0 0 310 220" width="100%" style="max-width:310px">${lines}${dots}<circle cx="${cx}" cy="${cy}" r="18" fill="#326147"/><text x="${cx}" y="${cy+4}" text-anchor="middle" font-size="10" font-weight="700" fill="#fffaf0">${esc(p.name.slice(0,2))}</text></svg><small style="display:block">粉=伴侣 · 金=家人 · 绿=朋友 · 红=隔阂（点节点可跳转）</small></div>`
+}
 function friends(p){
  if(!p.values)return ''
  const close=circle(p,w.people,w.t)
@@ -193,7 +212,10 @@ function person(p){
   a+='<h3>长久记得的事</h3>'+((p.memories||[]).slice().reverse().map(e=>`<div class="box"><small>${stamp(e.t)} · ${esc(e.kind)}</small><br>${esc(e.msg)}</div>`).join('')||empty)+'<h3>完整经历</h3>'
  }
  if(tab==='控制')return a+controls(p)
- if(tab==='关系')return a+friends(p)+(p.age>=18?'<div class="row">'+btn('私密记录','private')+'</div>':'')+'<h3>家人</h3>'+w.people.filter(q=>q!==p&&(p.partner===q.id||p.parents.includes(q.id)||q.parents.includes(p.id)||p.parents.length&&q.parents.some(i=>p.parents.includes(i)))).map(q=>row(q,p.partner===q.id?'伴侣':p.parents.includes(q.id)?'父母':q.parents.includes(p.id)?'孩子':'兄弟姐妹')).join('')+'<h3>点选关系查看共同记录</h3>'+ (Object.entries(p.rel).map(([i,r])=>`<button class="resident" data-act="pair" data-v="${i}">${face(w.people[i])}<div>${w.people[i].name} · 交谈 ${r.talks} 次<small>${esc(outlook(p,w.people[i],w.t))}${r.avoidUntil>w.t?' · '+stamp(r.avoidUntil)+' 前不再邀约':''}</small><small>好感 ${r.like}　信任 ${r.trust}　爱慕 ${r.love}${r.intimacy?' · '+r.historyType+' '+r.intimacy+' 次':''}</small></div>›</button>`).join('')||empty)
+ if(tab==='关系'){
+  const news=(w.rumors||[]).filter(u=>u.knownBy.includes(p.id)).slice(0,4)
+  return a+relationGraph(p)+(news.length?'<h3>听说的镇上消息</h3><div class="box">'+news.map(u=>`<small>${stamp(u.t)} · ${esc(u.kind)}</small><br>${esc(u.msg)}`).join('<hr>')+'</div>':'')+friends(p)+(p.age>=18?'<div class="row">'+btn('私密记录','private')+'</div>':'')+'<h3>家人</h3>'+w.people.filter(q=>q!==p&&(p.partner===q.id||p.parents.includes(q.id)||q.parents.includes(p.id)||p.parents.length&&q.parents.some(i=>p.parents.includes(i)))).map(q=>row(q,p.partner===q.id?'伴侣':p.parents.includes(q.id)?'父母':q.parents.includes(p.id)?'孩子':'兄弟姐妹')).join('')+'<h3>点选关系查看共同记录</h3>'+ (Object.entries(p.rel).map(([i,r])=>`<button class="resident" data-act="pair" data-v="${i}">${face(w.people[i])}<div>${w.people[i].name} · 交谈 ${r.talks} 次<small>${esc(outlook(p,w.people[i],w.t))}${r.avoidUntil>w.t?' · '+stamp(r.avoidUntil)+' 前不再邀约':''}</small><small>好感 ${r.like}　信任 ${r.trust}　爱慕 ${r.love}${r.intimacy?' · '+r.historyType+' '+r.intimacy+' 次':''}</small></div>›</button>`).join('')||empty)
+ }
  if(tab==='记忆')return a+(filter==='私密'?'<h3>私密记录 · 仅上帝可查看</h3>':'')+(other!==''?'<h3>与'+w.people[other].name+'的共同记录</h3>':'')+archive()
  return a+`<div class="row">${(p.dead?btn('查看墓碑','tomb'):btn('跟随','follow'))+(p.inside!=null||p.home!=null?link('room',p.inside??p.home,p.inside!=null?'进入当前房间':'查看住所'):'')+btn('干预','filter','控制')}</div>
  <div class="stat">${['健康','心情','饱腹','体力','卫生'].map((s,i)=>{let v=p[['health','mood','food','energy','hygiene'][i]]??100;return '<b>'+s+'　'+v+'<meter value="'+v+'" max="100"></meter></b>'}).join('')}</div>
@@ -355,6 +377,8 @@ document.addEventListener('input',e=>{
  }
 })
 document.addEventListener('click',async e=>{
+ const node=e.target.closest('[data-node]')
+ if(node&&w)return open('person',Number(node.dataset.node))
  let b=e.target.closest('button');if(!b||!w)return
  let {page:k,id:n,act:op,v}=b.dataset
  if(k)return open(k,Number(n||0))

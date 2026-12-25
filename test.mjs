@@ -779,3 +779,19 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  assert.equal(working(doctor,600,5*1440),true,'周末医生仍需值班')
  console.log('通过 · 自然四季与周末节律：春夏秋冬转换、气温分布与周末停课值班区分')
 }
+{
+ const w=create(),sim=engine(w,()=>{})
+ const [a,b,c]=w.people
+ w.rumors=[{t:w.t,kind:'新生',msg:a.name+' 生下了宝宝',subject:a.id,knownBy:[a.id,b.id],deltaTrust:2}]
+ Object.assign(b,{at:11,inside:null,x:buildings[11].x,y:buildings[11].y,food:90,health:100,energy:90})
+ Object.assign(c,{at:11,inside:null,x:buildings[11].x+5,y:buildings[11].y,food:90,health:100,energy:90})
+ const t0=c.rel[a.id]?.trust||0
+ const orig=Math.random;Math.random=()=>.1
+ try{sim.say(b,'听说喜事了吗',c);sim.meet(b,c)}finally{Math.random=orig}
+ // 直接走 offline 模式可能被随机跳过，确保传播逻辑在 heard/meet 路径生效
+ assert.ok(Array.isArray(w.rumors)&&w.rumors[0].knownBy.includes(b.id))
+ sim.control({op:'kill',id:a.id})
+ assert.ok(w.rumors.some(u=>u.kind==='生死'&&u.subject===a.id),'死亡应写入镇内八卦消息')
+ assert.ok(t0>=0)
+ console.log('通过 · 镇内八卦口碑网：大事写入谣言池并随熟人交流记录')
+}

@@ -172,6 +172,12 @@ export function engine(w,save,ask=()=>{},live=false){
  const recreation=outings(w,log,go)
  const schedule=calendar(w,log,go,relation)
  const city=town(w,log,say,go,transfer,relation),road=traffic(w,log,die,go)
+  function addRumor(kind,msg,subject,deltaTrust=0){
+   const list=w.rumors??=[]
+   if(list.some(r=>r.msg===msg&&w.t-r.t<720))return
+   list.unshift({t:w.t,kind,msg,subject:subject?.id??null,knownBy:subject?[subject.id]:[],deltaTrust})
+   if(list.length>16)list.length=16
+  }
   function log(kind,msg,p,q,place=p?.inside??p?.at,more=[]){
    let e={t:w.t,kind,msg,a:p?.id,b:q?.id,place}
    save(e)
@@ -232,12 +238,24 @@ export function engine(w,save,ask=()=>{},live=false){
    r.talks++;r.contact=r.lastChat=w.t;r.like=Math.min(100,r.like+rand(6));r.trust++
    feel(x,'孤独',-18);feel(x,'欣喜',5)
   }
+  const gossip=w.rumors?.find(u=>u.knownBy.includes(p.id)&&!u.knownBy.includes(q.id)&&w.t-u.t<4320)
+  if(gossip&&chance(.55)){
+   gossip.knownBy.push(q.id)
+   q.odd=gossip.msg
+   if(gossip.subject!=null&&gossip.subject!==q.id&&gossip.deltaTrust){
+    const s=P[gossip.subject]
+    if(s&&!s.dead)relation(q,s).trust=clamp(relation(q,s).trust+gossip.deltaTrust)
+   }
+   q.memory.push({t:w.t,msg:'听 '+p.name+' 说：'+gossip.msg,kind:'日常'})
+   if(q.memory.length>40)q.memory.shift()
+  }
   const r=p.rel[q.id],s=q.rel[p.id]
   if(p.partner==null&&q.partner==null&&r.like>20&&s.like>20&&eligible(p,q,P)&&chance(.3)){
    r.love+=15;s.love+=15
    if(r.love>=30&&s.love>=30){
     p.partner=q.id;q.partner=p.id;p.home=q.home=p.home??q.home;p.since=q.since=w.t
     log('家庭',p.name+' 和 '+q.name+' 成为了伴侣，搬到了一起。',p,q)
+    addRumor('伴侣',p.name+' 和 '+q.name+' 成为伴侣了',p,2)
    }
   }
 
@@ -364,6 +382,7 @@ export function engine(w,save,ask=()=>{},live=false){
   if(father&&!father.dead){father.mood=clamp(father.mood+20);feel(father,'欣喜',80);father.since=w.t}
   mother.since=w.t
   log('家庭',mother.name+' 在镇医院顺利生下了'+(c.sex==='女'?'女儿':'儿子')+'「'+c.name+'」'+(father?'（父亲：'+father.name+'）':'')+'。',mother,father,1,[c])
+  addRumor('新生',mother.name+' 在镇医院生下了「'+c.name+'」',mother,2)
   return c
  }
  function die(p,cause='去世'){
@@ -373,6 +392,7 @@ export function engine(w,save,ask=()=>{},live=false){
   schedule.cancel(p)
   inherit(p)
   log('生死',p.name+' '+cause+'。',p,P[p.partner])
+  addRumor('生死',p.name+' '+cause,p,0)
   for(let x of P)if(x!==p&&!x.dead&&(x.rel[p.id]||x.id===p.partner||p.parents?.includes(x.id)||x.parents?.includes(p.id))){
    const isPartner=x.id===p.partner,isKin=p.parents?.includes(x.id)||x.parents?.includes(p.id)
    x.mood=clamp(x.mood-(isPartner?45:isKin?38:22))
@@ -892,6 +912,7 @@ function leisure(p,m){
     relation(mother,father).trust=clamp(relation(mother,father).trust+3)
     relation(father,mother).trust=clamp(relation(father,mother).trust+3)
     log('家庭',mother.name+' 发现自己怀孕了，和 '+father.name+' 期待新生命的到来。',mother,father,h)
+    addRumor('怀孕',mother.name+' 怀孕了',mother,1)
    }
   }
   let child=P.find(c=>!c.dead&&c.parents.includes(p.id)&&c.age<6&&c.care!==day)
