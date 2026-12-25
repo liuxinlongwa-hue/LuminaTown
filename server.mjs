@@ -68,7 +68,7 @@ const ai=brain(db,w,(p,o,target,task,d)=>{
   if(!inPrison&&o.postVideo&&typeof o.postVideo==='object'&&typeof o.postVideo.title==='string'&&o.postVideo.title.trim()){
    const pv=o.postVideo
    const validIntents=['business','recruit','mystery','romance','comedy','curiosity','life','rescue','compete']
-   const intent=validIntents.includes(pv.intent)?pv.intent:(/虚拟|真人|上帝|模拟世界|世界真相/.test(pv.title)?'mystery':/招人|招聘|招募|合伙|求职|找搭档/.test(pv.title)?'recruit':/奇|异|预报|天气|避雷|吐槽/.test(pv.title)?'curiosity':/招|店|合作|优惠/.test(pv.title)?'business':/脱单|约会|恋爱|情感/.test(pv.title)?'romance':'life')
+   const intent=validIntents.includes(pv.intent)?pv.intent:(/突然.*变|严重不符|天气预报|反常|异常|怪事|起死回生|虚拟|真人|上帝|模拟世界|世界真相/.test(pv.title)?'mystery':/招人|招聘|招募|合伙|求职|找搭档/.test(pv.title)?'recruit':/奇|异|预报|天气|避雷|吐槽/.test(pv.title)?'curiosity':/招|店|合作|优惠/.test(pv.title)?'business':/脱单|约会|恋爱|情感/.test(pv.title)?'romance':'life')
    const boostBudget=Number.isFinite(Number(pv.boostBudget))&&Number(pv.boostBudget)>0?Math.min(80,Math.round(Number(pv.boostBudget))):0
    const boostTarget=typeof pv.boostTarget==='string'?pv.boostTarget:'all'
    const ownedShopId=(w.shops||[]).findIndex(s=>s&&s.boss===p.id)

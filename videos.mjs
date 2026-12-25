@@ -205,24 +205,24 @@ export function publishVideo(w, {
     title: String(title).slice(0, 40),
     caption: String(caption || title).slice(0, 110),
     tag,
-    intent,
+    intent: (/突然.*变|严重不符|天气预报|反常|异常|起死回生|神秘|虚拟|真人|上帝|世界真相|怪事|抓现行|头奖/.test(`${title} ${caption}`) && !['business', 'recruit', 'sponsored', 'rescue', 'compete'].includes(intent)) ? 'mystery' : intent,
     intentLabel: INTENT_LABELS[intent] || '生活记录',
     placeId,
     shopId,
     sponsorShopId,
-    views: 1 + rand(2),
-    likes: 0,
-    favorites: 0,
-    shares: 0,
+    views: /突然.*变|严重不符|天气预报|反常|异常|起死回生|神秘|虚拟|真人|上帝|世界真相|怪事|抓现行|头奖/.test(`${title} ${caption}`) ? (12 + rand(16)) : (1 + rand(2)),
+    likes: /突然.*变|严重不符|天气预报|反常|异常|起死回生|神秘|虚拟|真人|上帝|世界真相|怪事|抓现行|头奖/.test(`${title} ${caption}`) ? (4 + rand(6)) : 0,
+    favorites: /突然.*变|严重不符|天气预报|反常|异常|起死回生|神秘|虚拟|真人|上帝|世界真相|怪事|抓现行|头奖/.test(`${title} ${caption}`) ? (2 + rand(3)) : 0,
+    shares: /突然.*变|严重不符|天气预报|反常|异常|起死回生|神秘|虚拟|真人|上帝|世界真相|怪事|抓现行|头奖/.test(`${title} ${caption}`) ? (1 + rand(3)) : 0,
     likedBy: [],
     favedBy: [],
     sharedTo: [],
     comments: [],
     outcomes: [],
-    hotScore: 2,
-    isHot: false,
+    hotScore: /突然.*变|严重不符|天气预报|反常|异常|起死回生|神秘|虚拟|真人|上帝|世界真相|怪事|抓现行|头奖/.test(`${title} ${caption}`) ? 36 : 2,
+    isHot: /突然.*变|严重不符|天气预报|反常|异常|起死回生|神秘|虚拟|真人|上帝|世界真相|怪事|抓现行|头奖/.test(`${title} ${caption}`),
     throttled: (w.videoPlatform?.saturatedTags || []).includes(tag),
-    recScore: 14,
+    recScore: /突然.*变|严重不符|天气预报|反常|异常|起死回生|神秘|虚拟|真人|上帝|世界真相|怪事|抓现行|头奖/.test(`${title} ${caption}`) ? 64 : 18,
     boostBudget: 0,
     boostLeft: 0,
     boostTarget: 'all',
@@ -617,15 +617,16 @@ export function videoSystem(w, log, hooks = {}) {
     }
 
     const recentMem = (p.memory || []).slice(-1)[0]?.msg;
+    const isWeirdMem = recentMem && /突然.*变|严重不符|天气预报|反常|异常|起死回生|神秘|虚拟|真人|上帝|怪事/.test(recentMem);
     const title = pivotedTrack
       ? `【换赛道首秀】${p.name}不拍旧套路了，聊聊${placeName}的真实日常`
-      : recentMem ? `${p.name}随手拍：${recentMem.slice(0, 22)}` : `${placeName}实时${wx}（${Math.round(w.temp)}℃）· ${p.action}`;
+      : recentMem ? `${p.name}随手拍：${recentMem.slice(0, 24)}` : `${placeName}实时${wx}（${Math.round(w.temp)}℃）· ${p.action}`;
     const caption = recentMem
-      ? `刚刚在${placeName}的真实经历：${recentMem}。顺便晒下目前存款 ¥${Math.round(p.cash || 0)}，继续努力！`
+      ? (isWeirdMem ? `刚刚在${placeName}亲眼撞见：${recentMem}，这也太反常了吧，有人知道怎么回事吗？` : `刚刚在${placeName}的真实经历：${recentMem}。`)
       : `我是${p.age}岁的${p.job}${p.name}（${p.creatorPersona}），正在${placeName}${p.action}，记录拾光城真实烟火气。`;
     publishVideo(w, {
       authorId: p.id, authorName: p.name, authorJob: p.job, city: '拾光城',
-      title, caption, tag: chosen.tag, intent: chosen.intent, placeId: p.inside ?? p.at,
+      title, caption, tag: isWeirdMem ? '异象热议' : chosen.tag, intent: isWeirdMem ? 'mystery' : chosen.intent, placeId: p.inside ?? p.at,
     }, log);
   }
 
@@ -938,8 +939,8 @@ export function videoSystem(w, log, hooks = {}) {
     const followingSet = new Set(p.following);
     const weights = pool.map(v => {
       let wt = Math.max(0.8, v.recScore || 10);
-      // 存在主义/世界真相/虚拟世界悬疑贴天生高热度，极易冲上全城热搜！
-      if (v.intent === 'mystery') wt *= 2.85;
+      // 存在主义/世界异象/反常天气悬疑贴天生高热度，强力推上全城热搜！
+      if (v.intent === 'mystery') wt *= 4.2;
       // 普通人新发视频冷启动自然流量扶持，确保街坊邻里都能刷到并评论点赞！
       if ((v.views || 0) < 6 && !v.throttled) wt *= 1.85;
       if (followingSet.has(v.authorId)) wt *= 2.1; // 关注的人优先推送
@@ -968,9 +969,9 @@ export function videoSystem(w, log, hooks = {}) {
     if (w.network?.outage) return;
     const viewers = P.filter(p => !p.dead && p.age >= 12 && !(p.prison?.until > w.t) && !p.duty && !p.emergency && !['睡觉', '午睡'].includes(p.action));
     if (!viewers.length) return;
-    const rawCount = Math.min(viewers.length, 4 + rand(5));
-    const count = w.network?.congested ? Math.max(1, Math.floor(rawCount * 0.5)) : rawCount;
-    if (w.network) w.network.videoTraffic = (w.network.videoTraffic || 0) + count * 1.4;
+    const rawCount = Math.min(viewers.length, 8 + rand(8));
+    const count = w.network?.congested ? Math.max(2, Math.floor(rawCount * 0.5)) : rawCount;
+    if (w.network) w.network.videoTraffic = (w.network.videoTraffic || 0) + count * 1.1;
     for (let i = 0; i < count; i++) {
       const p = pick(viewers);
       const v = pickRecommendedVideo(p);
@@ -990,20 +991,20 @@ export function videoSystem(w, log, hooks = {}) {
       const fatigue = v.throttled ? 0.35 : 1.0;
       const interested = !v.throttled && (v.isHot || ['comedy', 'rescue', 'compete', 'sponsored', 'recruit', 'mystery'].includes(v.intent) || (v.intent === 'business' && (p.cash || 0) >= 120) || (v.intent === 'romance' && p.age >= 18) || chance(0.38));
 
-      if ((interested || chance(0.2 * fatigue)) && !v.likedBy.includes(p.id)) {
-        v.likes += 1;
+      if ((interested || v.intent === 'mystery' || chance(0.2 * fatigue)) && !v.likedBy.includes(p.id)) {
+        v.likes += v.intent === 'mystery' ? (1 + rand(2)) : 1;
         v.likedBy.push(p.id);
-        if (v.likedBy.length > 50) v.likedBy.shift();
+        if (v.likedBy.length > 80) v.likedBy.shift();
         // 优质内容自然涨粉！
-        if (author && chance(v.isHot ? 0.42 : 0.22)) {
+        if (author && chance(v.isHot || v.intent === 'mystery' ? 0.52 : 0.22)) {
           if (follow(p, author)) v.authorFollowers = author.followers.length;
         }
       }
 
-      if (interested && !v.favedBy.includes(p.id) && chance(0.28)) {
+      if ((interested || v.intent === 'mystery') && !v.favedBy.includes(p.id) && chance(v.intent === 'mystery' ? 0.55 : 0.28)) {
         v.favorites += 1;
         v.favedBy.push(p.id);
-        if (v.favedBy.length > 40) v.favedBy.shift();
+        if (v.favedBy.length > 60) v.favedBy.shift();
       }
 
       if ((interested || v.throttled) && v.comments.length < 8 && !v.comments.some(c => c.name === p.name) && chance(v.throttled ? 0.2 : 0.3)) {
