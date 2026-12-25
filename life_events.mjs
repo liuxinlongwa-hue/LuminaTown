@@ -437,6 +437,7 @@ export function executeAgentTool(w, p, toolObj, { log, go, city, relation }) {
   }
 
   if (tName === 'part_time') {
+    if (p.age < 18) return false;
     const pay = 30 + rand(20);
     p.cash = (p.cash || 0) + pay;
     p.energy = Math.max(5, (p.energy || 60) - 18);
@@ -446,6 +447,7 @@ export function executeAgentTool(w, p, toolObj, { log, go, city, relation }) {
   }
 
   if (tName === 'find_job') {
+    if (p.age < 18) return false;
     const openBiz = (w.plots || []).filter(l => l.open && !l.closed && l.kind >= 3 && l.owner !== p.id);
     if (openBiz.length) {
       const target = pick(openBiz);

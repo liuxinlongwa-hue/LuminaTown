@@ -367,7 +367,7 @@ export function engine(w,save,ask=()=>{},live=false){
    }
    if(offender.home===hid)offender.home=null
   }
-  // 3) 名下所有商铺查封法拍，店铺资金充公！
+  // 3) 名下所有新建商铺查封法拍，店铺资金充公；若为核心民生店（超市/餐厅/农场/工坊等）老板则强制移交新任负责人，避免全城断货！
   let closedShops=0,shopCashConf=0
   for(const l of w.plots||[]){
    if(l&&l.owner===offender.id&&l.open&&!l.closed&&l.kind>=3){
@@ -378,6 +378,13 @@ export function engine(w,save,ask=()=>{},live=false){
      if(S[53])S[53].cash+=sc
      shopCashConf+=sc
     }
+   }
+  }
+  for(let sid=0;sid<S.length;sid++){
+   if(S[sid]&&S[sid].boss===offender.id){
+    const repl=P.find(x=>x.id!==offender.id&&!x.dead&&x.age>=20&&!(x.prison?.until>w.t)&&x.site===sid)||P.find(x=>x.id!==offender.id&&!x.dead&&x.age>=20&&!(x.prison?.until>w.t)&&!x.instId&&!S.some(s=>s&&s.boss===x.id))
+    S[sid].boss=repl?repl.id:null
+    if(repl&&sid<55){repl.site=sid;log('经营',`🔄 因原负责人 ${offender.name} 入狱服刑，「${B[sid]?.name||'店铺'}」已由 ${repl.name} 依法接管继续营业。`,repl,offender,sid)}
    }
   }
   const totalPublic=confiscatedCash+auctionHouseIncome+shopCashConf
@@ -407,6 +414,38 @@ export function engine(w,save,ask=()=>{},live=false){
  }
  const soc=societySystem(w,log,{go,relation,sendToPrison:sentenceToPrison,pushBanner,ask})
  for(const p of P)if(p.remoteCity)delete p.remoteCity
+ // 启动自愈：修复旧档遗留的在押犯人跑出狱/超额现金未充公、未成年童工、核心民生店老板坐牢断货、过期促销标签及赞>播数据
+ {
+  const prisonInst=(w.institutions||[]).find(x=>x.kind==='prison')
+  for(const p of P){
+   if(p.dead)continue
+   if(p.age<14&&p.job&&!['婴儿','幼儿','学生'].includes(p.job)){
+    p.job=p.age<6?'幼儿':'学生';p.site=p.age<6?(p.home??7):1
+   }
+   if(p.prison&&p.prison.until>w.t&&!p.prison.escaped&&!p.prison.escort){
+    if((p.cash||0)>100){
+     const conf=Math.round(p.cash-100);p.cash=100;if(S[53])S[53].cash+=conf
+    }
+    p.path=null;p.inside=null;delete p.ride;delete p.forced
+    if(prisonInst&&(Math.hypot((p.x||0)-prisonInst.x,(p.y||0)-prisonInst.y)>90||/露宿|回家/.test(p.action||''))){
+     p.x=prisonInst.x-30+rand(60);p.y=prisonInst.y-10+rand(36)
+     p.action=`🔒 在拾光监狱服刑（${p.prison.crime} · ${Math.round(p.prison.reform||0)}%）`
+    }
+   }
+  }
+  for(let sid=0;sid<S.length;sid++){
+   const s=S[sid];if(!s)continue
+   if(s.promo&&s.promo.until<=w.t){if(s.promo.origPrice&&s.price<s.promo.origPrice)s.price=s.promo.origPrice;else if(s.price<14)s.price=16;delete s.promo}
+   if(s.boss!=null&&(P[s.boss]?.dead||P[s.boss]?.prison?.until>w.t)){
+    const repl=P.find(x=>!x.dead&&x.age>=20&&!(x.prison?.until>w.t)&&x.site===sid)||P.find(x=>!x.dead&&x.age>=20&&!(x.prison?.until>w.t)&&!x.instId&&!S.some(ss=>ss&&ss.boss===x.id))
+    s.boss=repl?repl.id:null
+    if(repl&&sid<55)repl.site=sid
+   }
+  }
+  if(S[0]?.stock){if((S[0].stock['面包']||0)<6)S[0].stock['面包']=12;if((S[0].stock['便当']||0)<6)S[0].stock['便当']=12;if((S[0].stock['水果']||0)<4)S[0].stock['水果']=8}
+  if(S[3]?.stock){if((S[3].stock['便当']||0)<6)S[3].stock['便当']=12;if((S[3].stock['面包']||0)<6)S[3].stock['面包']=10;if((S[3].stock['蔬菜']||0)<6)S[3].stock['蔬菜']=10}
+  for(const v of w.videos||[])if((v.likes||0)>(v.views||0))v.views=v.likes+2
+ }
   function addRumor(kind,msg,subject,deltaTrust=0){
    const list=w.rumors??=[]
    if(list.some(r=>r.msg===msg&&w.t-r.t<720))return
@@ -1186,6 +1225,8 @@ function leisure(p,m){
  function plan(p){
   let t=w.t,m=t%1440,h=p.home??7,day=Math.floor(t/1440)
   p.due=t+15+rand(25)
+  // 在押服刑人员严禁被日常作息/露宿/外出调度拉出监狱！
+  if(p.prison&&p.prison.until>t&&!p.prison.escaped)return
   if(p.hold>t&&p.food>=22)return
   delete p.reason
   if(p.food<25){
@@ -1237,6 +1278,10 @@ function leisure(p,m){
   if(p.action==='睡觉'){
    p.action='起床'
    p.bed=1260+rand(95);p.wake=360+rand(100)
+  }
+  // 白天患病且有就诊条件或健康偏低时优先去医院看病，避免发烧一直拖着掉体力
+  if(p.ill&&p.age>=6&&p.inside!==2&&!p.emergency&&!p.duty&&(p.cash>=15||p.health<68)){
+   return go(p,2,t,'🤒 前往医院看病 · ')
   }
   if(p.order){let a=p.order;delete p.order;if(buy(p,a))return}
   if(p.energy<24&&p.age>2&&p.food>=15){
@@ -1353,7 +1398,7 @@ function leisure(p,m){
   if(p.age>=18&&p.age<65&&p.site!==11&&p.site<50&&!['警察','教师'].includes(p.job)&&p.shop==null&&!p.job.includes('老板')&&p.cash<30&&chance(.08)){
    p.site=11;p.job='待业';log('日常',p.name+' 因收入太低辞职了。',p)
   }
-  if(p.job==='待业'&&(p.cash<130||p.aim?.kind==='save')&&chance(.04+p.values.进取/1000)){
+  if(p.age>=18&&p.age<65&&p.job==='待业'&&(p.cash<130||p.aim?.kind==='save')&&chance(.04+p.values.进取/1000)){
    p.site=pick([0,3,4,5,6]);p.job=({0:'超市员工',3:'厨师',4:'农场工人',5:'农场工人',6:'工匠'})[p.site]
    log('日常',p.name+' 找到了新工作：'+p.job,p)
   }
@@ -2249,9 +2294,9 @@ function leisure(p,m){
     p.starved=p.food===0?(p.starved||0)+15:0
     if(p.starved>=4320){die(p,'因长期断粮饿死');continue}
     if(p.inside==null&&(w.temp<0||w.temp>38)&&chance(.15))p.health-=4
-    if(!p.ill&&p.inside==null&&chance(w.weather===3?.025:w.weather===4||w.temp<2?.015:w.temp>=35?.02:w.weather===2?.006:0)){
+    if(!p.ill&&p.inside==null&&chance(w.weather===3?.009:w.weather===4||w.temp<2?.008:w.temp>=35?.010:w.weather===2?.002:0)){
      p.ill=w.temp>=35?'高温不适':w.weather===3||w.weather===2?'淋雨后发热':'受寒不适'
-     p.health=Math.max(1,p.health-25);log('健康',p.name+' 出现'+p.ill+'，打算去医院',p)
+     p.health=Math.max(1,p.health-18);log('健康',p.name+' 出现'+p.ill+'，打算去医院',p)
     }
     if(p.health<=0){die(p);continue}
    }

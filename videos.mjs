@@ -616,7 +616,8 @@ export function videoSystem(w, log, hooks = {}) {
       return;
     }
 
-    const recentMem = (p.memory || []).slice(-1)[0]?.msg;
+    const recentMemObj = (p.memory || []).slice().reverse().find(e => e && typeof e.msg === 'string' && !['规划', '短视频', '交易'].includes(e.kind) && !/^[🧭💰🔥📉📣🚨⚖🏥💬📱🤖]/.test(e.msg.trim()));
+    const recentMem = recentMemObj?.msg?.replace(/^[🧭💰🔥📉📣🚨⚖🏥💬📱🤖\s]+/, '').trim();
     const isWeirdMem = recentMem && /突然.*变|严重不符|天气预报|反常|异常|起死回生|神秘|虚拟|真人|上帝|怪事/.test(recentMem);
     const title = pivotedTrack
       ? `【换赛道首秀】${p.name}不拍旧套路了，聊聊${placeName}的真实日常`
@@ -649,10 +650,23 @@ export function videoSystem(w, log, hooks = {}) {
       if (isLosing) struggling.push({ sid, s, b, boss, plot });
     }
 
-    // A) 大 V 探店商单闭环：有预算的店铺老板雇佣城里粉丝 >= 6 的大 V 拍探店视频，大 V 拿佣金，平台抽 5% 税！
+    // 清理过期促销并恢复原价，避免店铺价格被连环打折压死
+    for (const s of S) {
+      if (s?.promo && s.promo.until <= w.t) {
+        if (s.promo.origPrice && s.price < s.promo.origPrice) s.price = s.promo.origPrice;
+        delete s.promo;
+      }
+    }
+
+    // A) 大 V 探店商单闭环：排除煤矿/钢铁/化工等重工业，只探消费/餐饮/休闲类实体店
+    const isHeavyInd = (bName, plot) => {
+      const ik = plot?.industryKey || inferIndustryKey(bName || '', plot?.kind ?? 3);
+      return ['coal_mine', 'steel_mill', 'chemical_plant', 'lumber_mill', 'cement_plant', 'power_plant'].includes(ik) || /煤矿|钢铁|化工|水泥|发电|采石|木材|建材厂|工坊/.test(bName || '');
+    };
+    const consumerShops = activeShops.filter(x => !isHeavyInd(x.b.name, x.plot));
     const influencers = P.filter(x => !x.dead && x.age >= 18 && (x.followers?.length || 0) >= 6);
-    if (influencers.length && activeShops.length && chance(0.45)) {
-      const shopObj = pick(activeShops);
+    if (influencers.length && consumerShops.length && chance(0.32)) {
+      const shopObj = pick(consumerShops);
       const { sid, s, b, boss, plot } = shopObj;
       const kol = pick(influencers.filter(k => k.id !== boss.id));
       const fee = Math.min(80, 28 + (kol?.followers?.length || 6) * 2);
@@ -683,10 +697,10 @@ export function videoSystem(w, log, hooks = {}) {
     // B) 亏损店铺降价自救 + 理性投流
     if (struggling.length && chance(0.6)) {
       const { sid, s, b, boss } = pick(struggling);
-      const oldPrice = s.price || 20;
-      const newPrice = Math.max(8, Math.round(oldPrice * 0.8));
+      const oldPrice = s.promo?.origPrice || s.price || 20;
+      const newPrice = Math.max(10, Math.round(oldPrice * 0.8));
       s.price = newPrice;
-      s.promo = { label: `自救特惠 ¥${newPrice}`, until: w.t + 720, discount: 0.8 };
+      s.promo = { label: `自救特惠 ¥${newPrice}`, until: w.t + 720, discount: 0.8, origPrice: oldPrice };
       const sympathy = chance(0.55);
       const title = sympathy
         ? `撑不住了！${b.name}连亏几天，今日降价至 ¥${newPrice} 求街坊帮一把`
@@ -710,10 +724,10 @@ export function videoSystem(w, log, hooks = {}) {
       const rival = pick(activeShops.filter(x => x.boss.id !== hotRef.authorId));
       if (!rival) return;
       const { sid, s, b, boss } = rival;
-      const oldPrice = s.price || 20;
-      const cutPrice = Math.max(8, Math.round(oldPrice * 0.85));
+      const oldPrice = s.promo?.origPrice || s.price || 20;
+      const cutPrice = Math.max(10, Math.round(oldPrice * 0.85));
       s.price = cutPrice;
-      s.promo = { label: `同行对标特惠 ¥${cutPrice}`, until: w.t + 720, discount: 0.85 };
+      s.promo = { label: `同行对标特惠 ¥${cutPrice}`, until: w.t + 720, discount: 0.85, origPrice: oldPrice };
       const perk = pick(['进店立减+送小食', '两人同行第二份半价', '会员体验价直降', '老客带新客双倍优惠']);
       const v = publishVideo(w, {
         authorId: boss.id, authorName: boss.name, authorJob: boss.job, city: '拾光城',
@@ -931,28 +945,35 @@ export function videoSystem(w, log, hooks = {}) {
     if (v.outcomes.length > 5) v.outcomes.length = 5;
   }
 
-  // 按推荐算法分（含同质化降权 + 投流定向匹配 + 关注列表推送）选择视频刷片
+  // 按「雨露均沾」推荐算法选择视频刷片：压低头部/大V垄断，强力扶持普通人零评/低播新视频，让每个人都有机会火！
   function pickRecommendedVideo(p) {
-    const pool = w.videos.slice(0, 28).filter(v => v.authorId !== p.id);
+    const pool = w.videos.slice(0, 32).filter(v => v.authorId !== p.id);
     if (!pool.length) return null;
     ensureCreatorProfile(p);
     const followingSet = new Set(p.following);
     const weights = pool.map(v => {
-      let wt = Math.max(0.8, v.recScore || 10);
-      // 存在主义/世界异象/反常天气悬疑贴天生高热度，强力推上全城热搜！
-      if (v.intent === 'mystery') wt *= 4.2;
-      // 普通人新发视频冷启动自然流量扶持，确保街坊邻里都能刷到并评论点赞！
-      if ((v.views || 0) < 6 && !v.throttled) wt *= 1.85;
-      if (followingSet.has(v.authorId)) wt *= 2.1; // 关注的人优先推送
+      // 基础权重压平（sqrt 压缩），避免大V或爆款一家独大吸干全城流量
+      let wt = 6 + Math.sqrt(Math.max(1, v.recScore || 10)) * 2.2;
+      // 雨露均沾冷启动扶持：0评论/少评论/低播放的普通人视频获得显著曝光倾斜！
+      const cmts = v.comments?.length || 0;
+      if (cmts === 0 && !v.throttled) wt *= 2.6;
+      else if (cmts < 3 && !v.throttled) wt *= 1.75;
+      if ((v.views || 0) < 10 && !v.throttled) wt *= 1.65;
+      // 头部曝光阻尼：播放超过 30 后逐步让出自然流量给新人
+      wt /= (1 + (v.views || 0) / 36);
+      // 异象贴适度加权，不再 4.2x 垄断全站
+      if (v.intent === 'mystery') wt *= 1.55;
+      // 大V关注权重轻微加成（1.15x），不再垄断推荐流
+      if (followingSet.has(v.authorId)) wt *= 1.15;
       if ((v.boostLeft || 0) > 0) {
-        wt *= matchesAudienceTarget(p, v.boostTarget) ? 2.6 : 0.7;
+        wt *= matchesAudienceTarget(p, v.boostTarget) ? 1.8 : 0.85;
       }
       if (v.shopId != null) {
         const plot = (w.plots || []).find(l => l.id === v.shopId);
         const ik = plot?.industryKey || inferIndustryKey(B[v.shopId]?.name || '', plot?.kind ?? 3);
-        wt *= (0.6 + 0.5 * scoreCustomerFit(p, ik, w));
+        wt *= (0.7 + 0.4 * scoreCustomerFit(p, ik, w));
       }
-      return wt;
+      return Math.max(0.5, wt);
     });
     const sum = weights.reduce((a, b) => a + b, 0);
     let r = Math.random() * sum;
@@ -1002,17 +1023,18 @@ export function videoSystem(w, log, hooks = {}) {
       const cap = v && (v.isHot || v.intent === 'mystery') ? 24 : 18;
       if (!v || (v.comments?.length || 0) >= cap) pendingComments.delete(vid);
     }
-    // 挑出最值得立刻盖楼的视频：优先热门/奇闻/刚发评论少/排队人多的视频
+    // 挑出最值得立刻盖楼的视频：雨露均沾！优先照顾 0~2 条评论的普通人视频，避免大V/热门视频把所有评论额度吸干
     const candidates = [...pendingComments.entries()]
       .map(([vid, list]) => ({ v: vidMap.get(vid), list }))
       .filter(({ v, list }) => {
         if (!v || !list.length) return false;
-        const cd = (v.isHot || v.intent === 'mystery' || (v.comments?.length || 0) < 4) ? 3 : 6;
+        const cd = (v.comments?.length || 0) < 3 ? 2 : (v.isHot || v.intent === 'mystery') ? 4 : 6;
         return !v.lastAiCommentAt || (w.t - v.lastAiCommentAt) >= cd;
       })
       .sort((a, b) => {
-        const sa = (a.v.intent === 'mystery' ? 30 : 0) + (a.v.isHot ? 18 : 0) + ((a.v.comments?.length || 0) < 3 ? 12 : 0) + a.list.length * 4;
-        const sb = (b.v.intent === 'mystery' ? 30 : 0) + (b.v.isHot ? 18 : 0) + ((b.v.comments?.length || 0) < 3 ? 12 : 0) + b.list.length * 4;
+        const ca = a.v.comments?.length || 0, cb = b.v.comments?.length || 0;
+        const sa = (ca === 0 ? 32 : ca < 3 ? 18 : 0) - ca * 2.2 + (a.v.intent === 'mystery' ? 10 : 0) + (a.v.isHot ? 4 : 0) + a.list.length * 3;
+        const sb = (cb === 0 ? 32 : cb < 3 ? 18 : 0) - cb * 2.2 + (b.v.intent === 'mystery' ? 10 : 0) + (b.v.isHot ? 4 : 0) + b.list.length * 3;
         return sb - sa;
       });
     if (!candidates.length) return;
@@ -1096,12 +1118,12 @@ export function videoSystem(w, log, hooks = {}) {
       const fatigue = v.throttled ? 0.35 : 1.0;
       const interested = !v.throttled && (v.isHot || ['comedy', 'rescue', 'compete', 'sponsored', 'recruit', 'mystery'].includes(v.intent) || (v.intent === 'business' && (p.cash || 0) >= 120) || (v.intent === 'romance' && p.age >= 18) || chance(0.45));
 
-      if ((interested || v.intent === 'mystery' || chance(0.22 * fatigue)) && !v.likedBy.includes(p.id)) {
-        v.likes += v.intent === 'mystery' ? (1 + rand(2)) : 1;
+      if ((interested || v.intent === 'mystery' || chance(0.26 * fatigue)) && !v.likedBy.includes(p.id)) {
+        v.likes = Math.min(v.views, v.likes + 1);
         v.likedBy.push(p.id);
         if (v.likedBy.length > 80) v.likedBy.shift();
-        // 优质内容自然涨粉！
-        if (author && chance(v.isHot || v.intent === 'mystery' ? 0.52 : 0.22)) {
+        // 优质内容自然涨粉（普通人也有更高概率涨粉）
+        if (author && chance((v.authorFollowers || 0) < 5 ? 0.35 : v.isHot ? 0.28 : 0.18)) {
           if (follow(p, author)) v.authorFollowers = author.followers.length;
         }
       }
@@ -1127,8 +1149,8 @@ export function videoSystem(w, log, hooks = {}) {
         }
       }
 
-      // 💡 灵感捕手：别人随口拍的一条日常/吐槽/想法，激发另一个人的商机（顺势创业或发布合伙招募！）
-      if (['life', 'curiosity', 'comedy'].includes(v.intent) && p.age >= 18 && (p.cash || 0) >= 115 && ((p.values?.进取 || 50) >= 52 || p.trait === '贪心') && (!p.lastSparkAt || w.t - p.lastSparkAt > 720) && chance(0.06)) {
+      // 💡 灵感捕手：过滤天气/怪事/通缉等无关闲聊，只从真正的生活需求/消费/探店/吐槽里挖掘商机
+      if (['life', 'curiosity', 'comedy'].includes(v.intent) && !/天气|晴天|下雨|冰雹|随手拍|怎么了|死人|通缉|异象|奇事/.test(v.title || '') && p.age >= 18 && (p.cash || 0) >= 115 && ((p.values?.进取 || 50) >= 52 || p.trait === '贪心') && (!p.lastSparkAt || w.t - p.lastSparkAt > 720) && chance(0.06)) {
         p.lastSparkAt = w.t;
         const topic = String(v.title || '').replace(/[《》【】！!？?]/g, '').slice(0, 12);
         if (v.comments.length < 8 && !v.comments.some(c => c.name === p.name)) {
