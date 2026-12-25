@@ -192,19 +192,19 @@ function lifeRisksAndMortality(w, log, go, die, call120) {
   const alive = P.filter(p => !p.dead);
   if (alive.length < 30) return; // 极端低人口保护
 
-  // A) 过劳晕倒与高危工伤（煤矿/钢铁/建材/维修/消防）
+  // A) 过劳晕倒与高危工伤（严格收紧阈值：仅极端透支 energy<=4 且饥饿才偶发晕厥，避免满大街频发晕倒！）
   const working = alive.filter(p => p.age >= 18 && !p.prison && !p.ill && !p.emergency && !['睡觉', '午睡'].includes(p.action));
-  const exhausted = working.find(p => (p.energy ?? 80) <= 14 && chance(0.28));
+  const faintingNow = alive.filter(p => p.awaitHelp || p.ill === '过劳晕厥').length;
+  const exhausted = faintingNow < 1 ? working.find(p => (p.energy ?? 80) <= 4 && (p.food ?? 60) < 35 && chance(0.035)) : null;
   if (exhausted) {
     w.lifeStats.accidents += 1;
-    // 倒地求助：不自动派 120，必须由附近路人发现并选择是否帮忙拨打 120，超时无人施救可能离世！
     if (call120) call120(exhausted, '过劳晕厥', 30, false);
     else { exhausted.ill = '过劳晕厥'; exhausted.health = Math.max(18, (exhausted.health || 70) - 30); }
     log('健康', `⚠️ 过劳晕倒：${exhausted.name} 连续透支体力倒在路边，亟待路人发现并拨打 120 施救！`, exhausted, null, exhausted.at ?? 1);
   }
 
   const highRiskWorkers = working.filter(p => /煤矿|钢铁|建材|维修|消防|工匠/.test(p.job || ''));
-  if (highRiskWorkers.length && chance(0.08)) {
+  if (faintingNow < 1 && highRiskWorkers.length && chance(0.025)) {
     const worker = pick(highRiskWorkers);
     const severe = chance(0.25);
     w.lifeStats.workInjuries += 1;
