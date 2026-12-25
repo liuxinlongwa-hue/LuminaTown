@@ -405,7 +405,7 @@ export function engine(w,save,ask=()=>{},live=false){
   log('法治',`⚖ 拾光人民法院${judge?'法官 '+judge.name+' ':''}公开宣判：${offender.name} 犯「${offender.prison.crime}」，判处拾光监狱服刑 ${totalHours} 小时${wasEscaped?'（越狱逃跑刑期翻倍！）':''}${assetMsg}！${soldHouseNames.length?' 拍卖明细：'+soldHouseNames.join('、'):''}`,offender,judge,53)
   pushBanner('law',`⚖ 法院宣判与财产充公 · ${offender.name} 入狱服刑 ${totalHours}h`,`罪名「${offender.prison.crime}」${assetMsg}`)
  }
- const soc=societySystem(w,log,{go,relation,sendToPrison:sentenceToPrison,pushBanner})
+ const soc=societySystem(w,log,{go,relation,sendToPrison:sentenceToPrison,pushBanner,ask})
  for(const p of P)if(p.remoteCity)delete p.remoteCity
   function addRumor(kind,msg,subject,deltaTrust=0){
    const list=w.rumors??=[]
@@ -2577,7 +2577,7 @@ function leisure(p,m){
   }
   if(op==='weather'){
    w.anomalies??=[]
-   w.anomalies.unshift({t:w.t,op:'weather',targetId:null,desc:'天空天气在毫无征兆下瞬间异变'})
+   w.anomalies.unshift({t:w.t,op:'weather',targetId:null,desc:`天气在毫无征兆下瞬间剧变为${weather[w.weather]}，气温突变至 ${w.temp}°C`})
    if(w.anomalies.length>15)w.anomalies.length=15
   }
   for(const d of dialogues.slice())if(!valid(d))stopOne(d)

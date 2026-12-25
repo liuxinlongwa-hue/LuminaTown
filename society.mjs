@@ -18,7 +18,7 @@ const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
 export function societySystem(w, log, hooks = {}) {
   const P = w.people;
   const S = w.shops;
-  const { go, relation, sendToPrison, pushBanner } = hooks;
+  const { go, relation, sendToPrison, pushBanner, ask } = hooks;
 
   w.society ??= {
     nightMarketLegal: false,
@@ -536,48 +536,20 @@ export function societySystem(w, log, hooks = {}) {
   }
 
   // =========================================================================
-  // 闭环 9：👁️ 「上帝异象探索者」（楚门的世界：敏锐居民研究上帝行为与世界真相！）
+  // 闭环 9：👁️ 客观异常感知 → 纯 DeepSeek AI 自主思考、自主决定发帖或聊天（零写死模板！）
   // =========================================================================
   function godAnomalyInvestigators() {
-    if (w.t % 140 !== 55) return;
-    const recentAnom = (w.anomalies || []).filter(a => w.t - a.t <= 1440);
-    const hasWeird = recentAnom.length > 0 || P.some(p => !p.dead && p.odd);
-    if (!hasWeird) return;
-    const thinkers = P.filter(p => !p.dead && !p.prison && p.age >= 16 && !p.duty && !p.emergency && (p.odd || p.trait === '敏锐' || p.trait === '细腻' || /教师|医生|学生|监察/.test(p.job || '')));
+    if (w.t % 90 !== 35 || w.speed > 5 || !ask) return;
+    const recentAnom = (w.anomalies || []).filter(a => w.t - a.t <= 720 && !a.notified);
+    if (!recentAnom.length) return;
+    const anom = recentAnom[0];
+    anom.notified = true;
+    const thinkers = P.filter(p => !p.dead && !p.prison && p.age >= 16 && !p.duty && !p.emergency && !['睡觉', '午睡'].includes(p.action) && (p.odd || p.trait === '敏锐' || p.trait === '细腻' || /教师|医生|学生|监察/.test(p.job || '')));
     if (!thinkers.length) return;
     const obs = pick(thinkers);
-    obs.awakening = clamp((obs.awakening || 0) + 18 + rand(15));
-    const anom = recentAnom[0]?.desc || '城里接连出现违背常理的怪事';
-    if (obs.awakening < 45) {
-      mem(obs, '异象', `注意到「${anom}」，越想越不对劲，开始暗中记录城里的反常规律`);
-      log('心声', `🔍 异象察觉：${obs.name} 对「${anom}」起疑，开始在笔记本上记录反常线索。`, obs, null, obs.inside ?? obs.at);
-    } else if (obs.awakening < 80) {
-      mem(obs, '异象', `整理了多起反常记录（「${anom}」），怀疑拾光城头顶是不是有一股神秘力量在干预`);
-      log('奇闻', `👁️ 神秘研究：${obs.name} 深入研究「${anom}」，私下怀疑拾光城背后是否藏着一双看不见的手（“上帝”）！`, obs, null, 44);
-      if (!w.network?.outage && chance(0.82)) {
-        const titles = [
-          `细思极恐！我到底是不是真人？拾光城会不会是个虚拟世界？`,
-          `关于「${anom.slice(0, 10)}」的调查：我们头顶上真的有“上帝”吗？`,
-          `大家有没有怀疑过：我们其实活在一场被围观的模拟世界里？`,
-        ];
-        const vObj = publishVideo(w, {
-          authorId: obs.id, authorName: obs.name, authorJob: obs.job, city: '拾光城',
-          title: pick(titles),
-          caption: `我连续记录了「${anom}」等完全违背自然规律的怪事，越来越怀疑我们到底是不是真人、头顶有没有一双看不见的手！大家怎么看？`,
-          tag: '世界真相', intent: 'mystery', placeId: 44,
-        }, log);
-        if (vObj) { vObj.recScore = Math.max(vObj.recScore || 20, 48); vObj.isHot = true; }
-      }
-    } else {
-      // 觉醒度突破 80：召集同好成立「拾光异象研究小组」并触发全城紫色大飘屏！
-      obs.awakening = 65; // 保持高觉醒持续探索但不刷屏
-      const partner = pick(thinkers.filter(x => x.id !== obs.id)) || null;
-      if (partner) partner.awakening = clamp((partner.awakening || 0) + 25);
-      const teamTxt = partner ? `${obs.name} 与 ${partner.name}` : obs.name;
-      mem(obs, '异象', `与同好深入推演「${anom}」，几乎确信我们活在一座被“上帝”注视的模拟之城里！`);
-      log('奇闻', `👁️ 觉醒时刻！${teamTxt} 在图书馆比对多起异象线索（「${anom}」），大胆提出假说：「我们头顶上真的有一位上帝在注视着拾光城！」引发全城热议！`, obs, partner, 44);
-      pushBanner?.('mystery', `👁️ 拾光未解之谜 · ${teamTxt} 提出“上帝存在假说”！`, `因「${anom}」引发全城哲学大辩论，有人信服、有人笑称魔怔`);
-    }
+    obs.awakening = clamp((obs.awakening || 0) + 15 + rand(12));
+    mem(obs, '异象', `亲历异常现象：${anom.desc}`);
+    ask(obs, `你刚刚亲眼感知到一件极不寻常的事：${anom.desc}。请完全按你自己的性格与认知自由思考（thought）：这只是巧合，还是这个世界本身有什么不对劲（比如天气/命运背后是不是有人在操控、自己到底是不是真人）？如果你真想表达，可以自己决定要不要用 postVideo 发一条原创帖子问问大家，不想发就省略。`);
   }
 
   function tick() {
