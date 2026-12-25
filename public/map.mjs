@@ -935,31 +935,41 @@ export function map(canvas,get,select){
      pen.box(ax,ay,36.4,8.8,104,2.6,season===3?'#e8eef0':'#324a42')
      pen.box(ax+2.9,ay,30.5,0.6,58,5.2,'#fff3d4')
     }
-    // 拾光河两岸 3D 滨河白石护栏 + 复古小路灯 + 樱花/抹茶滨河景观树（自动避让两座跨河大桥）
+    // 拾光河两岸 3D 立体红砖护坡河堤 + 洁白金属栏杆 + 复古小路灯 + 粉樱/抹茶滨河景观树（自动避让两座跨河大桥）
     const bridgeYs=[south(354),south(613)]
     const riverX=y=>740+Math.round(11*Math.sin(y/90)+5*Math.sin(y/32))
-    for(let ry=-240;ry<=1320;ry+=36){
+    for(let ry=-320;ry<=1400;ry+=36){
      const nearBridge=bridgeYs.some(by=>Math.abs(ry-by)<46)
      const nextNearBridge=bridgeYs.some(by=>Math.abs(ry+36-by)<46)
      if(nearBridge)continue
      const rx=riverX(ry),rx2=riverX(ry+36)
      for(const side of [-1,1]){
+      // 立体石质护岸墙 + 抬升红砖步道（让水面呈现真实下沉立体感）
+      const bankX=rx+side*41.5,walkX=rx+side*51
+      pen.box(bankX,ry+18,1.1,4.5,38,2.2,'#ddd6c6')
+      pen.box(walkX,ry+18,0.85,16,38,1.7,'#cc8676')
       const ux=rx+side*43,ux2=rx2+side*43
-      pen.box(ux,ry,2.6,1.6,1.6,5.2,'#f4f1e8')
-      if(!nextNearBridge&&ry+36<=1320){
-       pen.rod(ux,ry,4.6,ux2,ry+36,4.6,0.55,'#ede8dc')
-       pen.rod(ux,ry,2.5,ux2,ry+36,2.5,0.4,'#dfd9cc')
+      pen.box(ux,ry,3.8,1.6,1.6,5.2,'#f4f1e8')
+      if(!nextNearBridge&&ry+36<=1400){
+       pen.rod(ux,ry,5.8,ux2,ry+36,5.8,0.55,'#f0ece2')
+       pen.rod(ux,ry,3.6,ux2,ry+36,3.6,0.4,'#dfd9cc')
+      }
+      // 滨河复古小路灯
+      if((Math.abs(ry)%180)===0){
+       const lx=rx+side*58
+       pen.rod(lx,ry,1.5,lx,ry,18,0.65,'#404852')
+       pen.ball(lx,ry,18.8,2.0,2.0,2.0,night?'#ffe4a3':'#f4f1e8')
       }
       // 每隔一段在滨河步道外侧点缀柔和粉樱或抹茶小树
       if((Math.abs(ry)%144)===0){
-       const tx=rx+side*68,ty=ry
+       const tx=rx+side*70,ty=ry
        const hitB=B.some(b=>b&&Math.hypot(b.x-tx,b.y-ty)<62)
        if(!hitB){
         const isSakura=season===0||((ry/144+side)%2===0)
         pen.rod(tx,ty,0.2,tx,ty,11,1.25,'#7f5c44')
-        pen.ball(tx,ty,15.5,7.4,7.4,6.8,isSakura?'#ea97b1':'#69a358')
-        pen.ball(tx-3.2,ty+2.2,18.2,5.0,5.0,4.8,isSakura?'#f7b8cc':'#8bc26c')
-        pen.ball(tx+2.8,ty-1.8,19.4,4.2,4.2,4.0,isSakura?'#ffd6e3':'#a9d684')
+        pen.ball(tx,ty,15.5,7.8,7.8,7.2,isSakura?'#ea97b1':'#69a358')
+        pen.ball(tx-3.2,ty+2.2,18.5,5.2,5.2,5.0,isSakura?'#f7b8cc':'#8bc26c')
+        pen.ball(tx+2.8,ty-1.8,19.8,4.4,4.4,4.2,isSakura?'#ffd6e3':'#a9d684')
        }
       }
      }
@@ -2002,7 +2012,7 @@ export function map(canvas,get,select){
   // 下雪天银白柔和冷氛围层
   if(env.snow>0.05){
    c.save()
-   c.fillStyle=`rgba(232,242,252,${(0.16*env.snow).toFixed(3)})`
+   c.fillStyle=`rgba(232,242,252,${(0.06*env.snow).toFixed(3)})`
    c.fillRect(0,0,W,H)
    c.restore()
   }
@@ -2050,11 +2060,12 @@ export function map(canvas,get,select){
      }
     }
    }
-   // 雷阵雨真实分叉锯齿闪电 + 云层瞬时闪光
-   const boltOn=w.weather===7&&(Math.sin(fallT*1.9)>0.975||w.lightningAt&&w.t-w.lightningAt<1)
+   // 雷阵雨真实分叉锯齿闪电（仅 85ms 瞬时电光，绝不再持续全屏发白！）
+   const rtMs=performance.now()%4200
+   const boltOn=w.weather===7&&(rtMs<85||(rtMs>150&&rtMs<195))
    if(boltOn){
-    c.fillStyle=`rgba(235,244,255,${(0.24*alpha).toFixed(3)})`;c.fillRect(0,0,W,H)
-    let bx=W*(0.22+((Math.floor(fallT*2)%5)*0.15)),by=0
+    c.fillStyle=`rgba(220,236,255,${(0.11*alpha).toFixed(3)})`;c.fillRect(0,0,W,H)
+    let bx=W*(0.22+((Math.floor(performance.now()/4200)%5)*0.15)),by=0
     c.strokeStyle='rgba(255,255,255,0.92)';c.lineWidth=2.6;c.beginPath();c.moveTo(bx,by)
     for(let s=1;s<=7;s++){
      bx+=((s%2?1:-1)*(18+((s*13)%24)));by+=H*0.095

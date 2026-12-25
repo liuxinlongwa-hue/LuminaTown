@@ -1,408 +1,526 @@
-// LuminaTown WebGL2 微缩模型渲染引擎（Diorama Studio Renderer）
-// 特性：2048×2048 实时定向 PCF 柔和阴影 + 黄金时刻暖金/冷蓝双半球光照 + 墙角接触 AO + 动态反光水波 + 奶油暖色调映射
+// LuminaTown Three.js PBR 微缩景观渲染引擎（Golden-Hour Miniature Diorama Renderer）
+// 特性：Three.js WebGL2 + RoomEnvironment IBL + 2048×2048 PCFSoftShadowMap + 5 类物理 PBR 自动材质分桶
+//       + 3D 动态反光河流水体 + UnrealBloomPass 霓虹柔光 + ACES Filmic 电影色调映射
+import * as THREE from './vendor/three/three.module.js';
+import { RoomEnvironment } from './vendor/three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from './vendor/three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from './vendor/three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from './vendor/three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from './vendor/three/addons/postprocessing/OutputPass.js';
 
-const SHADOW_VS = `#version 300 es
-layout(location=0) in vec3 aPosition;
-uniform vec2 uSunCenter;
-uniform float uSunRange;
+// 3D 拾光河动态反光水体着色器（浅滩青绿渐变 + 双层自然波纹 + 黄金时刻暖金镜面高光）
+const WATER_VS = `
+varying vec2 vWorldXY;
+varying vec2 vUv;
 void main() {
-  vec2 p = aPosition.xy - uSunCenter;
-  // 与主太阳光方向 (-0.42, -0.45, 0.78) 精准对齐的正交光空间投影
-  float lx =  0.73 * p.x - 0.68 * p.y;
-  float ly =  0.53 * p.x + 0.57 * p.y + 0.62 * aPosition.z;
-  float lz = -0.42 * p.x - 0.45 * p.y + 0.78 * aPosition.z;
-  gl_Position = vec4(lx / uSunRange, ly / uSunRange, clamp(-lz / (uSunRange * 1.6), -0.98, 0.98), 1.0);
+  vUv = uv;
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldXY = wp.xy;
+  gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
 
-const SHADOW_FS = `#version 300 es
+const WATER_FS = `
 precision highp float;
-void main() {}`;
-
-const VS = `#version 300 es
-layout(location=0) in vec3 aPosition;
-layout(location=1) in vec3 aColor;
-uniform vec4 uCamera, uProject;
-uniform float uPersp, uEyeZ, uAspect;
-uniform vec2 uSunCenter;
-uniform float uSunRange;
-out vec3 vColor;
-out vec2 vUV;
-out vec2 vWorld;
-out float vZ;
-out float vFog;
-out vec3 vShadowCoord;
-void main() {
-  vec2 p = aPosition.xy - uCamera.xy;
-  float rx = uCamera.z * p.x - uCamera.w * p.y;
-  float ry = uCamera.w * p.x + uCamera.z * p.y;
-  // 正交俯视（上帝微缩沙盘视角）
-  float depth = .694 * ry + .72 * aPosition.z;
-  vec4 ortho = vec4(rx * uProject.x, (.694 * aPosition.z - .72 * ry) * uProject.y,
-                    (depth - uProject.w) * uProject.z, 1.);
-  // 真 3D 第一人称透视
-  float near = 6.0, far = 1600.0;
-  float fwd = -ry + 44.0;
-  float side = rx;
-  float up = aPosition.z - uEyeZ + fwd * 0.16;
-  float fov = 1.65;
-  float zClip = fwd * (far + near) / (far - near) - 2.0 * far * near / (far - near);
-  vec4 persp = vec4((side * fov) / uAspect, up * fov, zClip, fwd);
-  gl_Position = uPersp > 0.99 ? persp : uPersp < 0.01 ? ortho : mix(ortho, persp / max(fwd, 12.0), uPersp);
-  vFog = uPersp * clamp((fwd - 220.0) / 860.0, 0.0, 0.82);
-  vColor = aColor;
-  vWorld = aPosition.xy;
-  vZ = aPosition.z;
-  vUV = (aPosition.xy + vec2(3200., 2200.)) / vec2(7800., 5600.);
-  // 计算光空间阴影坐标
-  vec2 sp = aPosition.xy - uSunCenter;
-  float lx =  0.73 * sp.x - 0.68 * sp.y;
-  float ly =  0.53 * sp.x + 0.57 * sp.y + 0.62 * aPosition.z;
-  float lz = -0.42 * sp.x - 0.45 * sp.y + 0.78 * aPosition.z;
-  vShadowCoord = vec3(lx / uSunRange * 0.5 + 0.5, ly / uSunRange * 0.5 + 0.5, clamp(-lz / (uSunRange * 1.6), -0.98, 0.98) * 0.5 + 0.5);
-}`;
-
-const FS = `#version 300 es
-precision highp float;
-in vec3 vColor;
-in vec2 vUV;
-in vec2 vWorld;
-in float vZ;
-in float vFog;
-in vec3 vShadowCoord;
-uniform sampler2D uTexture;
-uniform sampler2D uShadowMap;
-uniform bool uGround;
-uniform float uLight;
 uniform float uTime;
-uniform vec3 uSky;
-out vec4 outColor;
+uniform float uLight;
+varying vec2 vWorldXY;
+varying vec2 vUv;
 
 float hash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.5);
   return fract(p.x * p.y);
 }
 float vnoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash21(i), hash21(i + vec2(1,0)), f.x),
-             mix(hash21(i + vec2(0,1)), hash21(i + vec2(1,1)), f.x), f.y);
-}
-
-// 9-tap PCF 柔和微缩模型阴影采样
-float calcShadow(vec3 sc) {
-  if (sc.x < 0.01 || sc.x > 0.99 || sc.y < 0.01 || sc.y > 0.99) return 1.0;
-  float bias = uGround ? 0.0012 : 0.0022;
-  float texel = 1.0 / 2048.0;
-  float sum = 0.0;
-  for (int dx = -1; dx <= 1; dx++) {
-    for (int dy = -1; dy <= 1; dy++) {
-      float d = texture(uShadowMap, sc.xy + vec2(float(dx), float(dy)) * texel * 1.45).r;
-      sum += (sc.z - bias <= d) ? 1.0 : 0.0;
-    }
-  }
-  return sum / 9.0;
+  return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+             mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
 void main() {
-  bool inTex = vUV.x > 0.002 && vUV.x < 0.998 && vUV.y > 0.002 && vUV.y < 0.998;
-  // 清新扎实的抹茶草地底色（无缝延展全图）
-  vec4 base = uGround ? (inTex ? texture(uTexture, vUV) : vec4(0.575, 0.710, 0.430, 1.0)) : vec4(vColor, 1.);
-  vec3 col = base.rgb;
+  float bankDist = min(vUv.x, 1.0 - vUv.x) * 2.0; // 0=岸边, 1=河心
+  float w1 = vnoise(vWorldXY * 0.042 + vec2(uTime * 0.28, uTime * 0.52));
+  float w2 = vnoise(vWorldXY * 0.095 - vec2(uTime * 0.22, -uTime * 0.36));
+  float w3 = vnoise(vWorldXY * 0.21 + vec2(-uTime * 0.16, uTime * 0.31));
+  float wave = w1 * 0.50 + w2 * 0.34 + w3 * 0.16;
 
-  if (uGround) {
-    float n0 = vnoise(vWorld * 0.0075);
-    float n1 = vnoise(vWorld * 0.11);
-    float n2 = vnoise(vWorld * 0.42);
-    float n3 = hash21(floor(vWorld * 1.5));
-    if (!inTex) {
-      float sp = hash21(floor(vWorld * 0.055));
-      if (sp > 0.962) col = mix(col, vec3(0.49, 0.70, 0.36), 0.38);
-      else if (sp < 0.016) col = mix(col, vec3(0.98, 0.89, 0.72), 0.42);
-    }
-    bool isWater = col.b > col.r + 0.12 && col.b > col.g - 0.06;
-    bool isGrass = col.g > col.r + 0.035 && col.g > col.b + 0.05;
-    if (isWater) {
-      // 清澈流动水波 + 黄金时刻暖色镜面高光
-      float w1 = vnoise(vWorld * 0.045 + vec2(uTime * 0.35, uTime * 0.55));
-      float w2 = vnoise(vWorld * 0.11 - vec2(uTime * 0.25, -uTime * 0.42));
-      float wave = (w1 * 0.6 + w2 * 0.4);
-      col = mix(vec3(0.24, 0.58, 0.72), vec3(0.42, 0.76, 0.85), wave);
-      float glint = smoothstep(0.75, 0.92, wave) * 0.28 * smoothstep(0.50, 0.92, uLight);
-      col += vec3(1.0, 0.95, 0.82) * glint;
-    } else if (isGrass) {
-      float patchTint = (n0 - 0.5) * 0.07;
-      float detail = (n1 - 0.5) * 0.075 + (n2 - 0.5) * 0.065 + (n3 - 0.5) * 0.03;
-      col += vec3(patchTint * 0.7 + detail * 0.55, patchTint * 0.9 + detail * 0.95, patchTint * 0.35 + detail * 0.4);
-    } else {
-      float grit = (n2 - 0.5) * 0.035 + (n3 - 0.5) * 0.022;
-      col += vec3(grit);
-    }
-  } else {
-    // 地面接触环境光遮蔽（Ground Contact AO）：墙角、树根与车底扎实落地
-    float ao = mix(0.80, 1.0, smoothstep(0.0, 8.0, vZ));
-    col *= ao;
-  }
+  vec3 deepCol = vec3(0.19, 0.52, 0.67);
+  vec3 midCol  = vec3(0.30, 0.68, 0.78);
+  vec3 edgeCol = vec3(0.46, 0.79, 0.84);
+  vec3 col = mix(edgeCol, mix(deepCol, midCol, wave), smoothstep(0.0, 0.34, bankDist));
 
-  // 实时软阴影：白天呈干净柔和的微缩模型冷蓝影，夜晚自然减弱
-  float sunStrength = smoothstep(0.50, 0.92, uLight);
-  float sh = calcShadow(vShadowCoord);
-  vec3 shadowTint = mix(vec3(0.62, 0.67, 0.78), vec3(1.0), sh);
-  vec3 warmSun = mix(vec3(0.86, 0.90, 1.02), vec3(1.03, 0.99, 0.92), sunStrength);
+  // 柔和岸边浅浪白边
+  float foam = (1.0 - smoothstep(0.0, 0.13, bankDist)) * smoothstep(0.46, 0.74, w2);
+  col = mix(col, vec3(0.90, 0.96, 0.98), foam * 0.45);
 
-  vec3 lit = col * uLight * warmSun * mix(vec3(1.0), shadowTint, 0.78 * sunStrength);
-  // 温和饱和度提纯与轻微暖胶片对比度（绝不拉白暗部）
-  float lum = dot(lit, vec3(0.299, 0.587, 0.114));
-  lit = mix(vec3(lum), lit, 1.12);
-  lit = clamp((lit - 0.5) * 1.06 + 0.5, 0.0, 1.0);
-  lit = mix(lit, uSky, vFog);
-  outColor = vec4(clamp(lit, 0.0, 1.0), base.a);
+  // 黄金时刻水面暖色镜面高光
+  float sunFactor = smoothstep(0.50, 0.92, uLight);
+  float glint = smoothstep(0.70, 0.88, wave) * 0.30 * sunFactor;
+  float sparkle = smoothstep(0.84, 0.95, w3 * 0.55 + w2 * 0.45) * 0.35 * sunFactor;
+  col += vec3(1.0, 0.95, 0.84) * (glint + sparkle);
+
+  // 昼夜亮度柔和适配
+  vec3 nightTint = mix(vec3(0.38, 0.48, 0.64), vec3(1.0), smoothstep(0.45, 0.95, uLight));
+  col *= nightTint * mix(0.68, 1.0, uLight);
+
+  gl_FragColor = vec4(col, 0.94);
 }`;
 
-function buildProgram(gl, vsSrc, fsSrc) {
-  const program = gl.createProgram();
-  for (const [type, source] of [[gl.VERTEX_SHADER, vsSrc], [gl.FRAGMENT_SHADER, fsSrc]]) {
-    const shader = gl.createShader(type);
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
-    gl.attachShader(program, shader);
-    gl.deleteShader(shader);
+// 颜色识别：将几何体自动分桶到 5 种物理 PBR 材质，兼顾零侵入兼容与极致材质对比
+const GLASS_HEX = new Set([
+  '#7ec0cc', '#8ed0d6', '#8acbe0', '#b2ddf5', '#b4d6e0', '#9ccbe0', '#8ec1d6',
+  '#9ad0e6', '#77939a', '#7bb8d6', '#88c5cf', '#9ccbe8', '#76c7de',
+]);
+const EMISSIVE_HEX = new Set([
+  '#ff6bb5', '#5ce6ff', '#b572ff', '#ffd257', '#54ccff', '#ff647f', '#4de3ad', '#ff7cc2',
+  '#ffd787', '#ffe4a3', '#ffd88a', '#ffe8b0', '#ffdf9e', '#ffe5a8', '#fff9db', '#fff6cc',
+  '#fff7c2', '#ffe666', '#ff3830', '#ff3b30', '#ff4d45', '#ff2e2e', '#388bff', '#2f7cf6',
+  '#ff6347', '#ffd480', '#ffc77f', '#c8ecff', '#bce6ff', '#ffe099', '#d99082',
+]);
+const GLOSS_HEX = new Set([
+  '#e46458', '#6ba8de', '#f3c84c', '#f5f2ea', '#72c79f', '#ec8f4e',
+  '#fbfcfd', '#f4f7fb', '#e34b42', '#e0483e', '#2c5da1', '#f7d859',
+  '#f7f5f0', '#eef1f4', '#e5ecf0', '#f3f0e8',
+]);
+const FOLIAGE_HEX = new Set([
+  '#e58ca8', '#f5b0c6', '#ffd6e4', '#ea97b1', '#f7b8cc', '#ffd6e3',
+  '#58904e', '#75b060', '#9fd07d', '#69a358', '#8bc26c', '#a9d684',
+  '#629956', '#87bf6b', '#f5afc4', '#528a49', '#7bb562', '#a2cf7e',
+  '#4f8f5c', '#68ad72', '#5aa066', '#5a9e63', '#6fb878', '#456f3b', '#6b944f',
+  '#c95a44', '#e67652', '#f79c6a', '#d6a042', '#ebc058', '#fae078',
+  '#3c7354', '#5ca16b', '#7bc282', '#35694c', '#4d8a5b', '#6ba86e',
+]);
+
+function classifyMaterial(hex, isBall = false) {
+  const c = (hex || '').toLowerCase();
+  if (EMISSIVE_HEX.has(c)) return 'emissive';
+  if (GLASS_HEX.has(c)) return 'glass';
+  if (FOLIAGE_HEX.has(c)) return 'foliage';
+  if (GLOSS_HEX.has(c)) return 'gloss';
+  return isBall ? 'foliage' : 'matte';
+}
+
+const BUCKET_NAMES = ['matte', 'glass', 'foliage', 'gloss', 'emissive'];
+
+function createBucket(initialFloats = 4096) {
+  return {
+    pos: new Float32Array(initialFloats),
+    nor: new Float32Array(initialFloats),
+    col: new Float32Array(initialFloats),
+    used: 0,
+  };
+}
+
+function ensureBucket(b, add) {
+  if (b.used + add <= b.pos.length) return;
+  let cap = b.pos.length;
+  while (cap < b.used + add) cap *= 2;
+  const np = new Float32Array(cap), nn = new Float32Array(cap), nc = new Float32Array(cap);
+  np.set(b.pos.subarray(0, b.used));
+  nn.set(b.nor.subarray(0, b.used));
+  nc.set(b.col.subarray(0, b.used));
+  b.pos = np; b.nor = nn; b.col = nc;
+}
+
+const _tmpColor = new THREE.Color();
+function hexToLinearRGB(hex) {
+  _tmpColor.set(hex || '#cccccc');
+  return [_tmpColor.r, _tmpColor.g, _tmpColor.b];
+}
+
+// 构造 3D 拾光河立体弯曲水面几何体（标准右手系 X=x, Y=-y, Z=z）
+function buildRiverWaterGeometry() {
+  const yStart = -2200, yEnd = 3400, step = 28;
+  const halfW = 39;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  let row = 0;
+  for (let y = yStart; y <= yEnd; y += step) {
+    const cx = 740 + 11 * Math.sin(y / 90) + 5 * Math.sin(y / 32);
+    const v = (y - yStart) / 600;
+    positions.push(cx - halfW, -y, 0.36);
+    uvs.push(0, v);
+    positions.push(cx + halfW, -y, 0.36);
+    uvs.push(1, v);
+    if (row > 0) {
+      const a = (row - 1) * 2, b = a + 1, c = row * 2, d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+    row++;
   }
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
-  return program;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 export function renderer(canvas) {
-  const gl = canvas.getContext('webgl2');
-  if (!gl) throw new Error('WebGL2 unavailable');
+  const webglRenderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    powerPreference: 'high-performance',
+    alpha: false,
+  });
+  webglRenderer.shadowMap.enabled = true;
+  webglRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  webglRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+  webglRenderer.toneMappingExposure = 0.88;
+  webglRenderer.outputColorSpace = THREE.SRGBColorSpace;
+  webglRenderer.setClearColor(0x7fa35c, 1);
 
-  const program = buildProgram(gl, VS, FS);
-  const shadowProg = buildProgram(gl, SHADOW_VS, SHADOW_FS);
+  const scene = new THREE.Scene();
 
-  // 2048×2048 实时深度阴影贴图
-  const SHADOW_SIZE = 2048;
-  const shadowTex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, shadowTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  const shadowFBO = gl.createFramebuffer();
-  gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFBO);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0);
-  gl.drawBuffers([gl.NONE]);
-  gl.readBuffer(gl.NONE);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  // 摄影棚微缩模型 IBL 环境反射光（重点服务玻璃与车漆高光，不冲淡暗部阴影）
+  const pmrem = new THREE.PMREMGenerator(webglRenderer);
+  const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environment = envTex;
+  pmrem.dispose();
 
-  const sCenterLoc = gl.getUniformLocation(shadowProg, 'uSunCenter');
-  const sRangeLoc = gl.getUniformLocation(shadowProg, 'uSunRange');
+  // 黄金时刻主太阳光 + 2048×2048 柔和阴影
+  const sunLight = new THREE.DirectionalLight(0xffe7bd, 1.48);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.bias = -0.00045;
+  sunLight.shadow.normalBias = 0.75;
+  sunLight.shadow.radius = 2.8;
+  sunLight.shadow.camera.near = 60;
+  sunLight.shadow.camera.far = 5200;
+  scene.add(sunLight);
+  scene.add(sunLight.target);
 
-  gl.useProgram(program);
-  const camera = gl.getUniformLocation(program, 'uCamera'), project = gl.getUniformLocation(program, 'uProject');
-  const light = gl.getUniformLocation(program, 'uLight'), groundPass = gl.getUniformLocation(program, 'uGround');
-  const perspLoc = gl.getUniformLocation(program, 'uPersp'), eyeZLoc = gl.getUniformLocation(program, 'uEyeZ');
-  const aspectLoc = gl.getUniformLocation(program, 'uAspect'), skyLoc = gl.getUniformLocation(program, 'uSky');
-  const sunCenterLoc = gl.getUniformLocation(program, 'uSunCenter'), sunRangeLoc = gl.getUniformLocation(program, 'uSunRange');
-  const timeLoc = gl.getUniformLocation(program, 'uTime');
-  gl.uniform1i(gl.getUniformLocation(program, 'uTexture'), 0);
-  gl.uniform1i(gl.getUniformLocation(program, 'uShadowMap'), 1);
+  // 克制的冷蓝天空 + 草地反光双半球补光（保留清晰柔和的微缩模型阴影对比）
+  const hemiLight = new THREE.HemisphereLight(0xa4cdf5, 0x5c7546, 0.42);
+  hemiLight.position.set(0, 0, 1200);
+  scene.add(hemiLight);
 
-  const texture = gl.createTexture();
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-  if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
-  gl.enable(gl.DEPTH_TEST);
-  gl.polygonOffset(1, 1);
+  // 轻微轮廓背光
+  const rimLight = new THREE.DirectionalLight(0xcfe4ff, 0.16);
+  rimLight.position.set(900, 1100, 700);
+  scene.add(rimLight);
 
-  function batch() {
-    const vao = gl.createVertexArray(), buffer = gl.createBuffer();
-    gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    for (let i = 0; i < 2; i++) {
-      gl.enableVertexAttribArray(i);
-      gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12);
+  // 相机：正交（上帝微缩沙盘视角，与 map.mjs 投影公式 100% 对齐）+ 透视（第一人称漫游）
+  const orthoCam = new THREE.OrthographicCamera(-500, 500, 350, -350, 10, 9000);
+  const perspCam = new THREE.PerspectiveCamera(58, 16 / 9, 4, 2400);
+
+  // 电影级后处理管线：RenderPass + 高阈值 UnrealBloomPass（只给霓虹/灯窗加柔光）+ OutputPass
+  const composer = new EffectComposer(webglRenderer);
+  const renderPass = new RenderPass(scene, orthoCam);
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(1280, 720), 0.26, 0.48, 0.94);
+  const outputPass = new OutputPass();
+  composer.addPass(renderPass);
+  composer.addPass(bloomPass);
+  composer.addPass(outputPass);
+
+  // 5 类物理 PBR 材质池（降低哑光面环境反射，突出立体阴影与玻璃/烤漆质感对比）
+  const materials = {
+    matte: new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.88, metalness: 0.02, envMapIntensity: 0.28,
+    }),
+    glass: new THREE.MeshPhysicalMaterial({
+      vertexColors: true, roughness: 0.08, metalness: 0.22, clearcoat: 1.0, clearcoatRoughness: 0.06, envMapIntensity: 1.45,
+    }),
+    foliage: new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.80, metalness: 0.0, flatShading: true, envMapIntensity: 0.28,
+    }),
+    gloss: new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.26, metalness: 0.16, envMapIntensity: 0.92,
+    }),
+    emissive: new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.25, metalness: 0.05, emissive: new THREE.Color(0xffffff), emissiveIntensity: 0.82,
+    }),
+  };
+
+  // 地面底图 PBR 平面（接收全部 3D 软阴影）
+  const groundMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.95,
+    metalness: 0.0,
+    envMapIntensity: 0.16,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+  });
+  const groundGeo = new THREE.PlaneGeometry(7800, 5600);
+  const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+  groundMesh.position.set(700, -600, 0);
+  groundMesh.receiveShadow = true;
+  scene.add(groundMesh);
+
+  // 外围无缝扩展草地基座（避免超出 7800×5600 贴图边界时出现黑边）
+  const outerGroundMat = new THREE.MeshStandardMaterial({
+    color: 0x92b56e, roughness: 0.94, metalness: 0.0, envMapIntensity: 0.35,
+  });
+  const outerGround = new THREE.Mesh(new THREE.PlaneGeometry(24000, 18000), outerGroundMat);
+  outerGround.position.set(700, -600, -0.35);
+  outerGround.receiveShadow = true;
+  scene.add(outerGround);
+
+  // 3D 拾光河动态反光水体网格（双面渲染 + 抬高至 z=0.45 彻底覆盖底层静态河贴图）
+  const waterUniforms = { uTime: { value: 0 }, uLight: { value: 1.0 } };
+  const waterMat = new THREE.ShaderMaterial({
+    vertexShader: WATER_VS,
+    fragmentShader: WATER_FS,
+    uniforms: waterUniforms,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const waterMesh = new THREE.Mesh(buildRiverWaterGeometry(), waterMat);
+  waterMesh.position.z = 0.12;
+  waterMesh.renderOrder = 2;
+  scene.add(waterMesh);
+
+  // 静态（fixed）与动态（moving）分桶网格组
+  function createLayerGroup(castShadow = true) {
+    const group = new THREE.Group();
+    const meshes = {};
+    const buckets = {};
+    for (const name of BUCKET_NAMES) {
+      const geo = new THREE.BufferGeometry();
+      const mesh = new THREE.Mesh(geo, materials[name]);
+      mesh.castShadow = castShadow && name !== 'emissive';
+      mesh.receiveShadow = name !== 'emissive';
+      mesh.frustumCulled = false;
+      group.add(mesh);
+      meshes[name] = mesh;
+      buckets[name] = createBucket(name === 'matte' ? 32768 : 8192);
     }
-    return { vao, buffer, count: 0, capacity: 0, radius: 0 };
+    scene.add(group);
+    return { group, meshes, buckets };
   }
-  const floor = batch(), fixed = batch(), moving = batch();
-  let vertices = new Float32Array(6144);
-  let used = 0, radius = 0;
-  function reset() { used = 0; radius = 0; }
-  function vertex(p, red, green, blue) {
-    if (used + 6 > vertices.length) {
-      const larger = new Float32Array(vertices.length * 2);
-      larger.set(vertices);
-      vertices = larger;
-    }
-    radius = Math.max(radius, Math.abs(p[0]), Math.abs(p[1]), Math.abs(p[2]));
-    vertices.set(p, used); used += 3;
-    vertices[used++] = red; vertices[used++] = green; vertices[used++] = blue;
+
+  const fixedLayer = createLayerGroup(true);
+  const movingLayer = createLayerGroup(true);
+  let activeBuckets = fixedLayer.buckets;
+
+  function resetBuckets(layer) {
+    for (const name of BUCKET_NAMES) layer.buckets[name].used = 0;
   }
-  function upload(mesh, stream) {
-    Object.assign(mesh, { count: used / 6, radius });
-    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
-    if (!stream) gl.bufferData(gl.ARRAY_BUFFER, vertices.subarray(0, used), gl.STATIC_DRAW);
-    else {
-      if (used * 4 > mesh.capacity) {
-        mesh.capacity = vertices.byteLength;
-        gl.bufferData(gl.ARRAY_BUFFER, mesh.capacity, gl.DYNAMIC_DRAW);
+
+  function uploadLayer(layer) {
+    for (const name of BUCKET_NAMES) {
+      const b = layer.buckets[name];
+      const mesh = layer.meshes[name];
+      if (!b.used) {
+        mesh.visible = false;
+        continue;
       }
-      if (used) gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices, 0, used);
+      mesh.visible = true;
+      const geo = mesh.geometry;
+      const posAttr = geo.getAttribute('position');
+      if (!posAttr || posAttr.array.length < b.used) {
+        geo.setAttribute('position', new THREE.BufferAttribute(b.pos.slice(0, b.used), 3));
+        geo.setAttribute('normal', new THREE.BufferAttribute(b.nor.slice(0, b.used), 3));
+        geo.setAttribute('color', new THREE.BufferAttribute(b.col.slice(0, b.used), 3));
+      } else {
+        posAttr.array.set(b.pos.subarray(0, b.used));
+        posAttr.needsUpdate = true;
+        const norAttr = geo.getAttribute('normal');
+        norAttr.array.set(b.nor.subarray(0, b.used));
+        norAttr.needsUpdate = true;
+        const colAttr = geo.getAttribute('color');
+        colAttr.array.set(b.col.subarray(0, b.used));
+        colAttr.needsUpdate = true;
+      }
+      geo.setDrawRange(0, b.used / 3);
     }
   }
 
-  const rgb = color => Number.parseInt(color.slice(1), 16);
-  function face(a, b, c, color, d) {
-    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
-    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
-    // 黄金时刻暖金主阳光 + 清晰冷蓝背光阴影面（拉开立体明暗对比，不发灰不发白）
-    const sunDot = Math.max(0, (-0.42 * nx - 0.45 * ny + 0.78 * nz) / len);
-    const skyHemi = 0.5 + 0.5 * (nz / len);
-    const shadeR = (0.52 + 0.46 * sunDot + 0.05 * skyHemi) / 255;
-    const shadeG = (0.54 + 0.43 * sunDot + 0.06 * skyHemi) / 255;
-    const shadeB = (0.61 + 0.34 * sunDot + 0.09 * skyHemi) / 255;
-    const red = (color >> 16) * shadeR, green = ((color >> 8) & 255) * shadeG, blue = (color & 255) * shadeB;
-    vertex(a, red, green, blue); vertex(b, red, green, blue); vertex(c, red, green, blue);
-    if (d) { vertex(a, red, green, blue); vertex(c, red, green, blue); vertex(d, red, green, blue); }
+  function pushTri(bucket, a, b, c, nx, ny, nz, r, g, bl) {
+    ensureBucket(bucket, 9);
+    const u = bucket.used;
+    const p = bucket.pos, n = bucket.nor, cl = bucket.col;
+    // 左手系 (x,y,z) → 右手系 (x,-y,z)，同步交换 b/c 绕序保证正面朝外
+    p[u] = a[0]; p[u + 1] = -a[1]; p[u + 2] = a[2];
+    p[u + 3] = c[0]; p[u + 4] = -c[1]; p[u + 5] = c[2];
+    p[u + 6] = b[0]; p[u + 7] = -b[1]; p[u + 8] = b[2];
+    n[u] = nx; n[u + 1] = ny; n[u + 2] = nz;
+    n[u + 3] = nx; n[u + 4] = ny; n[u + 5] = nz;
+    n[u + 6] = nx; n[u + 7] = ny; n[u + 8] = nz;
+    cl[u] = r; cl[u + 1] = g; cl[u + 2] = bl;
+    cl[u + 3] = r; cl[u + 4] = g; cl[u + 5] = bl;
+    cl[u + 6] = r; cl[u + 7] = g; cl[u + 8] = bl;
+    bucket.used = u + 9;
   }
-  function prism(bottom, top, color) {
+
+  function face(a, b, c, color, d, matOverride = null, isBall = false) {
+    // 在右手系 (x, -y, z) 下按 (a, c, b) 计算真实朝外法线
+    const ux = c[0] - a[0], uy = -(c[1] - a[1]), uz = c[2] - a[2];
+    const vx = b[0] - a[0], vy = -(b[1] - a[1]), vz = b[2] - a[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nx /= len; ny /= len; nz /= len;
+    const matName = matOverride || classifyMaterial(color, isBall);
+    const bucket = activeBuckets[matName];
+    const [r, g, bl] = hexToLinearRGB(color);
+    pushTri(bucket, a, b, c, nx, ny, nz, r, g, bl);
+    if (d) pushTri(bucket, a, c, d, nx, ny, nz, r, g, bl);
+  }
+
+  function prism(bottom, top, color, matOverride = null) {
     for (let i = 0; i < bottom.length; i++) {
       const j = (i + 1) % bottom.length;
-      face(bottom[i], bottom[j], top[j], color, top[i]);
+      face(bottom[i], bottom[j], top[j], color, top[i], matOverride);
     }
     for (let i = 1; i < bottom.length - 1; i++) {
-      face(bottom[0], bottom[i + 1], bottom[i], color);
-      face(top[0], top[i], top[i + 1], color);
+      face(bottom[0], bottom[i + 1], bottom[i], color, null, matOverride);
+      face(top[0], top[i], top[i + 1], color, null, matOverride);
     }
   }
+
   const square = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
   const circle = Array.from({ length: 8 }, (_, i) => {
     const a = i * Math.PI / 4;
     return [Math.cos(a), Math.sin(a)];
   });
-  const sphere = Array.from({ length: 4 }, (_, i) => {
-    const phi = ((i + 1) / 5 - .5) * Math.PI;
-    return circle.map(([u, v]) => [u * Math.cos(phi), v * Math.cos(phi), Math.sin(phi)]);
+  // 精致低多边形切面树冠/球体（6 纬 × 10 经，兼具立体圆润感与可爱 Low-Poly 切面光影）
+  const sphereSegs = 10;
+  const sphereCircle = Array.from({ length: sphereSegs }, (_, i) => {
+    const a = i * Math.PI * 2 / sphereSegs;
+    return [Math.cos(a), Math.sin(a)];
   });
+  const sphere = Array.from({ length: 4 }, (_, i) => {
+    const phi = ((i + 1) / 5 - 0.5) * Math.PI;
+    return sphereCircle.map(([u, v]) => [u * Math.cos(phi), v * Math.cos(phi), Math.sin(phi)]);
+  });
+
   const pen = {
-    box(x, y, z, w, d, h, color, yaw = 0) {
+    box(x, y, z, w, d, h, color, yaw = 0, mat = null) {
       const c = Math.cos(yaw), s = Math.sin(yaw);
       const ring = height => square.map(([i, j]) => {
         const u = i * w / 2, v = j * d / 2;
         return [x + u * c - v * s, y + u * s + v * c, height];
       });
-      prism(ring(z - h / 2), ring(z + h / 2), rgb(color));
+      prism(ring(z - h / 2), ring(z + h / 2), color, mat);
     },
-    ball(x, y, z, rx, ry, rz, color) {
+    ball(x, y, z, rx, ry, rz, color, mat = null) {
       const rings = sphere.map(ring => ring.map(([u, v, w]) => [x + rx * u, y + ry * v, z + rz * w]));
       const bottom = [x, y, z - rz];
       const top = [x, y, z + rz];
-      const tint = rgb(color);
-      for (let i = 0; i < circle.length; i++) {
-        const j = (i + 1) % circle.length;
-        face(bottom, rings[0][j], rings[0][i], tint);
+      for (let i = 0; i < sphereSegs; i++) {
+        const j = (i + 1) % sphereSegs;
+        face(bottom, rings[0][j], rings[0][i], color, null, mat, true);
         for (let k = 1; k < rings.length; k++) {
-          face(rings[k - 1][i], rings[k - 1][j], rings[k][j], tint, rings[k][i]);
+          face(rings[k - 1][i], rings[k - 1][j], rings[k][j], color, rings[k][i], mat, true);
         }
-        face(top, rings[3][i], rings[3][j], tint);
+        face(top, rings[3][i], rings[3][j], color, null, mat, true);
       }
     },
-    rod(x1, y1, z1, x2, y2, z2, r, color) {
+    rod(x1, y1, z1, x2, y2, z2, r, color, mat = null) {
       const dx = x2 - x1, dy = y2 - y1, dz = z2 - z1;
       const size = Math.hypot(dx, dy, dz);
       if (!size) return;
       const ax = dx / size, ay = dy / size, az = dz / size;
-      const cross = Math.abs(az) < .9 ? [-ay, ax, 0] : [az, 0, -ax];
+      const cross = Math.abs(az) < 0.9 ? [-ay, ax, 0] : [az, 0, -ax];
       const len = Math.hypot(...cross);
-      const [ux, uy, uz] = cross.map(value => value / len);
+      const [ux, uy, uz] = cross.map(v => v / len);
       const vx = ay * uz - az * uy, vy = az * ux - ax * uz, vz = ax * uy - ay * ux;
       const ring = (x, y, z) => circle.map(([i, j]) => {
-        const u = i * r;
-        const v = j * r;
+        const u = i * r, v = j * r;
         return [x + u * ux + v * vx, y + u * uy + v * vy, z + u * uz + v * vz];
       });
-      prism(ring(x1, y1, z1), ring(x2, y2, z2), rgb(color));
+      prism(ring(x1, y1, z1), ring(x2, y2, z2), color, mat);
     },
-    tri(a, b, c, color) { face(a, b, c, rgb(color)); },
+    tri(a, b, c, color, mat = null) { face(a, b, c, color, null, mat); },
   };
+
+  let groundTex = null;
+  let lastW = 0, lastH = 0;
 
   return {
     bake(ground, build) {
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, ground);
-      gl.generateMipmap(gl.TEXTURE_2D);
-      reset();
-      face([-9200, -6800, 0], [10000, -6800, 0], [10000, 6800, 0], 0xffffff, [-9200, 6800, 0]);
-      upload(floor, false);
-      reset();
+      if (groundTex) groundTex.dispose();
+      groundTex = new THREE.CanvasTexture(ground);
+      groundTex.colorSpace = THREE.SRGBColorSpace;
+      groundTex.anisotropy = Math.min(8, webglRenderer.capabilities.getMaxAnisotropy());
+      groundTex.minFilter = THREE.LinearMipmapLinearFilter;
+      groundTex.magFilter = THREE.LinearFilter;
+      groundTex.needsUpdate = true;
+      groundMat.map = groundTex;
+      groundMat.needsUpdate = true;
+
+      resetBuckets(fixedLayer);
+      activeBuckets = fixedLayer.buckets;
       build(pen);
-      upload(fixed, false);
+      uploadLayer(fixedLayer);
     },
     draw(view, build) {
-      reset();
+      resetBuckets(movingLayer);
+      activeBuckets = movingLayer.buckets;
       build(pen);
-      upload(moving, true);
-      const { cx, cy, scale, width, height, angle, persp = 0, eyeZ = 22, sky = [0.84, 0.90, 0.96] } = view;
+      uploadLayer(movingLayer);
+
+      const { cx, cy, scale, width, height, angle, persp = 0, eyeZ = 22, sky = [0.64, 0.83, 0.96] } = view;
       if (!(width > 0 && height > 0)) return;
+
+      const cw = canvas.width, ch = canvas.height;
+      if (cw !== lastW || ch !== lastH) {
+        lastW = cw; lastH = ch;
+        webglRenderer.setSize(cw, ch, false);
+        composer.setSize(cw, ch);
+        bloomPass.setSize(cw, ch);
+      }
+
       const c = Math.cos(angle), s = Math.sin(angle);
-      const sunRange = Math.max(700, Math.min(2600, Math.max(width, height) / Math.max(0.35, scale) * 0.95));
+      const L = Math.max(0.25, Math.min(1.0, view.light ?? 1.0));
+      const dayFactor = Math.max(0, Math.min(1, (L - 0.54) / 0.42));
+      const duskFactor = Math.sin(dayFactor * Math.PI);
 
-      // Pass 1：实时定向阴影贴图渲染（围绕镜头中心动态贴合，近景极度锐利柔和）
-      gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFBO);
-      gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
-      gl.clear(gl.DEPTH_BUFFER_BIT);
-      gl.useProgram(shadowProg);
-      gl.uniform2f(sCenterLoc, cx, cy);
-      gl.uniform1f(sRangeLoc, sunRange);
-      for (const mesh of [fixed, moving]) {
-        if (!mesh.count) continue;
-        gl.bindVertexArray(mesh.vao);
-        gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+      // 黄金时刻动态光照：白昼浓郁暖金斜射 / 黄昏琥珀金 / 夜晚清冷月光
+      sunLight.intensity = 0.38 + dayFactor * 1.15;
+      sunLight.color.setRGB(
+        0.52 + dayFactor * 0.48 + duskFactor * 0.08,
+        0.62 + dayFactor * 0.29 - duskFactor * 0.06,
+        0.84 - dayFactor * 0.08 - duskFactor * 0.22
+      );
+      hemiLight.intensity = 0.18 + dayFactor * 0.26;
+      bloomPass.strength = 0.18 + (1 - dayFactor) * 0.26;
+
+      // 太阳阴影视锥动态贴合镜头中心（右手系 X=cx, Y=-cy，稍低斜射角投出修长微缩柔影）
+      const sunRange = Math.max(460, Math.min(1950, Math.max(width, height) / Math.max(0.32, scale) * 0.72));
+      sunLight.position.set(cx - sunRange * 0.95, -cy + sunRange * 0.92, sunRange * 1.18);
+      sunLight.target.position.set(cx, -cy, 0);
+      sunLight.target.updateMatrixWorld();
+      sunLight.shadow.camera.left = -sunRange;
+      sunLight.shadow.camera.right = sunRange;
+      sunLight.shadow.camera.top = sunRange;
+      sunLight.shadow.camera.bottom = -sunRange;
+      sunLight.shadow.camera.updateProjectionMatrix();
+
+      // 水面动画与昼夜同步
+      waterUniforms.uTime.value = performance.now() * 0.001;
+      waterUniforms.uLight.value = L;
+
+      if (persp > 0.5) {
+        // 第一人称透视模式
+        scene.background = new THREE.Color(sky[0], sky[1], sky[2]);
+        perspCam.aspect = width / height;
+        perspCam.updateProjectionMatrix();
+        perspCam.position.set(cx + s * 44, -(cy + c * 44), eyeZ + 6);
+        perspCam.up.set(0, 0, 1);
+        perspCam.lookAt(cx - s * 200, -(cy - c * 200), eyeZ - 26);
+        renderPass.camera = perspCam;
+      } else {
+        // 正交微缩沙盘模式（右手系精确匹配 map.mjs 2D 气泡与点击拾取坐标）
+        scene.background = null;
+        const hw = width / (2 * scale), hh = height / (2 * scale);
+        orthoCam.left = -hw;
+        orthoCam.right = hw;
+        orthoCam.top = hh;
+        orthoCam.bottom = -hh;
+        orthoCam.updateProjectionMatrix();
+        const dist = 2800;
+        orthoCam.position.set(cx + 0.694 * s * dist, -(cy + 0.694 * c * dist), 0.72 * dist);
+        orthoCam.up.set(-0.72 * s, 0.72 * c, 0.694);
+        orthoCam.lookAt(cx, -cy, 0);
+        renderPass.camera = orthoCam;
       }
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
-      // Pass 2：主场景微缩模型着色渲染
-      gl.viewport(0, 0, canvas.width, canvas.height);
-      if (persp > 0.02) gl.clearColor(sky[0], sky[1], sky[2], 1.0);
-      else gl.clearColor(0.665, 0.785, 0.525, 1.0);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      gl.useProgram(program);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, shadowTex);
-
-      const depthRange = 2 * Math.max(1, floor.radius, fixed.radius, moving.radius);
-      gl.uniform4f(camera, cx, cy, c, s);
-      gl.uniform4f(project, 2 * scale / width, 2 * scale / height, -1 / depthRange, -.694 * (s * cx + c * cy));
-      gl.uniform1f(light, view.light);
-      gl.uniform1f(perspLoc, persp);
-      gl.uniform1f(eyeZLoc, eyeZ);
-      gl.uniform1f(aspectLoc, width / height);
-      gl.uniform3f(skyLoc, sky[0], sky[1], sky[2]);
-      gl.uniform2f(sunCenterLoc, cx, cy);
-      gl.uniform1f(sunRangeLoc, sunRange);
-      gl.uniform1f(timeLoc, performance.now() * 0.001);
-
-      for (const mesh of [floor, fixed, moving]) {
-        if (!mesh.count) continue;
-        gl.uniform1i(groundPass, mesh === floor);
-        if (mesh === floor) gl.enable(gl.POLYGON_OFFSET_FILL);
-        gl.bindVertexArray(mesh.vao);
-        gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
-        if (mesh === floor) gl.disable(gl.POLYGON_OFFSET_FILL);
-      }
+      composer.render();
     },
   };
 }

@@ -219,7 +219,8 @@ const server=createServer(async(req,res)=>{
    return json(db.prepare('SELECT * FROM events WHERE '+clauses.join(' AND ')+' ORDER BY id DESC LIMIT 80').all(...args))
   }
   if(path==='/favicon.ico'){res.writeHead(204);return res.end()}
-  if(!['/','/setup.mjs','/map.mjs','/mesh.mjs','/actor.mjs','/village.mjs','/resident.mjs','/rooms.mjs','/blueprint.mjs','/world_maps.mjs','/street.mjs','/fishing.mjs','/app.mjs','/world.mjs','/style.css'].includes(path)){res.writeHead(404);return res.end()}
+  const isVendor=/^\/vendor\/three\/[a-zA-Z0-9_./-]+\.js$/.test(path)&&!path.includes('..')
+  if(!isVendor&&!['/','/setup.mjs','/map.mjs','/mesh.mjs','/actor.mjs','/village.mjs','/resident.mjs','/rooms.mjs','/blueprint.mjs','/world_maps.mjs','/street.mjs','/fishing.mjs','/app.mjs','/world.mjs','/style.css'].includes(path)){res.writeHead(404);return res.end()}
   res.setHeader('Content-Type',(path==='/'?'text/html':path.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8')
   res.end(readFileSync(new URL('./public'+(path==='/'?'/index.html':path),import.meta.url)))
  }catch(err){res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'请求无效或操作未允许'}))}
