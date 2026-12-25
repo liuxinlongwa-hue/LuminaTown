@@ -642,9 +642,17 @@ export function map(canvas,get,select){
      if(rt.kind==='hsr'){
       for(let i=1;i<stops.length;i++){
        const a=stops[i-1],b=stops[i]
-       pen.rod(a.x,a.y,0.4,b.x,b.y,0.4,3.6,'#6b7075')
-       pen.rod(a.x-4.5,a.y,0.8,b.x-4.5,b.y,0.8,0.85,'#aeb8be')
-       pen.rod(a.x+4.5,a.y,0.8,b.x+4.5,b.y,0.8,0.85,'#aeb8be')
+       // 真实高铁高架路基：混凝土碎石轨床 + 双钢轨 + 等距桥墩
+       const dxR=b.x-a.x,dyR=b.y-a.y,lenR=Math.hypot(dxR,dyR)||1
+       const nxR=-dyR/lenR,nyR=dxR/lenR
+       pen.rod(a.x,a.y,2.2,b.x,b.y,2.2,5.2,'#9aa0a3')
+       pen.rod(a.x+nxR*3.4,a.y+nyR*3.4,3.1,b.x+nxR*3.4,b.y+nyR*3.4,3.1,0.7,'#cfd6da')
+       pen.rod(a.x-nxR*3.4,a.y-nyR*3.4,3.1,b.x-nxR*3.4,b.y-nyR*3.4,3.1,0.7,'#cfd6da')
+       const piers=Math.max(2,Math.floor(lenR/95))
+       for(let k=1;k<piers;k++){
+        const u=k/piers
+        pen.box(a.x+dxR*u,a.y+dyR*u,1.1,6,6,2.2,'#7c8285')
+       }
       }
       for(let si=0;si<stops.length;si++){
        const st=stops[si],arrived=rt.stopIdx===si&&rt.dwell>0
@@ -662,11 +670,7 @@ export function map(canvas,get,select){
        pen.ball(st.x+26,st.y-36,35,3.2,3.2,3.2,arrived?'#4aff80':'#ffbe4d')
       }
      }else if(rt.kind==='metro'){
-      // 地下环城线地面虚拟连接标记线
-      for(let i=1;i<stops.length;i++){
-       const a=stops[i-1],b=stops[i]
-       pen.rod(a.x,a.y,0.18,b.x,b.y,0.18,1.1,'#2e8b6a')
-      }
+      // 地铁为地下线路，不在地面画横穿房屋/道路的丑陋直连绿线！仅渲染各站立体进出站口与指示灯。
       for(let si=0;si<stops.length;si++){
        const st=stops[si],arrived=rt.stopIdx===si&&rt.dwell>0
        // 进站口（西侧，绿色雨棚 + 护栏）
