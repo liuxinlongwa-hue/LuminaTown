@@ -130,7 +130,15 @@ function details(id){
  if([2,50,51,52].includes(id)){
   out+='<h3>师生名册</h3><div class="row">'+w.people.filter(p=>!p.dead&&p.site===id).map(p=>link('person',p.id,p.name+' · '+(levels[p.level]||p.job))).join('')+'</div>'
  }
- if([53,54].includes(id))out+='<div class="box">账面 ¥'+s.cash+' · '+w.people.filter(p=>!p.dead&&p.site===id).map(p=>p.job+' '+p.name).join('、')+'</div>'
+ if([53,54].includes(id)){
+  out+='<div class="box">账面 ¥'+s.cash+' · '+w.people.filter(p=>!p.dead&&p.site===id).map(p=>p.job+' '+p.name).join('、')+'</div>'
+  if(w.grid&&w.network&&w.sanitation&&w.research){
+   const hls=Object.values(w.hotlines||{}).map(h=>h.name+' '+h.active.length+'/'+h.lines+' 线（排队 '+h.queue.length+'，占线 '+h.busyHits+' 次）').join('<br>')
+   const mats=Object.entries(w.materials||{}).map(([k,v])=>k+' '+v).join(' · ')
+   const td=(w.tenders||[]).slice(0,3).map(t=>'<div><small>'+esc(t.status)+'</small> '+esc(t.title)+(t.winnerName?' · 中标：'+esc(t.winnerName):'')+'</div>').join('')
+   out+='<h3>市政与基础设施运行</h3><div class="box">⚡ 电网：'+(w.grid.outage?w.grid.outage.zone+'区停电（'+esc(w.grid.outage.reason)+'）':'全镇供电正常')+'<br>🌐 网络：'+(w.network.outage?'短暂断网':'畅通')+' · 带宽 '+w.network.used+'/'+w.network.bandwidth+'M（在线 '+w.network.onlineGamers+' 人）<br>🧹 环卫：街面垃圾 '+w.sanitation.litter.length+' · 小车 '+w.sanitation.cartLoad+' · 垃圾站 '+w.sanitation.stationStock+'<br>🔬 科研：当前「'+esc(w.research.focus)+'」 '+(w.research.progress[w.research.focus]||0)+'% · 已解锁 '+w.research.unlocked.length+' 项<br>🧱 建材：'+mats+'</div><h3>部门热线与占线情况</h3><div class="box">'+hls+'</div>'+(td?'<h3>近期政府招标</h3><div class="box">'+td+'</div>':'')
+  }
+ }
  return out
 }
 function agenda(p){
@@ -331,7 +339,7 @@ function render(){
  `<div class="box">DeepSeek Flash · ${a.enabled?'已配置':'未配置'}<br>${a.busy?'正在请求…':a.error||(w.speed>5?'高于 5 倍速，已暂停模型调用。':!a.enabled?'正在使用本地模拟。':'按事件调用')}</div>
  ${a.enabled?'<a class="keySettings" href="/setup">更换 DeepSeek API Key</a>':''}
  <h3>今日用量</h3><p>请求　${a.calls} 次<br>缓存命中率　${a.hit+a.miss?(100*a.hit/(a.hit+a.miss)).toFixed(1)+'%':'—'}<br>命中输入　${a.hit}<br>未命中输入　${a.miss}<br>输出　${a.output}</p>
- <h3>费用估算</h3><p>¥${a.fee.toFixed(4)} / ¥${a.budget} 每自然日</p><small>按高峰单价估算，包含在途及未知用量的预留。实际以平台账单为准。</small>`
+ <h3>费用估算</h3><p>¥${a.fee.toFixed(4)} / ¥${a.budget} 每自然日</p><small>按高峰单价估算，包含在途及未知用量的预留。实际以平台账单为准。</small><p><small>已由本地市政闭环拦截的低优先级日常事件：<b>${w.tokenSaved||0}</b> 次（零 Token 消耗）</small></p>`
  if(page==='live'&&$('content').dataset.event===String(w.events[0]?.id)+filter)return
  $('content').dataset.event=page==='live'?String(w.events[0]?.id)+filter:''
  $('content').innerHTML=html||empty

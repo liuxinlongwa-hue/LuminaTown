@@ -1,0 +1,304 @@
+// 拾光镇市政闭环、供应链、热线占线、环卫、科研与政府招标引擎（纯逻辑，零依赖）
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const rand = n => Math.floor(Math.random() * n);
+const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
+
+export const TRADES = [
+  { key: 'food', title: '食品加工厂', kind: 3, need: { 木材: 2, 混凝土: 3, 玻璃: 1, 灯具: 2 }, price: 320, next: '超市配送链' },
+  { key: 'wood', title: '木材加工厂', kind: 5, need: { 木材: 2, 混凝土: 2, 玻璃: 1, 灯具: 1 }, price: 280, next: '家具制造坊' },
+  { key: 'concrete', title: '混凝土建材厂', kind: 4, need: { 木材: 1, 混凝土: 3, 玻璃: 1, 灯具: 2 }, price: 340, next: '预制构件厂' },
+  { key: 'glass', title: '玻璃制造厂', kind: 4, need: { 木材: 1, 混凝土: 2, 玻璃: 2, 灯具: 2 }, price: 330, next: '幕墙装饰公司' },
+  { key: 'lamp', title: '照明灯具厂', kind: 4, need: { 木材: 1, 混凝土: 2, 玻璃: 2, 灯具: 1 }, price: 300, next: '家居安装服务' },
+  { key: 'tech', title: '电子科技大厦', kind: 4, need: { 木材: 2, 混凝土: 4, 玻璃: 4, 灯具: 3 }, price: 460, next: '网络通信与科研' },
+  { key: 'mall', title: '综合商业街', kind: 3, need: { 木材: 3, 混凝土: 3, 玻璃: 3, 灯具: 3 }, price: 420, next: '餐饮与娱乐门店' },
+  { key: 'arcade', title: '休闲娱乐城', kind: 3, need: { 木材: 2, 混凝土: 2, 玻璃: 3, 灯具: 4 }, price: 360, next: '夜市与演出' },
+];
+
+export const TECH_TREE = [
+  { key: 'grid', name: '节能电网', desc: '降低停电概率并加快抢修', goal: 100 },
+  { key: 'fiber', name: '千兆光纤', desc: '提升全镇网络带宽 +50M', goal: 100 },
+  { key: 'prefab', name: '预制建材', desc: '加快在建工地施工速度 +25%', goal: 100 },
+  { key: 'recycle', name: '环保回收', desc: '垃圾站废料转化为市政收入', goal: 100 },
+];
+
+export function ensureCityOS(w) {
+  w.sanitation ??= {
+    bins: [0, 1, 3, 7, 9, 11, 45, 48, 53],
+    litter: [],
+    cartLoad: 0,
+    stationStock: 0,
+    recycled: 0,
+    truckActive: false,
+    nextId: 1,
+  };
+  w.grid ??= {
+    zones: { core: true, west: true, east: true },
+    outage: null,
+    stability: 92,
+  };
+  w.network ??= {
+    bandwidth: 100,
+    used: 12,
+    outage: false,
+    onlineGamers: 0,
+    stability: 90,
+  };
+  w.hotlines ??= {
+    power: { name: '电力局热线', lines: 2, active: [], queue: [], handled: 0, busyHits: 0 },
+    net: { name: '网络公司热线', lines: 1, active: [], queue: [], handled: 0, busyHits: 0 },
+    gov: { name: '政务大厅热线', lines: 2, active: [], queue: [], handled: 0, busyHits: 0 },
+    repair: { name: '水电维修中心', lines: 1, active: [], queue: [], handled: 0, busyHits: 0 },
+  };
+  w.materials ??= { 木材: 24, 混凝土: 20, 玻璃: 14, 灯具: 16 };
+  w.research ??= {
+    focus: 'grid',
+    progress: { grid: 18, fiber: 10, prefab: 6, recycle: 12 },
+    unlocked: [],
+  };
+  w.tenders ??= [];
+  w.tokenSaved ??= 0;
+  w.repairs ??= [];
+  return w;
+}
+
+export function cityOS(w, log, buildings, feel, relation) {
+  ensureCityOS(w);
+  const P = w.people;
+
+  // 1) 拨打部门热线：有限席位，占线排队
+  function callHotline(deptKey, p, topic) {
+    const h = w.hotlines[deptKey];
+    if (!h || !p || p.dead) return false;
+    if (h.active.some(c => c.id === p.id) || h.queue.some(c => c.id === p.id)) return true;
+    const entry = { id: p.id, name: p.name, topic, t: w.t, until: w.t + 10 + rand(8) };
+    if (h.active.length < h.lines) {
+      h.active.push(entry);
+      h.handled += 1;
+      w.tokenSaved += 1;
+      if (deptKey === 'power' && w.grid.outage) w.repairs.push({ kind: 'power', target: w.grid.outage.zone, caller: p.id, readyAt: w.t + 35 + rand(25) });
+      if (deptKey === 'net' && w.network.outage) w.repairs.push({ kind: 'net', target: 'core', caller: p.id, readyAt: w.t + 30 + rand(20) });
+      if (deptKey === 'repair' && p.lampBroken) w.repairs.push({ kind: 'lamp', target: p.id, caller: p.id, readyAt: w.t + 25 + rand(20) });
+      log('政务', `${p.name} 拨通了${h.name}，反映「${topic}」。`, p, null, 53);
+      return true;
+    }
+    h.busyHits += 1;
+    if (h.queue.length < 6) h.queue.push(entry);
+    feel?.(p, '焦虑', 8);
+    w.tokenSaved += 1;
+    log('政务', `${p.name} 拨打${h.name}遇到占线，已排队等待（前有 ${h.queue.length} 人）。`, p, null, 53);
+    return false;
+  }
+
+  // 2) 随手丢垃圾 / 投进垃圾桶
+  function disposeTrash(p, kind = '包装袋') {
+    const s = w.sanitation;
+    if (!p || p.dead || p.inside != null) return;
+    const tidy = ['勤奋', '敏锐', '热心', '随和'].includes(p.trait);
+    const nearBin = s.bins.includes(p.at);
+    if (nearBin || (tidy && Math.random() < 0.85)) {
+      s.stationStock = Math.min(200, s.stationStock + 1);
+      w.tokenSaved += 1;
+      return;
+    }
+    if (s.litter.length >= 28) return;
+    s.litter.push({ id: s.nextId++, x: p.x + rand(12) - 6, y: p.y + rand(8) - 4, at: p.at, kind, t: w.t });
+    w.tokenSaved += 1;
+  }
+
+  // 3) 建材自动补齐与施工进度推进
+  function tickConstruction() {
+    const prefabBoost = w.research.unlocked.includes('prefab') ? 1.25 : 1;
+    for (const plot of w.plots || []) {
+      if (plot.open || plot.kind < 0) continue;
+      if (!plot.need) {
+        plot.need = { 木材: 2, 混凝土: 3, 玻璃: 1, 灯具: 2 };
+        plot.delivered = { 木材: 0, 混凝土: 0, 玻璃: 0, 灯具: 0 };
+        plot.progress = plot.progress || 0;
+        plot.state = '缺料等待';
+      }
+      // 自动订购缺少的材料并由货车送达
+      let missing = false;
+      for (const [mat, qty] of Object.entries(plot.need)) {
+        const have = plot.delivered[mat] || 0;
+        if (have < qty) {
+          if ((w.materials[mat] || 0) > 0) {
+            w.materials[mat] -= 1;
+            plot.delivered[mat] = have + 1;
+            log('建设', `${plot.name || '在建工地'} 收到配送材料：${mat}（${plot.delivered[mat]}/${qty}）。`, null, null, plot.id);
+          } else {
+            missing = true;
+            // 缺料自动向外部采购补货
+            if (Math.random() < 0.2) {
+              w.materials[mat] = (w.materials[mat] || 0) + 2;
+              log('交易', `${plot.name || '在建工地'} 发现缺少 ${mat}，已紧急订购补货。`, null, null, plot.id);
+            }
+          }
+        }
+      }
+      if (missing) { plot.state = '缺料等待'; continue; }
+      plot.state = '施工中';
+      plot.progress = Math.min(100, (plot.progress || 0) + Math.round(18 * prefabBoost));
+      if (plot.progress >= 100) {
+        plot.state = '竣工';
+        plot.open = true;
+        log('建设', `${plot.name || '新建筑'} 顺利竣工开业！`, null, null, plot.id);
+      }
+    }
+  }
+
+  // 4) 每日城市需求分析 → 政府招标 → 有头脑/富有的 NPC 竞标拿地
+  function dailyTender() {
+    const existingNames = new Set((w.plots || []).map(x => String(x.name || '')));
+    const missing = TRADES.filter(tr => !existingNames.has(tr.title) && !w.tenders.some(td => td.title === tr.title && td.status === '招标中'));
+    if (!missing.length) return;
+    const picked = pick(missing);
+    const tender = {
+      id: (w.tenders[0]?.id || 0) + 1,
+      title: picked.title,
+      key: picked.key,
+      kind: picked.kind,
+      need: { ...picked.need },
+      budget: picked.price,
+      next: picked.next,
+      status: '招标中',
+      winner: null,
+      createdAt: w.t,
+    };
+    w.tenders.unshift(tender);
+    if (w.tenders.length > 10) w.tenders.length = 10;
+    log('政务', `政务大厅发布招标：「${tender.title}」（预算 ¥${tender.budget}），完成后可带动「${tender.next}」。`, null, null, 53);
+
+    // 有存款且有进取心的成年人参与竞标
+    const bidders = P.filter(x => !x.dead && x.age >= 18 && x.cash >= 160 && (x.values?.进取 || 0) >= 45).sort((a, b) => (b.cash + (b.values?.进取 || 0) * 2) - (a.cash + (a.values?.进取 || 0) * 2));
+    if (bidders.length) {
+      const winner = bidders[0];
+      tender.status = '已中标';
+      tender.winner = winner.id;
+      tender.winnerName = winner.name;
+      w.shops[53].cash = Math.max(0, (w.shops[53].cash || 0) - 60);
+      winner.cash += 60;
+      feel?.(winner, '欣喜', 32);
+      log('建设', `${winner.name} 成功中标「${tender.title}」，获得启动补贴 ¥60，开始筹备材料施工。`, winner, null, 53);
+    }
+  }
+
+  // 5) 每分钟推进热线接听、维修工单、带宽与垃圾
+  function tick() {
+    const t = w.t, m = t % 1440;
+
+    // 热线席位释放与排队补位
+    for (const h of Object.values(w.hotlines)) {
+      h.active = h.active.filter(c => c.until > t);
+      while (h.active.length < h.lines && h.queue.length > 0) {
+        const next = h.queue.shift();
+        next.until = t + 10 + rand(6);
+        h.active.push(next);
+        h.handled += 1;
+        w.tokenSaved += 1;
+      }
+    }
+
+    // 维修工单完成
+    const pending = [];
+    for (const r of w.repairs) {
+      if (t >= r.readyAt) {
+        if (r.kind === 'power' && w.grid.outage?.zone === r.target) {
+          w.grid.zones[r.target] = true;
+          w.grid.outage = null;
+          log('政务', `电力维修工已抢修恢复「${r.target}」区域供电。`, P[r.caller], null, 53);
+        } else if (r.kind === 'net' && w.network.outage) {
+          w.network.outage = false;
+          log('政务', `网络维修工已完成线路检修，全镇网络恢复畅通。`, P[r.caller], null, 53);
+        } else if (r.kind === 'lamp') {
+          const target = P[r.target];
+          if (target) { target.lampBroken = false; feel?.(target, '欣喜', 10); }
+          log('日常', `维修工上门修好了 ${target?.name || '居民'} 家的灯具。`, target, null, target?.home);
+        }
+      } else pending.push(r);
+    }
+    w.repairs = pending;
+
+    // 每小时：更新网络带宽占用、随机小概率故障、丢垃圾与环卫清理
+    if (t % 60 === 0) {
+      const gamers = P.filter(p => !p.dead && p.inside != null && p.action && /打游戏|上网|看视频|学习|备课/.test(p.action)).length;
+      w.network.onlineGamers = gamers;
+      w.network.used = Math.min(w.network.bandwidth + 30, 12 + gamers * 9 + rand(12));
+      if (!w.network.outage && (w.network.used > w.network.bandwidth * 1.1 || Math.random() < 0.008)) {
+        w.network.outage = true;
+        const victim = pick(P.filter(p => !p.dead && p.inside != null)) || P[0];
+        log('异常', `网络公司机房拥堵，全镇出现短暂断网（带宽 ${w.network.used}/${w.network.bandwidth}M）。`, victim, null, 53);
+        callHotline('net', victim, '家里断网/延迟高');
+      }
+
+      const gridRisk = w.research.unlocked.includes('grid') ? 0.003 : 0.007;
+      if (!w.grid.outage && (w.weather === 3 && Math.random() < 0.06 || Math.random() < gridRisk)) {
+        const zone = pick(['core', 'west', 'east']);
+        w.grid.zones[zone] = false;
+        w.grid.outage = { zone, since: t, reason: w.weather === 3 ? '暴雨跳闸' : '设备过载' };
+        const victim = P.find(p => !p.dead && p.age >= 18) || P[0];
+        log('异常', `电力局通报：「${zone}」区域因${w.grid.outage.reason}停电。`, victim, null, 53);
+        callHotline('power', victim, `${zone}区域停电`);
+      }
+
+      // 随机小概率居民家灯坏
+      const unlucky = P.find(p => !p.dead && p.age >= 18 && p.home != null && !p.lampBroken && Math.random() < 0.002);
+      if (unlucky) {
+        unlucky.lampBroken = true;
+        callHotline('repair', unlucky, '家里灯坏了');
+      }
+
+      // 偶发街面垃圾
+      const walker = P.find(p => !p.dead && p.inside == null && p.age >= 6 && Math.random() < 0.06);
+      if (walker) disposeTrash(walker, pick(['包装袋', '饮料杯', '果皮', '纸屑']));
+
+      // 清洁工小车清扫街面 → 垃圾车 → 垃圾站
+      const s = w.sanitation;
+      if (m >= 420 && m <= 1080 && s.litter.length > 0) {
+        const swept = s.litter.splice(0, Math.min(3, s.litter.length));
+        s.cartLoad += swept.length;
+        w.tokenSaved += swept.length;
+        if (s.cartLoad >= 6) {
+          s.truckActive = true;
+          s.stationStock += s.cartLoad;
+          s.cartLoad = 0;
+          log('日常', `环卫清洁工将小车垃圾转运给垃圾车，送往镇郊垃圾站。`, null, null, 11);
+        }
+      } else {
+        s.truckActive = false;
+      }
+    }
+
+    // 每日：科研推进、建材施工、政府招标、环保回收
+    if (t % 1440 === 0) {
+      const s = w.sanitation;
+      if (s.stationStock >= 10 && w.research.unlocked.includes('recycle')) {
+        const gain = Math.min(40, Math.floor(s.stationStock / 2));
+        s.recycled += s.stationStock;
+        s.stationStock = 0;
+        w.shops[53].cash = (w.shops[53].cash || 0) + gain;
+        log('生产', `垃圾站通过环保回收转化废料，为市政增加 ¥${gain}。`, null, null, 53);
+      } else if (s.stationStock > 80) {
+        s.stationStock = Math.max(0, s.stationStock - 25);
+      }
+
+      // 科研中心推进
+      const r = w.research;
+      const tech = TECH_TREE.find(x => x.key === r.focus);
+      if (tech && !r.unlocked.includes(tech.key)) {
+        r.progress[tech.key] = Math.min(100, (r.progress[tech.key] || 0) + 12 + rand(8));
+        if (r.progress[tech.key] >= 100) {
+          r.unlocked.push(tech.key);
+          if (tech.key === 'fiber') w.network.bandwidth += 50;
+          log('成长', `科研中心攻克「${tech.name}」：${tech.desc}！`, null, null, 53);
+          const next = TECH_TREE.find(x => !r.unlocked.includes(x.key));
+          if (next) r.focus = next.key;
+        }
+      }
+
+      tickConstruction();
+      dailyTender();
+    }
+  }
+
+  return { tick, callHotline, disposeTrash, tickConstruction, dailyTender };
+}

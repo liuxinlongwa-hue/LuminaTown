@@ -3,6 +3,7 @@ import {appearance,fabrics} from './public/resident.mjs'
 import {decree,response} from './divine.mjs'
 import {buildings as B,items,jobs,work,roles,weather,walkRoute,sidewalk,walkX,walkY,outdoors,baseCount,townMap,crossing,near as canTalk,affordable,reserve,distant,friends,seasonOf,seasonWeather,isWeekend} from './public/world.mjs'
 import {reflect,support,ensureEmotions,feel,decayEmotions,topEmotion} from './life.mjs'
+import {cityOS,ensureCityOS} from './cityos.mjs'
 import {calendar,remember,working} from './agenda.mjs'
 import {educate} from './civic.mjs'
 import {traffic} from './traffic.mjs'
@@ -172,6 +173,8 @@ export function engine(w,save,ask=()=>{},live=false){
  const recreation=outings(w,log,go)
  const schedule=calendar(w,log,go,relation)
  const city=town(w,log,say,go,transfer,relation),road=traffic(w,log,die,go)
+ ensureCityOS(w)
+ const os=cityOS(w,log,B,feel,relation)
   function addRumor(kind,msg,subject,deltaTrust=0){
    const list=w.rumors??=[]
    if(list.some(r=>r.msg===msg&&w.t-r.t<720))return
@@ -676,6 +679,7 @@ function leisure(p,m){
   if(p.age>=12&&m>=600)offer(11,'在广场讲笑话','想说个笑话逗大家','社交',1.5)
   if(p.age<18)offer(11,'在广场欢呼','想给伙伴加油叫好','社交',1)
   if(p.home!=null){
+   offer(p.home,'在家打游戏','想连网放松打两局游戏','运动',p.age<35?2.2:0.5)
    offer(p.home,'在家大扫除','想把家里收拾干净','自然',1)
    offer(p.home,'在家拖地','地上该拖一拖了','自然',.8)
    offer(p.home,'在家织毛衣','想给家人织点东西','自然',1)
@@ -1029,7 +1033,7 @@ function leisure(p,m){
    p.reaction={t,kind:'生死',text:'神谕预告的生命期限已到。'}
    die(p,'神谕期限已到，离世')
   }
-  city.tick();road.tick();talkStep()
+  city.tick();os.tick();road.tick();talkStep()
   if(t%1440===0)for(const p of P)reflect(p,P,t,log)
   schedule.tick()
   if(t%1440===360&&!(w.manualWeatherUntil>t)){
@@ -1232,5 +1236,5 @@ function leisure(p,m){
   if(dialogue&&!valid(dialogue))stopTalk()
   if(p)save({t:w.t,kind:'干预',msg:'上帝干预了 '+p.name+' 的生活',a:p.id,place:p.inside??p.at})
  }
-  return {step,control,log,think,say,meet,city,road,voice,stopTalk,valid,deliverBaby,get dialogue(){return dialogue}}
+  return {step,control,log,think,say,meet,city,os,road,voice,stopTalk,valid,deliverBaby,get dialogue(){return dialogue}}
 }

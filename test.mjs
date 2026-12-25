@@ -810,3 +810,21 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  assert.ok(roomScene({box(){},ball(){},rod(){}},buildings[12],[{action:'睡觉'}])[0].z>=12.5,'床铺睡觉高度应防止穿模')
  console.log('通过 · 阶段C+D：伐木产业链、盈利招工与亏空裁员、床铺防穿模高度')
 }
+{
+ const w=create(),events=[],sim=engine(w,e=>events.push(e))
+ assert.ok(w.grid&&w.network&&w.sanitation&&w.hotlines&&w.materials&&w.research)
+ // 热线占线排队测试（网络公司仅 1 线）
+ assert.equal(sim.os.callHotline('net',w.people[0],'断网了'),true)
+ assert.equal(sim.os.callHotline('net',w.people[1],'打游戏卡死'),false,'第二通电话应占线排队')
+ assert.equal(w.hotlines.net.busyHits,1)
+ assert.equal(w.hotlines.net.queue.length,1)
+ // 每日招标与竞标
+ sim.os.dailyTender()
+ assert.ok(w.tenders.length>=1,'政府应发布招标公告')
+ assert.ok(w.tenders[0].status==='已中标'&&w.tenders[0].winnerName,'应有符合条件的居民中标')
+ // 环卫垃圾产生与清理
+ w.people[2].inside=null;w.people[2].at=11;w.people[2].trait='急躁'
+ for(let i=0;i<15;i++)sim.os.disposeTrash(w.people[2],'包装袋')
+ assert.ok(w.sanitation.litter.length+w.sanitation.stationStock>0)
+ console.log('通过 · 市政闭环 M1-M4：电网/网络/热线占线排队、政府招标竞标、环卫垃圾闭环与科研建材')
+}

@@ -613,6 +613,18 @@ export function map(canvas,get,select){
      pen.box(ax,ay,34.4,62,8.5,2.6,season===3?'#e8eef0':'#324a42')
      pen.box(ax,ay+2.8,28.5,38,0.6,5.2,'#fff3d4')
     }
+    // 远山与环城丘陵：让 3D 世界视野显得更加辽阔有层次。
+    const hillCol=season===3?['#8c9ea8','#dfe8ee']:season===2?['#7c7d5c','#b58a4f']:['#557d4d','#769e5d']
+    for(const [hx,hy,rx,ry,rz] of [[-520,-520,240,140,120],[-120,-580,260,150,155],[320,-560,280,145,140],[860,-570,290,155,165],[1380,-530,270,150,130],[1720,-220,200,220,115],[-720,40,180,240,105]]){
+     pen.ball(hx,hy,0,rx,ry,rz,hillCol[0])
+     pen.ball(hx,hy,rz*.28,rx*.58,ry*.58,rz*.68,hillCol[1])
+    }
+    // 路边 3D 垃圾桶
+    for(const bid of w.sanitation?.bins||[]){
+     const bb=B[bid];if(!bb)continue
+     pen.box(bb.x+32,bb.y+28,4.2,5.5,5.5,8.4,'#4d7863')
+     pen.box(bb.x+32,bb.y+28,8.7,6.2,6.2,1.1,'#355445')
+    }
     let ts=131
     const tr=n=>{ts=(ts*16807)%2147483647;return Math.floor(ts/2147483647*n)}
     for(let x=-740;x<1900;x+=88)for(let y=-660;y<1560;y+=88){
@@ -826,13 +838,32 @@ export function map(canvas,get,select){
       if(obj.wait)for(const s of [-4,4])pen.ball(lx-cYaw*15-sYaw*s,ly-sYaw*15+cYaw*s,4.2,1.6,1.6,1.2,'#ff3b30')
      }
     }
-    // 夜晚路口暖黄路灯
+    // 夜晚路口暖黄路灯（对应区域断电时熄灭）
+    const powerDown=!!w.grid?.outage
     for(let l of lights){
      if(!visible(l))continue
      const sx=l.x+24,sy=l.y+24
      pen.rod(sx,sy,0.4,sx,sy,24,0.65,'#3c474a')
-     pen.ball(sx,sy,24.5,2.2,2.2,2.2,night?'#ffe28a':'#b6c2c4')
-     if(night)pen.ball(sx,sy,0.25,16,16,0.2,'#ffe9a8')
+     pen.ball(sx,sy,24.5,2.2,2.2,2.2,night&&!powerDown?'#ffe28a':'#788285')
+     if(night&&!powerDown)pen.ball(sx,sy,0.25,16,16,0.2,'#ffe9a8')
+    }
+    // 街面垃圾 3D 表现
+    for(const lt of w.sanitation?.litter||[]){
+     if(!visible(lt))continue
+     pen.box(lt.x,lt.y,1.0,3.2,2.6,1.6,lt.kind==='果皮'?'#d9b148':'#ded9cc')
+    }
+    // 在建工地 3D 脚手架、建材堆与施工闪光
+    for(const plot of w.plots||[]){
+     if(plot.open||plot.kind<0)continue
+     const pb=B[plot.id];if(!pb||!visible(pb))continue
+     const h=14+Math.round((plot.progress||0)*.24)
+     pen.box(pb.x,pb.y,h/2,48,32,h,'#c7b89c')
+     for(const sx of [-26,26])for(const sy of [-18,18])pen.rod(pb.x+sx,pb.y+sy,0.2,pb.x+sx,pb.y+sy,h+10,0.9,'#b89b52')
+     pen.rod(pb.x-26,pb.y+18,h+8,pb.x+26,pb.y+18,h+8,0.7,'#b89b52')
+     if(plot.state==='施工中'){
+      const sp=(sec*2)%1
+      pen.ball(pb.x+Math.cos(sec*3)*14,pb.y+18,h+4+sp*6,1.6,1.6,1.6,'#ffda6b')
+     }
     }
     for(let pet of w.animals){
      let master=w.people[pet.owner]
