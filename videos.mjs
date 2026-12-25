@@ -304,6 +304,24 @@ function buildComment(p, v, w) {
     } else {
       pool.push(`同行商战太精彩了，先围观收藏！`, `这波活动力度真大，赞一个！`);
     }
+  } else if (v.intent === 'recruit') {
+    if (v.shopId != null && (p.job === '自由职业' || p.job === '无业' || (p.cash || 0) < 60) && p.age >= 18) {
+      matchesIntent = true;
+      pool.push(
+        `老板看我！我手脚麻利踏实肯干，正想找份稳定工作，现在就能来「${B[v.shopId]?.name || '店里'}」报到！`,
+        `太及时了，我刚好在找活干！请问还缺人吗？我干活特别认真，随时可以上岗！`,
+        `已点赞关注！我对「${B[v.shopId]?.name || '贵店'}」这行挺感兴趣，希望能给个面试机会！`
+      );
+    } else if ((p.cash || 0) >= 95 || p.values?.进取 > 55) {
+      matchesIntent = true;
+      pool.push(
+        `你这个招募点子太有眼光了！我手头有点本钱也想一起折腾，咱们聊聊合伙怎么分？`,
+        `正好想找靠谱搭档创业！已点赞私信，咱俩碰个面把这事干起来！`,
+        `看好这个方向！我可以出钱出力一起干，算我一个！`
+      );
+    } else {
+      pool.push(`帮顶一下让找工作的街坊看到！`, `拾光城机会越来越多了，点个赞支持！`);
+    }
   } else if (v.intent === 'business') {
     if ((p.cash || 0) >= 120 || p.trait === '贪心' || p.values?.进取 > 55) {
       matchesIntent = true;
@@ -785,6 +803,48 @@ export function videoSystem(w, log, hooks = {}) {
     if (!commentObj.matchesIntent) return;
     const S = w.shops || [];
 
+    // 招工 / 合伙招募真闭环：刷视频直接应聘入职，或合伙出资开新店！
+    if (v.intent === 'recruit') {
+      if (v.shopId != null && B[v.shopId] && S[v.shopId] && commenter.age >= 18 && commenter.site !== v.shopId) {
+        const shopName = B[v.shopId].name;
+        commenter.site = v.shopId;
+        commenter.job = `${shopName}店员`;
+        rA.like = Math.min(100, rA.like + 10); rC.like = Math.min(100, rC.like + 10);
+        rA.trust = Math.min(100, rA.trust + 10); rC.trust = Math.min(100, rC.trust + 10);
+        commentObj.reply = { name: author.name, text: `欢迎 ${commenter.name} 加入「${shopName}」！已经给你办好入职，快来上班一起干！`, t: w.t };
+        const badge = `💼 ${commenter.name} 刷招募视频成功应聘入职「${shopName}」`;
+        v.outcomes.unshift(badge);
+        author.memory?.push({ t: w.t, kind: '招工', msg: badge });
+        commenter.memory?.push({ t: w.t, kind: '求职', msg: badge });
+        if (go && !commenter.duty && !commenter.emergency && !['睡觉', '午睡'].includes(commenter.action)) {
+          go(commenter, v.shopId, w.t, '💼 刷视频应聘报到 · ');
+        }
+        log('招工', `📱 ${badge}（老板：${author.name}）！`, commenter, author, v.shopId);
+        if (v.outcomes.length > 5) v.outcomes.length = 5;
+        return;
+      }
+      if ((commenter.cash || 0) >= 85) {
+        const fee = Math.min(90, Math.round(commenter.cash * 0.45));
+        commenter.cash -= fee;
+        author.cash = (author.cash || 0) + fee;
+        rA.like = Math.min(100, rA.like + 12); rC.like = Math.min(100, rC.like + 12);
+        rA.trust = Math.min(100, rA.trust + 12); rC.trust = Math.min(100, rC.trust + 12);
+        let builtMsg = '';
+        if (city && author.cash >= 165 && chance(0.65)) {
+          const ok = city.build(author, 3 + rand(4));
+          if (ok) builtMsg = '，新项目已正式落地开工';
+        }
+        commentObj.reply = { name: author.name, text: `成交 ${commenter.name}！合伙资金 ¥${fee} 已到位${builtMsg}，咱们一起把拾光城这单生意做大！`, t: w.t };
+        const badge = `🤝 ${commenter.name} 响应招募与 ${author.name} 合伙出资 ¥${fee}${builtMsg}`;
+        v.outcomes.unshift(badge);
+        author.memory?.push({ t: w.t, kind: '合作', msg: badge });
+        commenter.memory?.push({ t: w.t, kind: '合作', msg: badge });
+        log('合作', `📱 ${badge}！`, commenter, author, author.inside ?? author.at);
+        if (v.outcomes.length > 5) v.outcomes.length = 5;
+        return;
+      }
+    }
+
     if (['rescue', 'compete', 'sponsored', 'business'].includes(v.intent) && v.shopId != null && B[v.shopId] && S[v.shopId]) {
       const baseP = S[v.shopId].price || 18;
       const fee = (commenter.cash || 0) >= baseP ? baseP : 0;
@@ -917,7 +977,7 @@ export function videoSystem(w, log, hooks = {}) {
 
       // 同质化限流视频互动率大幅下降
       const fatigue = v.throttled ? 0.35 : 1.0;
-      const interested = !v.throttled && (v.isHot || ['comedy', 'rescue', 'compete', 'sponsored'].includes(v.intent) || (v.intent === 'business' && (p.cash || 0) >= 120) || (v.intent === 'romance' && p.age >= 18) || chance(0.38));
+      const interested = !v.throttled && (v.isHot || ['comedy', 'rescue', 'compete', 'sponsored', 'recruit'].includes(v.intent) || (v.intent === 'business' && (p.cash || 0) >= 120) || (v.intent === 'romance' && p.age >= 18) || chance(0.38));
 
       if ((interested || chance(0.2 * fatigue)) && !v.likedBy.includes(p.id)) {
         v.likes += 1;
@@ -941,6 +1001,33 @@ export function videoSystem(w, log, hooks = {}) {
           const cObj = { name: p.name, id: p.id, job: p.job, city: '拾光城', text: built.text, matchesIntent: built.matchesIntent, isScandal: built.isScandal, t: w.t };
           v.comments.push(cObj);
           if ((built.matchesIntent || built.isScandal) && chance(0.78)) authorReplyAndConnect(v, p, cObj);
+        }
+      }
+
+      // 💡 灵感捕手：别人随口拍的一条日常/吐槽/想法，激发另一个人的商机（顺势创业或发布合伙招募！）
+      if (['life', 'curiosity', 'comedy'].includes(v.intent) && p.age >= 18 && (p.cash || 0) >= 115 && ((p.values?.进取 || 50) >= 52 || p.trait === '贪心') && (!p.lastSparkAt || w.t - p.lastSparkAt > 720) && chance(0.06)) {
+        p.lastSparkAt = w.t;
+        const topic = String(v.title || '').replace(/[《》【】！!？?]/g, '').slice(0, 12);
+        if (v.comments.length < 8 && !v.comments.some(c => c.name === p.name)) {
+          v.comments.push({ name: p.name, id: p.id, job: p.job, city: '拾光城', text: `你这条「${topic}」直接点醒我了！这在拾光城就是现成的商机，我来琢磨干起来！`, matchesIntent: false, t: w.t });
+        }
+        p.survivalPlan = `受${v.authorName}启发，顺着「${topic}」做生意`;
+        p.memory?.push({ t: w.t, kind: '商机', msg: `刷到 ${v.authorName} 的视频《${v.title}》突然发现商机，决定顺势创业/招募合伙人！` });
+        if (city && p.cash >= 185 && chance(0.45)) {
+          const opened = city.build(p, 3 + rand(4));
+          if (opened) {
+            const msg = `💡 商机落地：${p.name} 刷到 ${v.authorName} 的《${topic}》灵光一闪，立刻出资在拾光城开了新店！`;
+            v.outcomes.unshift(msg);
+            log('经济', msg, p, author, p.inside ?? p.at);
+          }
+        } else if (!w.network?.outage) {
+          publishVideo(w, {
+            authorId: p.id, authorName: p.name, authorJob: p.job, city: '拾光城',
+            title: `【寻合伙人】受${v.authorName}启发！看中「${topic}」商机一起干吗`,
+            caption: `刚才刷到 ${v.authorName} 聊起「${topic}」突然开窍了！城里这块需求很旺，我先出启动金，诚招有眼光的朋友合伙把店开起来！`,
+            tag: '商机招募', intent: 'recruit', placeId: p.inside ?? p.at,
+          }, log);
+          log('短视频', `💡 灵感变商机：${p.name} 受 ${v.authorName} 视频启发，立即发布合伙招募视频寻找创业搭档！`, p, author, p.inside ?? p.at);
         }
       }
 
@@ -1005,11 +1092,38 @@ export function videoSystem(w, log, hooks = {}) {
     }
   }
 
+  // 生意红火的老板发招工视频 / 有想法的居民发合伙招募视频
+  function publishRecruitVideo() {
+    if (w.network?.outage) return;
+    const S = w.shops || [];
+    const hiring = [];
+    for (const [sid, shop] of S.entries()) {
+      if (!shop || shop.boss == null || shop.cash < 80 || sid === 53 || sid === 54) continue;
+      const boss = P[shop.boss];
+      if (!boss || boss.dead || (boss.prison?.until > w.t)) continue;
+      const staffN = P.filter(x => !x.dead && x.site === sid).length;
+      if (staffN < 3) hiring.push([sid, shop, boss]);
+    }
+    if (hiring.length && chance(0.65)) {
+      const [sid, , boss] = pick(hiring);
+      const bName = B[sid]?.name || '小店';
+      if (w.videos.slice(0, 10).some(v => v.intent === 'recruit' && v.shopId === sid)) return;
+      publishVideo(w, {
+        authorId: boss.id, authorName: boss.name, authorJob: boss.job, city: '拾光城',
+        title: `【诚聘帮手】「${bName}」生意太忙急招人，待遇稳当速来！`,
+        caption: `店里最近客流涨得快实在忙不过来，招踏实肯干的街坊来「${bName}」一起干，工资准时还有绩效，评论区直接留言！`,
+        tag: '招工求职', intent: 'recruit', placeId: sid, shopId: sid,
+      }, log);
+      log('短视频', `📢 招工招募：${boss.name} 发布短视频为「${bName}」公开招人！`, boss, null, sid);
+    }
+  }
+
   function tick() {
     const t = w.t;
     if (t % 12 === 1) refreshPlatformTrends(w);
     if (t % 6 === 2) captureWorldEvents();
     if (t % 30 === 15) shopTurnaroundAndCompete();
+    if (t % 48 === 18) publishRecruitVideo();
     if (t % 24 === 10 || w.videos.length < 5) publishLifeVlog();
     if (t % 8 === 4) watchAndShare();
     if (t % 20 === 5) progressOnlineRomances();
