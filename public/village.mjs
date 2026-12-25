@@ -35,38 +35,80 @@ export function village(pen, B, night) {
       tri(a, c, d, color);
       tri(a, d, e, color);
     };
-    const window = (u, z, w, h) => {
-      box(u, 24.16, z, w + 2, 0.65, h + 2, palette.trim);
-      box(u, 24.55, z, w, 0.24, h, glass);
+    const window = (u, z, w, h, v = 24.16, rot = 0) => {
+      if (rot === 0) {
+        box(u, v, z, w + 2.2, 0.75, h + 2.2, palette.trim);
+        box(u, v + 0.38, z, w, 0.25, h, glass);
+        // 十字窗格与窗台，近景 3D 视角更有立体感
+        box(u, v + 0.56, z, 0.65, 0.25, h, palette.trim);
+        box(u, v + 0.56, z, w, 0.25, 0.65, palette.trim);
+        box(u, v + 0.65, z - h / 2 - 1.1, w + 3.4, 1.8, 0.9, palette.stone);
+      } else {
+        box(u, v, z, 0.75, w + 2.2, h + 2.2, palette.trim);
+        box(u + rot * 0.38, v, z, 0.25, w, h, glass);
+        box(u + rot * 0.56, v, z, 0.25, 0.65, h, palette.trim);
+        box(u + rot * 0.56, v, z, 0.25, w, 0.65, palette.trim);
+        box(u + rot * 0.65, v, z - h / 2 - 1.1, 1.8, w + 3.4, 0.9, palette.stone);
+      }
+    };
+    const lushTree = (u, v, s = 1, side = 1) => {
+      box(u + 1.2, v - 1.2, 0.19, 16 * s, 18 * s, 0.1, palette.shadow);
+      // 树根底座与分叉树干
+      box(u, v, 1.2 * s, 3.6 * s, 3.6 * s, 2.4 * s, '#5b4230');
+      rod([u, v, 0.4], [u + side * 0.6 * s, v, 11 * s], 1.35 * s, palette.wood);
+      rod([u + side * 0.3 * s, v, 7.5 * s], [u - 4.2 * s, v + 1.6 * s, 14.5 * s], 0.85 * s, palette.wood);
+      rod([u + side * 0.3 * s, v, 8.2 * s], [u + 4.4 * s, v - 1.8 * s, 15.2 * s], 0.85 * s, palette.wood);
+      // 多层自然渐变树冠
+      ball(u, v, 15.5 * s, 7.4 * s, 6.8 * s, 7.2 * s, '#3f6338');
+      ball(u - 4.4 * s, v + 1.4 * s, 15.2 * s, 5.4 * s, 5.0 * s, 5.2 * s, palette.leaf);
+      ball(u + 4.4 * s, v - 1.6 * s, 16.0 * s, 5.2 * s, 4.8 * s, 5.0 * s, '#567f47');
+      ball(u - 1.5 * s, v - 2.2 * s, 20.0 * s, 5.4 * s, 4.8 * s, 5.2 * s, palette.tip);
+      ball(u + 1.6 * s, v + 1.8 * s, 20.8 * s, 4.2 * s, 3.8 * s, 4.2 * s, '#8fb265');
     };
 
     box(0, 0, 0.06, 108, 62, 0.12, palette.grass);
     box(3, -1, 0.17, 84, 55, 0.1, palette.shadow);
     box(0, 28, 0.26, 15, 6, 0.12, palette.stone);
     box(0, 25.1, 0.8, 14, 2.6, 1.2, palette.stone);
+    // 门前小雨棚与壁灯（夜晚发暖光）
+    box(0, 26.8, 18.2, 14.5, 4.4, 1.1, accent);
+    box(7.2, 24.75, 13.5, 1.1, 1.1, 1.8, night ? '#ffd480' : '#6c665b');
     for (const side of [-1, 1]) {
       const u = side * 45;
-      box(u + 1, -11, 0.19, 15, 20, 0.1, palette.shadow);
-      rod([u, -15, 0.2], [u + side, -15, 14], 1.2, palette.wood);
-      ball(u, -15, 15, 7, 6, 8, palette.leaf);
-      ball(u - side * 2, -16, 19, 5, 4.5, 6, palette.tip);
-      ball(u, 13, 3.1, 6, 5, 3, palette.leaf);
+      lushTree(u, -15, 1.0, side);
+      ball(u, 13, 3.2, 6.2, 5.2, 3.2, '#496e40');
+      ball(u - side * 2, 12, 4.4, 3.8, 3.4, 2.2, palette.tip);
     }
 
     const height = style === 'flats' ? 59 : style === 'home' ? 23 : 29;
     const half = style === 'home' ? 27 : style === 'factory' ? 36 : 33;
     box(0, 1, height / 2, half * 2, 46, height, wall);
     box(0, 1, 1.2, half * 2 + 0.5, 46.5, 2.4, palette.stone);
+    // 四角装饰柱与屋檐腰线，让建筑从侧面和背面看也极具立体感。
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      box(sx * (half - 0.6), 1 + sy * 22.6, height / 2, 2.2, 2.2, height, palette.trim);
+    }
     box(0, 24.15, height - 2, half * 2, 0.65, 1.4, palette.trim);
+    box(0, -22.15, height - 2, half * 2, 0.65, 1.4, palette.trim);
     box(0, 24.52, 9.4, 10.5, 0.96, 16, accent);
     box(3, 25.05, 8.5, 0.75, 0.5, 1.8, palette.trim);
     const floors = style === 'flats' ? 3 : 1;
     for (let floor = 0; floor < floors; floor++) {
       const z = 12 + floor * 17;
-      for (const u of [-half * 0.61, half * 0.61]) window(u, z, style === 'home' ? 10 : 17, 11);
+      for (const u of [-half * 0.61, half * 0.61]) {
+        window(u, z, style === 'home' ? 10 : 17, 11, 24.16, 0);
+        // 背面同样开窗，3D 第一人称绕行/回望不再是光秃秃的白墙。
+        window(u, z, style === 'home' ? 9 : 14, 10, -22.5, 0);
+      }
+      // 左右侧墙也开窗
+      window(-half - 0.16, z, 11, 9, 1, -1);
+      window(half + 0.16, z, 11, 9, 1, 1);
       if (floor > 0) {
-        window(0, z, 10, 11);
-        for (const u of [-20, 20]) box(u, 25.1, z - 7, 20, 3.4, 1.25, palette.stone);
+        window(0, z, 10, 11, 24.16, 0);
+        for (const u of [-20, 20]) {
+          box(u, 25.1, z - 7, 20, 3.4, 1.25, palette.stone);
+          box(u, 26.8, z - 3.6, 20, 0.4, 5.2, '#4f5d5e');
+        }
       }
     }
 

@@ -625,39 +625,34 @@ export function map(canvas,get,select){
    if(p.dead||p.inside!=null||p.emergency&&v.state==='送医中'&&v.job?.id===p.id||p.duty&&['出警中','返程'].includes(w.car.state)){pos.delete(p.id);continue}
    let a=pos.get(p.id)
    if(!a){
-    a={x:p.x,y:p.y,tx:p.x,ty:p.y,vx:0,vy:0,phase:p.phase*6.28,lastMoved:t-10000,yaw:0,step:0,moving:false}
+    a={x:p.x,y:p.y,sx:p.x,sy:p.y,tx:p.x,ty:p.y,start:t,dur:Math.max(900,tickMs),phase:p.phase*6.28,lastMoved:t-10000,yaw:0,step:0,moving:false}
     pos.set(p.id,a)
    }
    if(p.x!==a.tx||p.y!==a.ty){
     const jump=Math.hypot(p.x-a.tx,p.y-a.ty)
-    if(jump>120){a.x=p.x;a.y=p.y;a.vx=0;a.vy=0}
-    else{
-     const dtMove=Math.max(350,Math.min(2000,tickMs))
-     a.vx=(p.x-a.tx)/dtMove
-     a.vy=(p.y-a.ty)/dtMove
+    if(jump>120){
+     a.x=a.sx=a.tx=p.x;a.y=a.sy=a.ty=p.y;a.start=t;a.dur=Math.max(900,tickMs)
+    }else{
+     // 教科书级 1-tick 恒速插值缓冲：以当前位置为新起点，在完整 tick 周期内匀速滑向新目标，绝不冲刺或骤停。
+     a.sx=a.x;a.sy=a.y;a.tx=p.x;a.ty=p.y
+     a.dur=Math.max(850,Math.min(1800,tickMs))
+     a.start=t
     }
-    a.tx=p.x;a.ty=p.y;a.lastMoved=t
-   }else if(!p.path||p.wait||t-a.lastMoved>Math.max(1500,tickMs*1.65)){
-    a.vx=0;a.vy=0
+    a.lastMoved=t
    }
    let x=a.x,y=a.y
    if(!w.speed){
-    x=p.x;y=p.y;a.vx=0;a.vy=0
-   }else if(p.path&&!p.wait&&(Math.abs(a.vx)>1e-4||Math.abs(a.vy)>1e-4)){
-    // 连续匀速推进 + 轻微误差回拉：即使轮询晚到 100-300ms 也不会全员骤停再起步。
-    const targetX=a.tx+a.vx*Math.min(360,Math.max(0,t-a.lastMoved))
-    const targetY=a.ty+a.vy*Math.min(360,Math.max(0,t-a.lastMoved))
-    const pull=Math.min(1,dtFrame/260)
-    x=a.x+a.vx*dtFrame+(targetX-(a.x+a.vx*dtFrame))*pull
-    y=a.y+a.vy*dtFrame+(targetY-(a.y+a.vy*dtFrame))*pull
+    x=p.x;y=p.y;a.sx=a.tx=p.x;a.sy=a.ty=p.y
    }else{
-    const pull=Math.min(1,dtFrame/220)
-    x=a.x+(a.tx-a.x)*pull
-    y=a.y+(a.ty-a.y)*pull
+    const raw=(t-a.start)/a.dur
+    // 若下次轮询轻微晚到，允许沿同方向温和外推至 1.22，避免每秒末尾刹车停顿。
+    const f=p.path&&!p.wait?Math.min(1.22,Math.max(0,raw)):Math.min(1,Math.max(0,raw))
+    x=a.sx+(a.tx-a.sx)*f
+    y=a.sy+(a.ty-a.sy)*f
    }
    let step=Math.hypot(x-a.x,y-a.y)
    if(step>.005)a.yaw=Math.atan2(a.x-x,y-a.y)
-   a.moving=w.speed&&(step>.015||(p.path&&!p.wait&&t-a.lastMoved<Math.max(1500,tickMs*1.65)))
+   a.moving=w.speed&&(step>.008||(p.path&&!p.wait&&t-a.lastMoved<a.dur*1.45))
    a.step=step;a.phase+=Math.min(.65,step*.53);a.x=x;a.y=y;pos.set(p.id,a)
 
   }
