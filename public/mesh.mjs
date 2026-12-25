@@ -15,17 +15,17 @@ void main() {
   float depth = .694 * ry + .72 * aPosition.z;
   vec4 ortho = vec4(rx * uProject.x, (.694 * aPosition.z - .72 * ry) * uProject.y,
                     (depth - uProject.w) * uProject.z, 1.);
-  // 真 3D 透视（第一人称/过肩向前看：屏幕上方为前方 -ry，下方为脚下 +ry）
-  float fwd = max(-ry + 28., 4.0);
+  // 真 3D 透视（标准齐次裁剪：GPU 自动裁剪镜头背后的房屋与顶点，彻底杜绝闪屏与穿墙拉伸）
+  float near = 6.0, far = 1600.0;
+  float fwd = -ry + 44.0;
   float side = rx;
-  float up = aPosition.z - uEyeZ + fwd * 0.14;
+  float up = aPosition.z - uEyeZ + fwd * 0.16;
   float fov = 1.65;
-  float px = (side * fov) / (fwd * uAspect);
-  float py = (up * fov) / fwd;
-  float pz = clamp((fwd - 4.0) / 1400.0, 0.0, 1.0) * 2.0 - 1.0;
-  vec4 persp = vec4(px, py, pz, 1.);
-  gl_Position = mix(ortho, persp, uPersp);
-  vFog = uPersp * clamp((fwd - 180.0) / 720.0, 0.0, 0.85);
+  float zClip = fwd * (far + near) / (far - near) - 2.0 * far * near / (far - near);
+  vec4 persp = vec4((side * fov) / uAspect, up * fov, zClip, fwd);
+  // 用真实 w 分量混合正交与透视，平滑切换且不产生背向畸变
+  gl_Position = uPersp > 0.99 ? persp : uPersp < 0.01 ? ortho : mix(ortho, persp / max(fwd, 12.0), uPersp);
+  vFog = uPersp * clamp((fwd - 220.0) / 860.0, 0.0, 0.82);
   vColor = aColor;
   vUV = (aPosition.xy + vec2(1090., 975.)) / vec2(3360., 2860.);
 }`;

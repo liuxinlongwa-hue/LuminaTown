@@ -601,8 +601,9 @@ export function map(canvas,get,select){
    })
   }
   let W=canvas.clientWidth,H=canvas.clientHeight,d=Math.min(2,devicePixelRatio)
-  let view=[room,angle,depth,plot,cx,cy,z,follow,cinemaOn,labels,hover,W,H,d,w.t,w.events[0]?.id,w.weather,w.speed].join()
-  if(!w.speed&&previousView===view)return
+  const animatingPOV=Math.abs(povBlend-(povOn?1:0))>.004
+  let view=[room,angle,depth,plot,cx,cy,z,follow,cinemaOn,povOn,povBlend.toFixed(2),labels,hover,W,H,d,w.t,w.events[0]?.id,w.weather,w.speed].join()
+  if(!w.speed&&!animatingPOV&&previousView===view)return
   previousView=view
   if(w.speed){
    if(lastWorldT!==null&&w.t>lastWorldT){
@@ -670,14 +671,16 @@ export function map(canvas,get,select){
    let a=B[tracked.inside]||anchor(tracked)
    const tx=a.x,ty=a.y-16
    if(povOn){
-    // 从上帝视角平滑拉近到目标人物贴身第一人称/过肩视角
-    const k=Math.min(1,dtFrame/220)
+    // 从上帝视角平滑过渡到人物背后（过肩视角，面向 TA 前进的方向，看前方的路与建筑）。
+    const k=Math.min(1,dtFrame/240)
     cx+=(tx-cx)*k;cy+=(ty-cy)*k
-    const tz=depth?4.85:2.75
+    const tz=depth?3.6:2.75
     z+=(tz-z)*Math.min(1,dtFrame/300)
     if(depth&&a.yaw!=null){
-     let diff=((a.yaw-angle+Math.PI*3)%(Math.PI*2))-Math.PI
-     angle=(angle+diff*Math.min(1,dtFrame/900)+Math.PI*2)%(Math.PI*2)
+     // 屏幕正前方 -ry 对准人物前进朝向 a.yaw 的精确公式：angle = -a.yaw + PI。
+     const targetAngle=((-a.yaw+Math.PI)%(Math.PI*2)+Math.PI*2)%(Math.PI*2)
+     let diff=((targetAngle-angle+Math.PI*3)%(Math.PI*2))-Math.PI
+     if(Math.abs(diff)>0.08)angle=(angle+diff*Math.min(1,dtFrame/480)+Math.PI*2)%(Math.PI*2)
     }
     vignette.classList.toggle('sleep',['睡觉','午睡'].includes(tracked.action))
    }else if(cinemaOn){
@@ -710,7 +713,7 @@ export function map(canvas,get,select){
    const sec=clock/1000
    const mDay=w.t%1440
    const sky=night?[.09,.12,.24]:mDay<460||mDay>1040?[.86,.64,.52]:w.weather===3||w.weather===2?[.58,.66,.74]:w.weather===5?[.78,.82,.84]:[.64,.83,.96]
-   gpu.draw({cx,cy,scale,width:W,height:H,angle,light:night?.59:w.weather?.88:1,persp:povBlend,eyeZ:22,sky},pen=>{
+   gpu.draw({cx,cy,scale,width:W,height:H,angle,light:night?.59:w.weather?.88:1,persp:povBlend,eyeZ:34,sky},pen=>{
     if(room!=null){
      const ps=w.people.filter(p=>!p.dead&&p.inside===room)
      const present=new Set(ps.map(p=>p.id))
