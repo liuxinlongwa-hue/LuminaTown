@@ -380,7 +380,7 @@ function ground(plots,night){
   if(i%8===0){r(x,y,4,5,'#6ca44d');r(x+5,y-3,4,6,'#7eae4b');r(x,y-3,5,5,i%3?'#fff2b5':'#fc9777')}
  }
  for(let y=GY;y<GY+GH;y+=10){
-  let l=east(-120)+Math.round(74*Math.sin(y/180)),u=east(1260)+Math.round(70*Math.cos(y/160))
+  let l=east(-680)+Math.round(74*Math.sin(y/200)),u=east(2060)+Math.round(70*Math.cos(y/190))
   for(let [inset,col] of [[0,'#eed48f'],[12,'#6bd3cd'],[24,'#4db9cc']]){
    r(GX,y,Math.max(0,l-GX-inset),10,col);r(u+inset,y,Math.max(0,GX+GW-u-inset),10,col)
   }
@@ -625,7 +625,7 @@ export function map(canvas,get,select){
      const sa=[hx-rx*s,hy+ry*0.3*s,h*(1-s)],sb=[hx+rx*s,hy+ry*0.2*s,h*(1-s)],sc=[hx+rx*0.15*s,hy-ry*s,h*(1-s)],sd=[hx-rx*0.2*s,hy+ry*s,h*(1-s)]
      pen.tri(sa,sd,st,hillPal[2]);pen.tri(sd,sb,st,hillPal[2]);pen.tri(sb,sc,st,hillPal[2]);pen.tri(sc,sa,st,hillPal[2])
     }
-    for(const [hx,hy,rx,ry,h] of [[-540,-540,220,160,150],[-140,-590,240,170,195],[290,-570,260,160,175],[810,-580,270,180,210],[1350,-540,240,165,165],[1740,-210,210,220,145],[-740,40,190,240,130]]){
+    for(const [hx,hy,rx,ry,h] of [[-1850,-1520,280,200,190],[-950,-1620,320,220,240],[-120,-1680,340,210,215],[840,-1650,360,220,255],[1880,-1580,320,210,210],[2980,-1520,310,200,200],[3850,-420,260,290,175],[-2450,120,250,320,165]]){
      peak(hx,hy,rx,ry,h)
     }
     // 路边 3D 垃圾桶（公园 7 号的垃圾桶放在西南入口草地边，避开池塘水面）
