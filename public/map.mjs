@@ -427,7 +427,7 @@ function ground(plots,night){
   }
   c.restore()
  }
- for(let [x,y,s] of [[110,244,'桂花小区'],[327,735,'南岸里']]){
+ if(!depth)for(let [x,y,s] of [[110,244,'桂花小区'],[327,735,'南岸里']]){
   x=east(x);y=south(y)
   r(x-23,y-32,5,29,ink);r(x+17,y-32,5,29,ink);r(x-29,y-35,58,16,ink);r(x-31,y-37,62,4,'#538477');text(s,x,y-23,10,cream)
  }
@@ -599,14 +599,23 @@ export function map(canvas,get,select){
    if(depth)gpu.bake(bg,pen=>{
     village(pen,B.filter(b=>b.id!==room&&(b.id<baseCount||w.plots[b.id-baseCount]?.open)),night)
     park(pen,B[7].x,B[7].y)
-    // 沿街与镇郊撒入真实 3D 树木，替代原本贴在地面上的 2D 平面贴图树。
+    // 沿街与镇郊撒入更茂密的真实 3D 树木与 3D 小区牌楼。
+    for(const [ax,ay,col] of [[east(110),south(244),'#3f7363'],[east(327),south(735),'#8a5a3a']]){
+     for(const s of [-1,1]){
+      pen.box(ax+s*22,ay,15,4.2,4.2,30,'#6e4d35')
+      pen.box(ax+s*22,ay,1.6,6.4,6.4,3.2,'#c7bca6')
+     }
+     pen.box(ax,ay,28.5,56,5.2,9.5,col)
+     pen.box(ax,ay,34.4,62,8.5,2.6,'#324a42')
+     pen.box(ax,ay+2.8,28.5,38,0.6,5.2,'#fff3d4')
+    }
     let ts=131
     const tr=n=>{ts=(ts*16807)%2147483647;return Math.floor(ts/2147483647*n)}
-    for(let x=-740;x<1900;x+=135)for(let y=-660;y<1560;y+=135){
-     const tx=x+tr(60)-30,ty=y+tr(60)-30
-     if(Math.abs(tx-740)<65||B.some(b=>Math.abs(tx-b.x)<78&&ty>b.y-62&&ty<b.road.y+45))continue
-     if(tr(3)===0)continue
-     const s=0.85+tr(45)/100
+    for(let x=-740;x<1900;x+=88)for(let y=-660;y<1560;y+=88){
+     const tx=x+tr(50)-25,ty=y+tr(50)-25
+     if(Math.abs(tx-740)<62||B.some(b=>Math.abs(tx-b.x)<72&&ty>b.y-58&&ty<b.road.y+42))continue
+     if(tr(4)===0)continue
+     const s=0.8+tr(55)/100
      if(tr(3)===0){
       pen.rod(tx,ty,0.2,tx,ty,10*s,1.3*s,'#6b4c34')
       for(let j=0;j<3;j++)pen.ball(tx,ty,(10+j*7.5)*s,(10-j*2.1)*s,(10-j*2.1)*s,4.2*s,j===2?'#4f8e57':j===1?'#387249':'#25573e')
@@ -854,6 +863,36 @@ export function map(canvas,get,select){
      }
      const ring=(sec*.9)%1
      pen.ball(fx,fy,2.3,4+ring*18,3+ring*14,0.2,'#d4fbff')
+    }
+    // 政务大厅与监察厅动态飘扬旗帜
+    for(const [bid,ox,h,col] of [[53,-28,41,'#d9382e'],[54,28,37,'#38598a']]){
+     const b=B[bid];if(!b||!visible(b))continue
+     for(let i=0;i<5;i++){
+      const wave=Math.sin(sec*4.2-i*0.9)*1.3*(i/4)
+      pen.box(b.x+ox+1.5+i*2.6,b.y+32+wave,h,2.7,0.45,6.8,i===0&&bid===53?'#f2d04e':col)
+     }
+    }
+    // 警察局楼顶红蓝闪烁警灯
+    if(B[9]&&visible(B[9])){
+     const blink=Math.sin(sec*6.5)>0
+     pen.box(B[9].x-3.5,B[9].y+16,32.5,5.2,2.2,2.0,blink?'#ff4438':'#5c1f1c')
+     pen.box(B[9].x+3.5,B[9].y+16,32.5,5.2,2.2,2.0,blink?'#1f3a5c':'#4aa8ff')
+    }
+    // 烟囱实时冒烟（活跃工厂 + 做晚饭/冬季取暖住宅）
+    const smokePuff=(sx,sy,sz,phase,scale=1)=>{
+     for(let i=0;i<3;i++){
+      const f=(sec*0.32+phase+i/3)%1
+      pen.ball(sx+f*11,sy+Math.sin(sec+i)*2.5,sz+f*26,scale*(2.2+f*4.2),scale*(2.0+f*3.8),scale*(1.8+f*2.6),f>.6?'#dfe4e6':'#c5cdd1')
+     }
+    }
+    for(const b of B){
+     if(!visible(b))continue
+     if(b.id===6||b.kind>=3&&(b.id<baseCount||w.plots[b.id-baseCount]?.open&&!w.plots[b.id-baseCount]?.closed)){
+      smokePuff(b.x+15,b.y-11,50,b.id*0.17,1.15)
+     }else if(b.id>=12&&b.id<=41){
+      const active=w.temp<12||w.people.some(p=>!p.dead&&p.inside===b.id&&p.action==='做晚饭')
+      if(active)smokePuff(b.x+17,b.y-8,41,b.id*0.23,0.72)
+     }
     }
    })
    if([2,3,4].includes(w.weather))for(let i=0;i<165;i++)r(i*413%W,(clock*(w.weather===4?.04:.25)+i*87)%H,2,w.weather===4?3:10,'#ffffffbc')

@@ -630,9 +630,12 @@ function outdoorSpot(dest,b,P,self){
 }
 function leisure(p,m){
   let options=[],rain=[2,3,4].includes(w.weather),tired=p.energy<35
+  const parkCrowd=P.filter(q=>!q.dead&&q.inside==null&&q.at===7).length
+  const parkMult=parkCrowd>=12?0.22:parkCrowd>=8?0.5:1
   function offer(id,action,why,interest,base,cost=0,run=false,friend){
    if(cost&&!affordable(p,cost)||base<=0)return
    let score=base*(1+(p.interests[interest]||0)*.35)*(p.recent===action?.18:1)
+   if(id===7)score*=parkMult
    if(outdoors.includes(id)&&rain)score*=.12
    if(cost)score*=1.3-p.values.节俭/100
    if(interest==='社交')score*=.5+p.values.交往/100+(p.aim?.kind==='friends'?1:0)+((p.emotions?.孤独||0)>=30?.7:0)
@@ -649,8 +652,8 @@ function leisure(p,m){
   if(p.home!=null)offer(p.home,'在家休息',tired?'想歇一会儿':'想回家坐坐','',tired||m>1190?22:2)
   if(!rain&&!tired&&m<1170){
    const play=p.age<18?pick(['jump','swing','kick']):pick(['sit','stretch'])
-   options.push({id:7,type:play,score:p.age<18?15:3})
-   if(p.age>=12&&affordable(p,p.bag.鱼竿?5:35))options.push({id:7,type:'fish',score:p.interests.钓鱼*.85})
+   options.push({id:7,type:play,score:(p.age<18?10:2.5)*parkMult})
+   if(p.age>=12&&affordable(p,p.bag.鱼竿?5:35))options.push({id:7,type:'fish',score:p.interests.钓鱼*.85*parkMult})
   }
   if(p.bag.鲜鱼&&S[3].cash>=12)options.push({id:3,type:'sell',score:25})
   offer(7,'在公园慢走','想出门透透气','自然',2)
