@@ -17,7 +17,7 @@ const paths={
 const icon=(key,s=20)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="${key==='sun'?'#ffcb4c':'none'}" stroke="${key==='sun'?'#e79a23':'currentColor'}" stroke-width="${key==='pause'?4:2}" stroke-linejoin="round" stroke-linecap="round"><path d="${paths[key]}"/></svg>`
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const pages={live:'小镇动态',people:'居民名册',homes:'建筑一览',past:'小镇历史',person:'居民档案',room:'地点详情',god:'上帝模式',ai:'模型用量'}
-let plot=0,w,page='live',id=0,filter='全部',query='',other='',records=[],before='',prevSpeed=1,timer,tab='概况',last=0,replayPos=0,replayMode='全部',replayTimer=0,replayTruncated=false,serverBoot=''
+let plot=0,w,page='live',id=0,filter='全部',query='',other='',records=[],before='',prevSpeed=1,timer,tab='概况',last=0,replayPos=0,replayMode='全部',replayTimer=0,replayTruncated=false,serverBoot='',povId=null
 window.addEventListener('error',e=>{if(e?.message)toast('页面出错：'+e.message.slice(0,40))})
 window.addEventListener('unhandledrejection',()=>{toast('请求或运行异常，请刷新重试')})
 const town=map($('town'),()=>w,open)
@@ -30,9 +30,11 @@ function btn(s,act,v='',cls=''){return `<button class="${cls}" data-act="${act}"
 function link(page,id,s){return `<button data-page="${page}" data-id="${id}">${s}</button>`}
 function face(p,n=41){return `<canvas class="face" width="${n}" height="${n}" data-face="${p.id}"></canvas>`}
 function row(p,info){return `<button class="resident" data-page="person" data-id="${p.id}">${face(p)}<div><b>${p.name}</b> · ${p.age} 岁<small>${esc(info||p.job+' · '+p.action)}</small></div>›</button>`}
+const cleanMsg=s=>String(s??'').replace(/^DeepSeek\s*·\s*/,'')
+const displayKind=k=>k==='AI对话'?'对话':k
 function event(e){
- let p=w.people[e.a]
- return `<button class="event" data-page="${p?'person':e.place!=null?'room':'past'}" data-id="${p?.id??e.place??0}">${p?face(p):icon('god',36)}<div><div class="line"><span class="tag ${e.kind}">${e.kind}</span><small>${stamp(e.t)}</small></div><p>${esc(e.msg)}</p></div></button>`
+ let p=w.people[e.a],k=displayKind(e.kind)
+ return `<button class="event" data-page="${p?'person':e.place!=null?'room':'past'}" data-id="${p?.id??e.place??0}">${p?face(p):icon('god',36)}<div><div class="line"><span class="tag ${e.kind}">${k}</span><small>${stamp(e.t)}</small></div><p>${esc(cleanMsg(e.msg))}</p></div></button>`
 }
 const empty='<p class="muted">暂时没有相关记录</p>'
 const FISH_TOTAL=10
@@ -217,10 +219,10 @@ function person(p){
   return a+relationGraph(p)+(news.length?'<h3>听说的镇上消息</h3><div class="box">'+news.map(u=>`<small>${stamp(u.t)} · ${esc(u.kind)}</small><br>${esc(u.msg)}`).join('<hr>')+'</div>':'')+friends(p)+(p.age>=18?'<div class="row">'+btn('私密记录','private')+'</div>':'')+'<h3>家人</h3>'+w.people.filter(q=>q!==p&&(p.partner===q.id||p.parents.includes(q.id)||q.parents.includes(p.id)||p.parents.length&&q.parents.some(i=>p.parents.includes(i)))).map(q=>row(q,p.partner===q.id?'伴侣':p.parents.includes(q.id)?'父母':q.parents.includes(p.id)?'孩子':'兄弟姐妹')).join('')+'<h3>点选关系查看共同记录</h3>'+ (Object.entries(p.rel).map(([i,r])=>`<button class="resident" data-act="pair" data-v="${i}">${face(w.people[i])}<div>${w.people[i].name} · 交谈 ${r.talks} 次<small>${esc(outlook(p,w.people[i],w.t))}${r.avoidUntil>w.t?' · '+stamp(r.avoidUntil)+' 前不再邀约':''}</small><small>好感 ${r.like}　信任 ${r.trust}　爱慕 ${r.love}${r.intimacy?' · '+r.historyType+' '+r.intimacy+' 次':''}</small></div>›</button>`).join('')||empty)
  }
  if(tab==='记忆')return a+(filter==='私密'?'<h3>私密记录 · 仅上帝可查看</h3>':'')+(other!==''?'<h3>与'+w.people[other].name+'的共同记录</h3>':'')+archive()
- return a+`<div class="row">${(p.dead?btn('查看墓碑','tomb'):btn('跟随','follow'))+(p.inside!=null||p.home!=null?link('room',p.inside??p.home,p.inside!=null?'进入当前房间':'查看住所'):'')+btn('干预','filter','控制')}</div>
+ return a+`<div class="row">${(p.dead?btn('查看墓碑','tomb'):btn('走进 TA','pov')+btn('跟随','follow'))+(p.inside!=null||p.home!=null?link('room',p.inside??p.home,p.inside!=null?'进入当前房间':'查看住所'):'')+btn('干预','filter','控制')}</div>
  <div class="stat">${['健康','心情','饱腹','体力','卫生'].map((s,i)=>{let v=p[['health','mood','food','energy','hygiene'][i]]??100;return '<b>'+s+'　'+v+'<meter value="'+v+'" max="100"></meter></b>'}).join('')}</div>
  ${p.emotions&&Object.values(p.emotions).some(v=>v>=10)?'<h3>情绪状态</h3><div class="stat">'+Object.entries(p.emotions).filter(([,v])=>v>=10).sort((a,b)=>b[1]-a[1]).map(([k,v])=>'<b>'+k+'　'+v+'<meter value="'+v+'" max="100"></meter></b>').join('')+'</div>':''}
- ${p.thought?`<h3>内心想法 · 仅上帝可见</h3><div class="box">${esc(p.thought.text)}<br><small>${stamp(p.thought.t)} · ${esc(p.thought.source)}</small></div>`:''}${p.dead?'':growth(p)}${extra(p)}${p.starved?'<p>连续断粮 '+Math.floor(p.starved/60)+' 小时</p>':''}${p.distress>=24?'<p>持续低落，正在寻求支持</p>':''}<h3>生活习惯</h3><p>${Object.entries(p.interests).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k])=>k).join(' · ')}　${p.pace<8?'慢步':p.pace>11?'快步':'常速'}</p>${p.reason?'<p>此刻 · '+esc(p.reason)+'</p>':''}<h3>人生目标</h3><p>${esc(p.goal)}</p><div class="box">${esc(p.prompt)}</div>
+ ${p.thought?`<h3>内心想法 · 仅上帝可见</h3><div class="box">${esc(cleanMsg(p.thought.text))}<br><small>${stamp(p.thought.t)}</small></div>`:''}${p.dead?'':growth(p)}${extra(p)}${p.starved?'<p>连续断粮 '+Math.floor(p.starved/60)+' 小时</p>':''}${p.distress>=24?'<p>持续低落，正在寻求支持</p>':''}<h3>生活习惯</h3><p>${Object.entries(p.interests).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k])=>k).join(' · ')}　${p.pace<8?'慢步':p.pace>11?'快步':'常速'}</p>${p.reason?'<p>此刻 · '+esc(p.reason)+'</p>':''}<h3>人生目标</h3><p>${esc(p.goal)}</p><div class="box">${esc(p.prompt)}</div>
  <p>随身物品 · ${stock(p.bag)}</p>${p.odd?'<h3>记得的异常</h3>'+esc(p.odd):''}<h3>最近经历</h3>${list(records.slice(0,5))}`
 }
 const stock=o=>Object.entries(o).filter(([,n])=>n).map(([a,n])=>a+' × '+n).join('、')||'暂无'
@@ -301,6 +303,26 @@ function god(){
  <h3>新居民</h3><div class="row"><input id="newname" maxlength="10" placeholder="姓名，留空则随机">${btn('加入小镇','newcomer')}</div>
  <hr><small>本机自动存档，关闭所有游戏页面约 4 秒后暂停。</small>`
 }
+function renderPOV(){
+ const box=$('pov')
+ if(!box)return
+ const st=town.povState()
+ if(!st.active||povId==null||!w?.people[povId]){box.hidden=true;return}
+ const p=w.people[povId]
+ const asleep=['睡觉','午睡'].includes(p.action)
+ const loc=B[p.inside??p.at]?.name||'街上'
+ const topEmo=p.emotions?Object.entries(p.emotions).filter(([,v])=>v>=20).sort((a,b)=>b[1]-a[1])[0]:null
+ const said=p.until>w.t&&p.bubble?`对 ${w.people[p.listener]?.name||'身边人'} 说：“${esc(p.bubble)}”`:''
+ const recent=(w.events||[]).filter(e=>e.a===p.id||e.b===p.id).slice(0,3)
+ box.hidden=false
+ box.classList.toggle('sleeping',asleep)
+ box.innerHTML=`<div class="pov-head"><div><b>${esc(p.name)}</b> <small>· ${p.age}岁 · ${esc(p.job)} · ${esc(loc)}${topEmo?' · '+topEmo[0]:''}</small></div><button class="pov-exit" data-act="exitpov">退出第一人称 (Esc)</button></div>
+ <div class="pov-line">${asleep?'🌙 正在熟睡中…（'+(p.dreamRecall?'刚才梦见了'+esc(p.dreamRecall):'安稳呼吸')+'）':'此刻：'+esc(p.action)}${p.reason?' · '+esc(p.reason):''}</div>
+ ${said?`<div class="pov-line">💬 ${said}</div>`:''}
+ ${p.thought?`<div class="pov-thought">“${esc(cleanMsg(p.thought.text))}”</div>`:''}
+ <div class="pov-meters">${['健康','心情','饱腹','体力'].map((l,i)=>{const v=p[['health','mood','food','energy'][i]]??100;return `<span>${l} ${v}<meter value="${v}" max="100"></meter></span>`}).join('')}</div>
+ ${recent.length?`<div class="pov-feed">${recent.map(e=>`<div><small>${stamp(e.t)} · ${displayKind(e.kind)}</small> ${esc(cleanMsg(e.msg))}</div>`).join('')}</div>`:''}`
+}
 function render(){
  if(!w)return
  let a=w.ai
@@ -314,6 +336,7 @@ function render(){
  $('content').innerHTML=html||empty
  for(let v of document.querySelectorAll('[data-face]'))sprite(v.getContext('2d'),outfit(w.people[v.dataset.face],w.t,w.weather),v.width/2,v.width*.93,v.width/32)
  if($('room'))interior()
+ renderPOV()
 }
 let loading=false
 async function refresh(force=false){
@@ -368,6 +391,7 @@ async function refresh(force=false){
   else if(page==='live'){if($('heading span'))$('heading span').innerHTML='<i class="dot"></i> '+w.people.filter(p=>!p.dead).length+' 位居民';if(force||$('content').scrollTop<15)render()}
   else if(!before&&(page==='room'||page==='past'||page==='person'&&tab!=='控制'&&tab!=='回放')&&(force||old!==w.events[0]?.id))await history()
   else if(force||page!=='god'&&!(page==='person'&&tab==='控制')&&page!=='homes'&&page!=='past'&&$('content').scrollTop<15)render()
+  renderPOV()
  }catch{toast('连接中断，正在重试…')}finally{loading=false}
 }
 document.addEventListener('input',e=>{
@@ -420,7 +444,9 @@ document.addEventListener('click',async e=>{
   if(p.inside!=null)return open('room',p.inside)
   town.locate(p.id);return
  }
- if(op==='stop')return town.stop()
+ if(op==='stop'){povId=null;return town.stop()}
+ if(op==='pov'){povId=id;town.enterPOV(id);renderPOV();return}
+ if(op==='exitpov'){povId=null;town.exitPOV();renderPOV();return}
  if(op==='rotate')return town.rotate()
  if(op==='cinema'){town.cinema();return}
  if(op==='mode'){b.textContent=town.mode()?'3D':'2D';return}
@@ -444,6 +470,9 @@ document.addEventListener('click',async e=>{
   if(op==='newcomer'){open('person',w.people.at(-1).id);town.locate(id)}
   if(page==='god'||page==='person'&&tab==='控制')render()
  }catch{toast('操作失败，请检查连接')}
+})
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&povId!=null){povId=null;town.exitPOV();renderPOV()}
 })
 // 运行中以约 420ms 轮询避免与服务端 1000ms 步进产生拍频停顿，暂停时降回 1000ms。
 async function pollLoop(){

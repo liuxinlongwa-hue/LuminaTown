@@ -190,13 +190,13 @@ export function engine(w,save,ask=()=>{},live=false){
  let dialogue=null
  for(let p of P){delete p.chatWith;delete p.chat;delete p.reply;delete p.until}
  const near=(p,q)=>canTalk(p,q,w)
-  function think(p,text,source='生活感受'){
+ function think(p,text,source='生活感受'){
   if(typeof text!=='string'||!text.trim()||p.dead)return
   if(source==='DeepSeek')delete p.oracleBeat
   text=text.trim().slice(0,90)
   if(text===p.thought?.text)return
-  p.thought={text,source,t:w.t}
-  log('心声',source+' · '+text,p)
+  p.thought={text,source:source==='DeepSeek'?'内心想法':source,t:w.t}
+  log('心声',text,p)
  }
  const sleeping=p=>p.action==='睡觉'||p.action==='午睡'
  function react(p,kind,str){

@@ -494,6 +494,22 @@ export function map(canvas,get,select){
  function locate(id){follow=id;cut=null;z=depth?3.35:1.85}
  let plot=0,stones=[],lastFrame=-100,previousView,lastWorldT=null,lastWorldAt=0,tickMs=1050
  const indoorNav=new Map()
+ let povOn=false,povReturn=null
+ const vignette=document.createElement('div');vignette.className='pov-vignette';canvas.parentElement?.append(vignette)
+ function stopPOV(restore=false){
+  if(!povOn)return
+  povOn=false
+  vignette.classList.remove('on','sleep')
+  if(restore&&povReturn){cx=povReturn.cx;cy=povReturn.cy;z=povReturn.z;angle=povReturn.angle;follow=null;cut=null;povReturn=null}
+ }
+ function enterPOV(id){
+  if(!get()?.people[id])return false
+  stopCinema()
+  if(!povOn)povReturn={cx,cy,z,angle}
+  povOn=true;follow=id;cut=null
+  vignette.classList.add('on')
+  return true
+ }
  let cinemaOn=false,cinemaSince=0,cinemaReason='',cinemaRecent=[],cinemaDur=12000,onCinemaChange=null
  function stopCinema(){
   if(!cinemaOn)return
@@ -544,7 +560,7 @@ export function map(canvas,get,select){
  canvas.onwheel=e=>{e.preventDefault();zoom(e.deltaY<0?1.13:.885,e.offsetX,e.offsetY)}
  canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);start=[e.clientX,e.clientY,cx,cy]}
  canvas.onpointermove=e=>{
-  if(start&&Math.hypot(e.clientX-start[0],e.clientY-start[1])>=6){let [l,r,u,d]=bounds();stopCinema();follow=null;cut=null;cx=Math.min(r,Math.max(l,start[2]+dx(start[0]-e.clientX,start[1]-e.clientY)));cy=Math.min(d,Math.max(u,start[3]+dy(start[0]-e.clientX,start[1]-e.clientY)))}
+  if(start&&Math.hypot(e.clientX-start[0],e.clientY-start[1])>=6){let [l,r,u,d]=bounds();stopCinema();stopPOV(false);follow=null;cut=null;cx=Math.min(r,Math.max(l,start[2]+dx(start[0]-e.clientX,start[1]-e.clientY)));cy=Math.min(d,Math.max(u,start[3]+dy(start[0]-e.clientX,start[1]-e.clientY)))}
   else if(!start){hover=hit(e);canvas.style.cursor=hover?'pointer':'grab'}
  }
  canvas.onpointerup=e=>{
@@ -603,14 +619,41 @@ export function map(canvas,get,select){
 
   for(let p of w.people){
    if(p.dead||p.inside!=null||p.emergency&&v.state==='送医中'&&v.job?.id===p.id||p.duty&&['出警中','返程'].includes(w.car.state)){pos.delete(p.id);continue}
-   let a=pos.get(p.id)||{x:p.x,y:p.y,phase:p.phase*6.28,fromX:p.x,fromY:p.y,tx:p.x,ty:p.y,start:t,lastMoved:t-10000}
-   if(p.x!==a.tx||p.y!==a.ty){a.fromX=a.x;a.fromY=a.y;a.tx=p.x;a.ty=p.y;a.start=t;a.lastMoved=t}
-   let f=w.speed?Math.min(1,(t-a.start)/movePeriod):1
-   let x=a.fromX+(a.tx-a.fromX)*f,y=a.fromY+(a.ty-a.fromY)*f
+   let a=pos.get(p.id)
+   if(!a){
+    a={x:p.x,y:p.y,tx:p.x,ty:p.y,vx:0,vy:0,phase:p.phase*6.28,lastMoved:t-10000,yaw:0,step:0,moving:false}
+    pos.set(p.id,a)
+   }
+   if(p.x!==a.tx||p.y!==a.ty){
+    const jump=Math.hypot(p.x-a.tx,p.y-a.ty)
+    if(jump>120){a.x=p.x;a.y=p.y;a.vx=0;a.vy=0}
+    else{
+     const dtMove=Math.max(350,Math.min(2000,tickMs))
+     a.vx=(p.x-a.tx)/dtMove
+     a.vy=(p.y-a.ty)/dtMove
+    }
+    a.tx=p.x;a.ty=p.y;a.lastMoved=t
+   }else if(!p.path||p.wait||t-a.lastMoved>Math.max(1500,tickMs*1.65)){
+    a.vx=0;a.vy=0
+   }
+   let x=a.x,y=a.y
+   if(!w.speed){
+    x=p.x;y=p.y;a.vx=0;a.vy=0
+   }else if(p.path&&!p.wait&&(Math.abs(a.vx)>1e-4||Math.abs(a.vy)>1e-4)){
+    // 连续匀速推进 + 轻微误差回拉：即使轮询晚到 100-300ms 也不会全员骤停再起步。
+    const targetX=a.tx+a.vx*Math.min(360,Math.max(0,t-a.lastMoved))
+    const targetY=a.ty+a.vy*Math.min(360,Math.max(0,t-a.lastMoved))
+    const pull=Math.min(1,dtFrame/260)
+    x=a.x+a.vx*dtFrame+(targetX-(a.x+a.vx*dtFrame))*pull
+    y=a.y+a.vy*dtFrame+(targetY-(a.y+a.vy*dtFrame))*pull
+   }else{
+    const pull=Math.min(1,dtFrame/220)
+    x=a.x+(a.tx-a.x)*pull
+    y=a.y+(a.ty-a.y)*pull
+   }
    let step=Math.hypot(x-a.x,y-a.y)
    if(step>.005)a.yaw=Math.atan2(a.x-x,y-a.y)
-   const stillWalking=w.speed&&p.path&&!p.wait&&(t-a.lastMoved<Math.max(1350,tickMs*1.45))
-   a.moving=step>.005||stillWalking
+   a.moving=w.speed&&(step>.015||(p.path&&!p.wait&&t-a.lastMoved<Math.max(1500,tickMs*1.65)))
    a.step=step;a.phase+=Math.min(.65,step*.53);a.x=x;a.y=y;pos.set(p.id,a)
 
   }
@@ -619,11 +662,22 @@ export function map(canvas,get,select){
    if(p.duty&&['出警中','返程'].includes(w.car.state))return smooth('car',w.car,movePeriod)
    return indoor.get(p.id)||B[p.inside]||pos.get(p.id)||p
   }
-  tracker.hidden=!tracked
+  tracker.hidden=!tracked||povOn
   if(tracked){
    let a=B[tracked.inside]||anchor(tracked)
    const tx=a.x,ty=a.y-16
-   if(cinemaOn){
+   if(povOn){
+    // 从上帝视角平滑拉近到目标人物贴身第一人称/过肩视角
+    const k=Math.min(1,dtFrame/220)
+    cx+=(tx-cx)*k;cy+=(ty-cy)*k
+    const tz=depth?4.85:2.75
+    z+=(tz-z)*Math.min(1,dtFrame/300)
+    if(depth&&a.yaw!=null){
+     let diff=((a.yaw-angle+Math.PI*3)%(Math.PI*2))-Math.PI
+     angle=(angle+diff*Math.min(1,dtFrame/900)+Math.PI*2)%(Math.PI*2)
+    }
+    vignette.classList.toggle('sleep',['睡觉','午睡'].includes(tracked.action))
+   }else if(cinemaOn){
     const k=Math.min(1,dtFrame/260)
     cx+=(tx-cx)*k;cy+=(ty-cy)*k
     const tz=depth?3.1:1.8
@@ -867,6 +921,6 @@ export function map(canvas,get,select){
 
  }
  requestAnimationFrame(frame)
-  return {rotate(){if(depth)angle=(angle+Math.PI/4)%(2*Math.PI)},mode(){depth=!!gpu&&!depth;return depth},home(){stopCinema();home()},zoom,locate(id){stopCinema();locate(id)},focus(id,sector=0){stopCinema();focus(id,sector)},toggle(){labels=!labels},stop(){stopCinema();follow=null},cinema:setCinema,cinemaState(){return {active:cinemaOn,target:follow,reason:cinemaReason,angle}},
+  return {rotate(){if(depth)angle=(angle+Math.PI/4)%(2*Math.PI)},mode(){depth=!!gpu&&!depth;return depth},home(){stopCinema();stopPOV(false);home()},zoom,locate(id){stopCinema();stopPOV(false);locate(id)},focus(id,sector=0){stopCinema();stopPOV(false);focus(id,sector)},toggle(){labels=!labels},stop(){stopCinema();stopPOV(true);follow=null},cinema:setCinema,cinemaState(){return {active:cinemaOn,target:follow,reason:cinemaReason,angle}},enterPOV,exitPOV(){stopPOV(true)},povState(){return {active:povOn,target:follow}},
    screenOf(id){const a=pos.get(id)||indoor.get(id);if(!a)return null;const [x,y]=project(a);return {x,y,scale,pose:a.pose||null}}}
 }
