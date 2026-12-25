@@ -106,8 +106,8 @@ float calcShadow(vec3 sc) {
 
 void main() {
   bool inTex = vUV.x > 0.002 && vUV.x < 0.998 && vUV.y > 0.002 && vUV.y < 0.998;
-  // 奶油柔嫩抹茶草地底色（无缝延展全图）
-  vec4 base = uGround ? (inTex ? texture(uTexture, vUV) : vec4(0.665, 0.785, 0.525, 1.0)) : vec4(vColor, 1.);
+  // 清新扎实的抹茶草地底色（无缝延展全图）
+  vec4 base = uGround ? (inTex ? texture(uTexture, vUV) : vec4(0.575, 0.710, 0.430, 1.0)) : vec4(vColor, 1.);
   vec3 col = base.rgb;
 
   if (uGround) {
@@ -127,9 +127,9 @@ void main() {
       float w1 = vnoise(vWorld * 0.045 + vec2(uTime * 0.35, uTime * 0.55));
       float w2 = vnoise(vWorld * 0.11 - vec2(uTime * 0.25, -uTime * 0.42));
       float wave = (w1 * 0.6 + w2 * 0.4);
-      col = mix(vec3(0.36, 0.68, 0.78), vec3(0.54, 0.82, 0.88), wave);
-      float glint = smoothstep(0.76, 0.92, wave) * 0.24 * smoothstep(0.55, 0.95, uLight);
-      col += vec3(1.0, 0.96, 0.86) * glint;
+      col = mix(vec3(0.24, 0.58, 0.72), vec3(0.42, 0.76, 0.85), wave);
+      float glint = smoothstep(0.75, 0.92, wave) * 0.28 * smoothstep(0.50, 0.92, uLight);
+      col += vec3(1.0, 0.95, 0.82) * glint;
     } else if (isGrass) {
       float patchTint = (n0 - 0.5) * 0.07;
       float detail = (n1 - 0.5) * 0.075 + (n2 - 0.5) * 0.065 + (n3 - 0.5) * 0.03;
@@ -139,20 +139,22 @@ void main() {
       col += vec3(grit);
     }
   } else {
-    // 地面接触环境光遮蔽（Ground Contact AO）：墙角、树根与车底自然柔和压暗
-    float ao = mix(0.87, 1.0, smoothstep(0.0, 7.5, vZ));
+    // 地面接触环境光遮蔽（Ground Contact AO）：墙角、树根与车底扎实落地
+    float ao = mix(0.80, 1.0, smoothstep(0.0, 8.0, vZ));
     col *= ao;
   }
 
-  // 实时软阴影：白天呈干净柔和的微缩模型淡蓝影，夜晚自然减弱
-  float sunStrength = smoothstep(0.58, 0.96, uLight);
+  // 实时软阴影：白天呈干净柔和的微缩模型冷蓝影，夜晚自然减弱
+  float sunStrength = smoothstep(0.50, 0.92, uLight);
   float sh = calcShadow(vShadowCoord);
-  vec3 shadowTint = mix(vec3(0.72, 0.77, 0.86), vec3(1.0), sh);
-  vec3 warmSun = mix(vec3(0.88, 0.92, 1.02), vec3(1.04, 1.01, 0.95), sunStrength);
+  vec3 shadowTint = mix(vec3(0.62, 0.67, 0.78), vec3(1.0), sh);
+  vec3 warmSun = mix(vec3(0.86, 0.90, 1.02), vec3(1.03, 0.99, 0.92), sunStrength);
 
-  vec3 lit = col * uLight * warmSun * mix(vec3(1.0), shadowTint, 0.68 * sunStrength);
-  // 轻微暖奶油高光提亮与柔和防过曝
-  lit = lit / (lit + vec3(0.14)) * 1.13;
+  vec3 lit = col * uLight * warmSun * mix(vec3(1.0), shadowTint, 0.78 * sunStrength);
+  // 温和饱和度提纯与轻微暖胶片对比度（绝不拉白暗部）
+  float lum = dot(lit, vec3(0.299, 0.587, 0.114));
+  lit = mix(vec3(lum), lit, 1.12);
+  lit = clamp((lit - 0.5) * 1.06 + 0.5, 0.0, 1.0);
   lit = mix(lit, uSky, vFog);
   outColor = vec4(clamp(lit, 0.0, 1.0), base.a);
 }`;
@@ -263,12 +265,12 @@ export function renderer(canvas) {
     const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
-    // 黄金时刻暖金主阳光 + 柔和清透冷蓝天光补光（与 Shadow Map 方向严格对齐）
+    // 黄金时刻暖金主阳光 + 清晰冷蓝背光阴影面（拉开立体明暗对比，不发灰不发白）
     const sunDot = Math.max(0, (-0.42 * nx - 0.45 * ny + 0.78 * nz) / len);
     const skyHemi = 0.5 + 0.5 * (nz / len);
-    const shadeR = (0.63 + 0.33 * sunDot + 0.08 * skyHemi) / 255;
-    const shadeG = (0.65 + 0.30 * sunDot + 0.09 * skyHemi) / 255;
-    const shadeB = (0.71 + 0.22 * sunDot + 0.12 * skyHemi) / 255;
+    const shadeR = (0.52 + 0.46 * sunDot + 0.05 * skyHemi) / 255;
+    const shadeG = (0.54 + 0.43 * sunDot + 0.06 * skyHemi) / 255;
+    const shadeB = (0.61 + 0.34 * sunDot + 0.09 * skyHemi) / 255;
     const red = (color >> 16) * shadeR, green = ((color >> 8) & 255) * shadeG, blue = (color & 255) * shadeB;
     vertex(a, red, green, blue); vertex(b, red, green, blue); vertex(c, red, green, blue);
     if (d) { vertex(a, red, green, blue); vertex(c, red, green, blue); vertex(d, red, green, blue); }

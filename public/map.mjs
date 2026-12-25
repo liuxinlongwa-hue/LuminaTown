@@ -374,11 +374,11 @@ function ground(plots,night,w=null){
  const GX=-3200,GY=-2200,GW=7800,GH=5600
  let canvas=document.createElement('canvas');canvas.width=3900;canvas.height=2800;c=canvas.getContext('2d')
  c.scale(0.5,0.5);c.translate(-GX,-GY)
- r(GX,GY,GW,GH,depth?'#a8c784':'#a1cd69')
+ r(GX,GY,GW,GH,depth?'#92b56e':'#a1cd69')
  for(let i=0;i<18000;i++){
   let x=GX+random(GW),y=GY+random(GH)
-  r(x,y,4+random(10),4,i%2?'#99bc72':'#b9d693')
-  if(i%8===0){r(x,y,4,5,'#82ad62');r(x+5,y-3,4,6,'#92bd6d');r(x,y-3,5,5,i%3?'#fff6d1':'#f7b2c4')}
+  r(x,y,4+random(10),4,i%2?'#84a960':'#a3c47d')
+  if(i%8===0){r(x,y,4,5,'#6f994f');r(x+5,y-3,4,6,'#7ea85a');r(x,y-3,5,5,i%3?'#fff2bd':'#f4a4ba')}
  }
  for(let y=GY;y<GY+GH;y+=10){
   // 拾光河 + 两侧红砖滨河步道与浅石堤岸（河水色满足 WebGL 动态反光波纹着色器阈值）
@@ -434,7 +434,7 @@ function ground(plots,night,w=null){
  const allRoads=[...roads,...extraConnectors]
  // 现代微缩城市道路 + 全部接驳支路：柔和浅石路缘 + 奶油石材人行道 + 柔暖石板灰沥青 + 清晰双黄线与白虚线
  c.lineJoin=c.lineCap='round'
- for(let [width,color] of [[78,'#c6bfb0'],[72,'#e6e0d2'],[46,'#f7f4ec'],[42,depth?'#5c636c':'#687078']]){
+ for(let [width,color] of [[78,'#b5ae9f'],[72,'#ddd6c5'],[46,'#f2eee4'],[42,depth?'#4d545e':'#606870']]){
   for(let road of allRoads){
    c.beginPath()
    for(let n of road)c.lineTo(n.x,n.y)
@@ -837,10 +837,10 @@ export function map(canvas,get,select){
       const p1=[a1+nx*hw,b1+ny*hw,z],p2=[a1-nx*hw,b1-ny*hw,z],p3=[a2-nx*hw,b2-ny*hw,z],p4=[a2+nx*hw,b2+ny*hw,z]
       pen.tri(p1,p2,p3,col);pen.tri(p1,p3,p4,col)
      }
-     strip(rw/2+11,0.08,'#c6bfb0')
-     strip(rw/2+8,0.12,'#e6e0d2')
-     strip(rw/2+1.2,0.16,'#f7f4ec')
-     strip(rw/2,0.20,'#5c636c')
+     strip(rw/2+11,0.08,'#b5ae9f')
+     strip(rw/2+8,0.12,'#ddd6c5')
+     strip(rw/2+1.2,0.16,'#f2eee4')
+     strip(rw/2,0.20,'#4d545e')
      // 双黄中心线
      for(const off of [-1.5,1.5]){
       const ox=nx*off,oy=ny*off
