@@ -1850,7 +1850,13 @@ function leisure(p,m){
     go(p,p.home??11,t,'刑满释放离开监狱 · ')
    }else{
     p.path=null;p.inside=null
-    if(prisonInst){p.x=prisonInst.x+(p.id%3-1)*10;p.y=prisonInst.y+6}
+    if(prisonInst){
+     // 按在押序号均匀分散在 150×52 宽阔放风操场上，加微幅放风踱步，绝不叠成一团！
+     const col=p.id%6,row=Math.floor(p.id/6)%3
+     const driftX=Math.round(Math.sin(t*0.08+p.id)*6),driftY=Math.round(Math.cos(t*0.06+p.id)*4)
+     p.x=prisonInst.x-65+col*26+driftX
+     p.y=prisonInst.y+4+row*18+driftY
+    }
     p.prison.reform=Math.max(0,Math.min(100,Math.round(((t-p.prison.since)/Math.max(1,p.prison.until-p.prison.since))*100)))
     p.action=`🔒 在拾光监狱服刑（${p.prison.crime} · ${p.prison.reform}%）`
    }
