@@ -119,6 +119,25 @@ export function roomScene(pen, b, ps) {
       S(34, -30, PI / 2, 'work'), S(34, -14, PI / 2, 'work'), S(40, 27, 0, 'sofa'), S(52, 27, 0, 'sofa'),
       S(-42, 36, 0, 'open'), S(20, 38, 0, 'open'),
     ];
+  } else if (T === 'library' || b.id === 44) {
+    // 图书馆内部：北墙/东墙通顶实木书架（满排彩书）+ 长条静读桌与台灯 + 借阅台 + 舒适地毯（与右侧 2D 布局一致）
+    for (const sx of [-42, 0, 42]) {
+      box(sx, -34, 15, 28, 10, 30, '#6e472c');
+      for (const z of [7, 15, 23]) {
+        for (let k = -9; k <= 9; k += 4.5) {
+          box(sx + k, -28.6, z, 3.4, 1.4, 5.2, ['#c4514b', '#4d7ea8', '#689f68', '#d9a441', '#8d649e'][Math.abs(Math.round(k + z)) % 5]);
+        }
+      }
+    }
+    // 借阅台
+    counter(46, 12, 22, 34, 10, '#8a5c3c'); box(46, 6, 11.4, 8, 6, 2.2, C.ink);
+    // 中央静读长桌与地毯
+    box(-10, 6, 0.25, 68, 42, 0.4, C.rug);
+    table(-10, 6, 48, 18, 12, C.wood);
+    for (const dx of [-24, 4]) { box(dx, 6, 14.5, 4.2, 4.2, 3.8, '#f0d98c'); }
+    for (const dx of [-24, -10, 4]) { chair(dx, -7, 0, C.wood); chair(dx, 19, PI, C.wood); }
+    plant(-60, 36);
+    slots = [S(-24, -7, 0, 'read'), S(-10, -7, 0, 'read'), S(4, -7, 0, 'read'), S(-24, 19, PI, 'read'), S(4, 19, PI, 'read'), S(34, 12, PI / 2, 'work')];
   } else if (T === 'police') {
     // 警局内部：接警台、证物档案柜与隔离留置栅栏
     counter(-36, -24, 38, 12, 10, C.blue); box(-36, -24, 11.4, 10, 6, 2.2, C.ink);

@@ -1349,7 +1349,8 @@ export function map(canvas,get,select){
     }
     for(const b of B){
      if(!visible(b))continue
-     if(b.id===6||b.kind>=3&&(b.id<baseCount||w.plots[b.id-baseCount]?.open&&!w.plots[b.id-baseCount]?.closed)){
+     const isCommercial=/娱乐|影院|游乐|夜市|KTV|商业街|商城|大厦|公司|科技|电子|信息|中心|售楼|车行|4S/.test(b.name||'')
+     if(!isCommercial&&(b.id===6||b.kind>=3&&(b.id<baseCount||w.plots[b.id-baseCount]?.open&&!w.plots[b.id-baseCount]?.closed))){
       smokePuff(b.x+15,b.y-11,50,b.id*0.17,1.15)
      }else if(b.id>=12&&b.id<=41){
       const active=w.temp<12||w.people.some(p=>!p.dead&&p.inside===b.id&&p.action==='做晚饭')

@@ -59,6 +59,8 @@ export function ensureCityOS(w) {
   w.marketStalls ??= [];
   w.marketBoss ??= null;
   w.parcels ??= [];
+  w.onlineShops ??= [];
+  w.expressHQ ??= { name: '拾光速递总部', site: 0, feeRate: 4, revenue: 0, delivered: 0 };
   w.tokenSaved ??= 0;
   w.repairs ??= [];
   return w;
@@ -395,17 +397,46 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
     { item: '保暖外套', price: 88, effect: 'mood' },
     { item: '营养礼盒', price: 42, effect: 'health' },
   ];
+  function ensureOnlineShops() {
+    if (w.onlineShops.length) return;
+    const sellers = P.filter(p => !p.dead && p.age >= 18).slice(0, 3);
+    const templates = [
+      { suffix: '百货旗舰店', items: [{ item: '折叠雨伞', price: 18, effect: 'umbrella', stock: 12 }, { item: '保暖外套', price: 88, effect: 'mood', stock: 8 }] },
+      { suffix: '出行装备店', items: [{ item: '通勤自行车', price: 120, effect: 'bike', stock: 6 }, { item: '电动轮椅', price: 180, effect: 'wheelchair', stock: 4 }] },
+      { suffix: '数码生活馆', items: [{ item: '蓝牙耳机', price: 65, effect: 'mood', stock: 10 }, { item: '营养礼盒', price: 42, effect: 'health', stock: 10 }] },
+    ];
+    sellers.forEach((s, i) => {
+      const tpl = templates[i % templates.length];
+      w.onlineShops.push({ id: 'shop-' + (i + 1), name: s.name + tpl.suffix, ownerId: s.id, ownerName: s.name, revenue: 0, items: tpl.items });
+    });
+  }
   function orderOnline(p, itemName) {
     if (!p || p.dead) return null;
-    const spec = ONLINE_CATALOG.find(x => x.item === itemName) || pick(ONLINE_CATALOG);
-    if (p.cash < spec.price) return null;
-    p.cash -= spec.price;
+    ensureOnlineShops();
+    let shop = null, spec = null;
+    for (const sh of w.onlineShops) {
+      const hit = sh.items.find(x => (!itemName || x.item === itemName) && x.stock > 0);
+      if (hit) { shop = sh; spec = hit; break; }
+    }
+    if (!spec) { spec = ONLINE_CATALOG.find(x => x.item === itemName) || pick(ONLINE_CATALOG); }
+    const shipFee = w.expressHQ.feeRate || 4;
+    if (p.cash < spec.price + shipFee) return null;
+    p.cash -= spec.price + shipFee;
+    w.expressHQ.revenue += shipFee;
+    if (shop) {
+      spec.stock = Math.max(0, spec.stock - 1);
+      shop.revenue += spec.price;
+      const seller = P[shop.ownerId];
+      if (seller && !seller.dead) seller.cash += spec.price;
+    }
     const parcel = {
       id: 'pk-' + Date.now().toString(36) + '-' + (w.parcels.length + 1),
       ownerId: p.id,
       ownerName: p.name,
+      sellerName: shop?.name || '拾光自营',
       item: spec.item,
       price: spec.price,
+      shipFee,
       effect: spec.effect,
       orderedAt: w.t,
       arriveAt: w.t + 120 + rand(120),
@@ -414,7 +445,7 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
     w.parcels.push(parcel);
     if (w.parcels.length > 40) w.parcels.splice(0, w.parcels.length - 40);
     w.tokenSaved += 1;
-    log('网购', `${p.name} 在线上商城花 ¥${spec.price} 购买了「${spec.item}」，预计送达快递驿站。`, p, null, 0);
+    log('网购', `${p.name} 在「${parcel.sellerName}」花 ¥${spec.price}（运费 ¥${shipFee} 归${w.expressHQ.name}）购买「${spec.item}」。`, p, null, 0);
     return parcel;
   }
 
@@ -428,6 +459,7 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
       if (pk.status === '待取件' && w.t >= pk.arriveAt + 30) {
         const owner = P[pk.ownerId];
         pk.status = '已签收';
+        w.expressHQ.delivered += 1;
         if (!owner || owner.dead) continue;
         if (pk.effect === 'umbrella') owner.hasUmbrella = true;
         else if (pk.effect === 'bike') owner.mobility = 'bike';

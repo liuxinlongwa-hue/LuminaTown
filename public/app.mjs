@@ -289,11 +289,25 @@ function interior(){
    c.fillStyle='#3f563d';c.font='bold 10px system-ui';c.textAlign='center';c.fillText(a.type+' '+a.name,x+23,135)
   }
  }else if(id>=baseCount&&!houseId(id)){
-  rect(6,28,268,150,'#b2ada3')
-  for(let y of [55,113]){
-   rect(14,y,250,26,'#434a4c')
-   for(let x=18;x<260;x+=14)rect(x,y+3,8,20,'#9ba49a')
-   for(let x of [32,139,213]){rect(x,y,23,20,'#965531');rect(x+2,y+2,19,15,'#d19550')}
+  const nm=String(B[id].name||'')
+  if(/娱乐|影院|游乐|夜市|KTV|商业街|商城/.test(nm)){
+   rect(6,28,268,150,'#2e294e')
+   rect(14,34,252,18,'#ff6b9d');c.fillStyle='#fff9db';c.font='bold 11px system-ui';c.textAlign='center';c.fillText('★ '+nm+' · 街机/台球/演艺厅 ★',140,47)
+   for(let i=0;i<5;i++){rect(20+i*48,60,34,28,i%2?'#4ea8de':'#f25c78');rect(24+i*48,64,26,14,'#a8f0ff')}
+   rect(30,110,92,46,'#2f7d57');rect(36,116,80,34,'#52b788') // 台球桌
+   rect(152,114,96,36,'#d97757');rect(162,120,76,22,'#f2b880') // 休闲卡座
+  }else if(/大厦|公司|科技|电子|信息|中心|售楼|车行|4S/.test(nm)){
+   rect(6,28,268,150,'#e8eff5')
+   rect(14,34,252,22,'#2c567c');c.fillStyle='#f8fafc';c.font='bold 11px system-ui';c.textAlign='center';c.fillText(nm+' · 接待大厅与办公区',140,49)
+   rect(94,68,92,18,'#4f7ea3') // 前台
+   for(let i=0;i<3;i++){rect(24+i*84,108,58,34,'#cbd5e1');rect(32+i*84,114,42,16,'#93c5fd')}
+  }else{
+   rect(6,28,268,150,'#b2ada3')
+   for(let y of [55,113]){
+    rect(14,y,250,26,'#434a4c')
+    for(let x=18;x<260;x+=14)rect(x,y+3,8,20,'#9ba49a')
+    for(let x of [32,139,213]){rect(x,y,23,20,'#965531');rect(x+2,y+2,19,15,'#d19550')}
+   }
   }
  }
  let ps=w.people.filter(p=>p.inside===id&&!p.dead)
