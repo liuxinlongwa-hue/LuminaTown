@@ -36,14 +36,24 @@ if(prev&&!w.agenda){
  for(const p of w.people)for(const e of past.all(p.id,p.id).reverse())remember(p,e)
 }
 let activity=0,skipping=false
-const game=engine(w,e=>insert.run(e.t,e.kind,e.msg,e.a??null,e.b??null,e.place??null),(p,task,target,d)=>{
+const askFn=(p,task,target,d)=>{
  if(skipping||!live||w.speed>5)return false
  if(!ai.available())return 'wait'
  void ai.ask(p,task,target,d).then(ok=>{
   if(d&&!ok&&game.dialogue===d){game.stopTalk();save()}
  })
  return true
-},live)
+}
+askFn.comments=(video,viewers,onDone)=>{
+ if(skipping||!live||w.speed>5)return false
+ if(!ai.canComment())return 'wait'
+ void ai.askComments(video,viewers,list=>{
+  if(onDone)onDone(list)
+  save()
+ })
+ return true
+}
+const game=engine(w,e=>insert.run(e.t,e.kind,e.msg,e.a??null,e.b??null,e.place??null),askFn,live)
 const ai=brain(db,w,(p,o,target,task,d)=>{
  if(d&&!game.valid(d))return false
  if(d&&!game.voice(p,o,d)){

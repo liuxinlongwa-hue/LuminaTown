@@ -963,14 +963,119 @@ export function videoSystem(w, log, hooks = {}) {
     return pool[0];
   }
 
+  // 待生成真人 AI 评论的观众缓冲队列（按 videoId 分组，避免同步循环撞上全局节流锁）
+  const pendingComments = new Map();
+
+  function makeCommentHint(p, v) {
+    const isMystery = v.intent === 'mystery';
+    const hintGod = isMystery && ((p.awakening || 0) >= 20 || p.trait === '敏锐' || p.trait === '细腻' || chance(0.22)) && chance(0.32);
+    if (isMystery) p.awakening = Math.min(100, (p.awakening || 0) + (hintGod ? 10 : 4));
+    const rel = v.authorId != null ? p.rel?.[v.authorId] : null;
+    const relDesc = rel && (rel.like >= 12 || rel.trust >= 12) ? '熟人/朋友' : p.partner === v.authorId ? '伴侣' : '';
+    const hint = hintGod
+      ? '你觉得这事太反常了，可隐约联想到“头顶是不是有人操控/像楚门的世界/咱们是不是虚拟的”，语气像真人随口一说、不要浮夸。'
+      : isMystery
+        ? '像普通街坊自然反应（惊讶、吐槽天气或怪事、怀疑预报坏了、互相提醒安全等），不要提上帝或虚拟世界。'
+        : v.throttled
+          ? '觉得这类套路最近刷太多有点看腻，可以委婉吐槽或建议换点新花样。'
+          : `结合你的职业「${p.job}」和当下处境，像真人刷短视频一样自然评论（种草、问价、应聘、调侃、共鸣或接楼上梗）。`;
+    return { p, hint, relDesc };
+  }
+
+  function queueAiCommenter(v, p) {
+    const cap = (v.isHot || v.intent === 'mystery') ? 24 : 18;
+    if ((v.comments?.length || 0) >= cap) return;
+    if (v.comments.some(c => c.name === p.name)) return;
+    let q = pendingComments.get(v.id);
+    if (!q) { q = []; pendingComments.set(v.id, q); }
+    if (q.some(x => x.p.id === p.id)) return;
+    q.push(makeCommentHint(p, v));
+    if (q.length > 8) q.shift();
+  }
+
+  function flushCommentBatches() {
+    if (!ask?.comments || w.speed > 5 || w.network?.outage) return;
+    // 清理已下架/已满视频的队列
+    const vidMap = new Map((w.videos || []).map(v => [v.id, v]));
+    for (const vid of [...pendingComments.keys()]) {
+      const v = vidMap.get(vid);
+      const cap = v && (v.isHot || v.intent === 'mystery') ? 24 : 18;
+      if (!v || (v.comments?.length || 0) >= cap) pendingComments.delete(vid);
+    }
+    // 挑出最值得立刻盖楼的视频：优先热门/奇闻/刚发评论少/排队人多的视频
+    const candidates = [...pendingComments.entries()]
+      .map(([vid, list]) => ({ v: vidMap.get(vid), list }))
+      .filter(({ v, list }) => {
+        if (!v || !list.length) return false;
+        const cd = (v.isHot || v.intent === 'mystery' || (v.comments?.length || 0) < 4) ? 3 : 6;
+        return !v.lastAiCommentAt || (w.t - v.lastAiCommentAt) >= cd;
+      })
+      .sort((a, b) => {
+        const sa = (a.v.intent === 'mystery' ? 30 : 0) + (a.v.isHot ? 18 : 0) + ((a.v.comments?.length || 0) < 3 ? 12 : 0) + a.list.length * 4;
+        const sb = (b.v.intent === 'mystery' ? 30 : 0) + (b.v.isHot ? 18 : 0) + ((b.v.comments?.length || 0) < 3 ? 12 : 0) + b.list.length * 4;
+        return sb - sa;
+      });
+    if (!candidates.length) return;
+
+    const { v, list } = candidates[0];
+    const cap = (v.isHot || v.intent === 'mystery') ? 24 : 18;
+    const room = Math.max(0, cap - (v.comments?.length || 0));
+    if (room <= 0) { pendingComments.delete(v.id); return; }
+
+    // 凑齐 3~5 位观众一次批量生成，让评论区像真人盖楼一样热闹且省 Token
+    const targetBatch = Math.min(room, (v.isHot || v.intent === 'mystery') ? 5 : 4);
+    const batch = list.filter(x => x.p && !x.p.dead && !(x.p.prison?.until > w.t) && !v.comments.some(c => c.name === x.p.name)).slice(0, targetBatch);
+    if (batch.length < Math.min(3, targetBatch)) {
+      const taken = new Set([v.authorId, ...batch.map(x => x.p.id), ...(v.comments || []).map(c => c.id)]);
+      const extras = P.filter(x => !x.dead && x.age >= 14 && !(x.prison?.until > w.t) && !taken.has(x.id) && !['睡觉', '午睡'].includes(x.action));
+      while (batch.length < Math.min(3, targetBatch) && extras.length) {
+        const idx = rand(extras.length);
+        const ep = extras.splice(idx, 1)[0];
+        batch.push(makeCommentHint(ep, v));
+      }
+    }
+    if (!batch.length) { pendingComments.delete(v.id); return; }
+
+    const sent = ask.comments(v, batch, results => {
+      const author = v.authorId != null ? P[v.authorId] : null;
+      const byId = new Map(batch.map(x => [x.p.id, x.p]));
+      let added = 0;
+      for (const item of results) {
+        const viewer = byId.get(Number(item?.id));
+        const txt = typeof item?.text === 'string' ? item.text.trim().slice(0, 48) : '';
+        if (!viewer || !txt || v.comments.some(c => c.name === viewer.name)) continue;
+        const cObj = { name: viewer.name, id: viewer.id, job: viewer.job, city: '拾光城', text: txt, ai: true, matchesIntent: !!item.intent, t: w.t };
+        if (typeof item.authorReply === 'string' && item.authorReply.trim() && author && !author.dead && author.id !== viewer.id) {
+          cObj.reply = { name: author.name, text: item.authorReply.trim().slice(0, 48), t: w.t };
+        }
+        v.comments.push(cObj);
+        added++;
+        v.hotScore = (v.hotScore || 0) + 5;
+        viewer.memory?.push({ t: w.t, kind: '短视频', msg: `在《${v.title.slice(0, 14)}》下评论：「${txt}」` });
+        if (item.intent && !cObj.reply && chance(0.75)) authorReplyAndConnect(v, viewer, cObj);
+      }
+      if (added > 0) {
+        const first = v.comments[v.comments.length - added];
+        log('短视频', `💬 评论区热议：《${v.title.slice(0, 14)}》新增 ${added} 条评论（${first.name}：「${first.text.slice(0, 22)}」等）`, P[first.id] || null, author, v.placeId);
+      }
+    });
+    if (sent === true) {
+      v.lastAiCommentAt = w.t;
+      const sentIds = new Set(batch.map(x => x.p.id));
+      const rest = list.filter(x => !sentIds.has(x.p.id));
+      if (rest.length) pendingComments.set(v.id, rest);
+      else pendingComments.delete(v.id);
+    }
+  }
+
   function watchAndShare() {
     if (!w.videos.length) return;
     // 断网时无法上网刷短视频与发评论；宽带拥堵瓶颈时加载变慢、互动吞吐减半
     if (w.network?.outage) return;
     const viewers = P.filter(p => !p.dead && p.age >= 12 && !(p.prison?.until > w.t) && !p.duty && !p.emergency && !['睡觉', '午睡'].includes(p.action));
     if (!viewers.length) return;
-    const rawCount = Math.min(viewers.length, 8 + rand(8));
-    const count = w.network?.congested ? Math.max(2, Math.floor(rawCount * 0.5)) : rawCount;
+    const rawCount = Math.min(viewers.length, 10 + rand(8));
+    const count = w.network?.congested ? Math.max(3, Math.floor(rawCount * 0.5)) : rawCount;
     if (w.network) w.network.videoTraffic = (w.network.videoTraffic || 0) + count * 1.1;
     for (let i = 0; i < count; i++) {
       const p = pick(viewers);
@@ -989,9 +1094,9 @@ export function videoSystem(w, log, hooks = {}) {
 
       // 同质化限流视频互动率大幅下降；悬疑真相贴自带超高讨论度
       const fatigue = v.throttled ? 0.35 : 1.0;
-      const interested = !v.throttled && (v.isHot || ['comedy', 'rescue', 'compete', 'sponsored', 'recruit', 'mystery'].includes(v.intent) || (v.intent === 'business' && (p.cash || 0) >= 120) || (v.intent === 'romance' && p.age >= 18) || chance(0.38));
+      const interested = !v.throttled && (v.isHot || ['comedy', 'rescue', 'compete', 'sponsored', 'recruit', 'mystery'].includes(v.intent) || (v.intent === 'business' && (p.cash || 0) >= 120) || (v.intent === 'romance' && p.age >= 18) || chance(0.45));
 
-      if ((interested || v.intent === 'mystery' || chance(0.2 * fatigue)) && !v.likedBy.includes(p.id)) {
+      if ((interested || v.intent === 'mystery' || chance(0.22 * fatigue)) && !v.likedBy.includes(p.id)) {
         v.likes += v.intent === 'mystery' ? (1 + rand(2)) : 1;
         v.likedBy.push(p.id);
         if (v.likedBy.length > 80) v.likedBy.shift();
@@ -1007,19 +1112,10 @@ export function videoSystem(w, log, hooks = {}) {
         if (v.favedBy.length > 60) v.favedBy.shift();
       }
 
-      if ((interested || v.throttled) && v.comments.length < 8 && !v.comments.some(c => c.name === p.name) && chance(v.intent === 'mystery' ? 0.55 : v.throttled ? 0.22 : 0.36)) {
-        if (ask && w.speed <= 5 && v.comments.length < 7 && (!v.lastAiCommentAt || w.t - v.lastAiCommentAt >= 10)) {
-          // 全平台所有类型短视频统一由真 DeepSeek AI 观众亲手撰写真人级评论（告别机械模板！）
-          v.lastAiCommentAt = w.t;
-          const isMystery = v.intent === 'mystery';
-          const hintGod = isMystery && ((p.awakening || 0) >= 25 || p.trait === '敏锐' || p.trait === '细腻') && chance(0.32);
-          if (isMystery) p.awakening = Math.min(100, (p.awakening || 0) + (hintGod ? 10 : 4));
-          const toneHint = hintGod
-            ? '你突然觉得这事太反常了，可以隐约联想到“头顶是不是有人在操控/像楚门的世界/咱们是不是虚拟的”，但语气要像真人随口一说、不要浮夸。'
-            : isMystery
-              ? '请像正常普通街坊一样自然反应（惊讶、吐槽天气/怪事、怀疑预报或设备坏了、互相提醒注意安全等），不要动不动提上帝或虚拟世界。'
-              : `请像真人刷短视频一样围绕这条内容自然评论（如种草、问价、应聘、调侃、共鸣或给建议，结合你的职业「${p.job}」和当下处境）。`;
-          ask(p, `你刚刷到 ${v.authorName} 发的短视频《${v.title}》（正文：${v.caption}）。${toneHint}请写一句不超过35字的真人自然口语评论，放在 JSON 字段 videoComment:{videoId:"${v.id}",text:"你的评论"} 中返回（不需要说话 speech）。`);
+      const cmtCap = (v.isHot || v.intent === 'mystery') ? 24 : 18;
+      if ((interested || v.throttled) && v.comments.length < cmtCap && !v.comments.some(c => c.name === p.name) && chance(v.intent === 'mystery' ? 0.72 : v.isHot ? 0.58 : v.throttled ? 0.28 : 0.48)) {
+        if (ask?.comments && w.speed <= 5) {
+          queueAiCommenter(v, p);
         } else if (w.speed > 5) {
           // 仅在 10×/20× 极速挂机跳过 AI 时用轻量兜底
           const built = buildComment(p, v, w);
@@ -1152,7 +1248,8 @@ export function videoSystem(w, log, hooks = {}) {
     if (t % 30 === 15) shopTurnaroundAndCompete();
     if (t % 48 === 18) publishRecruitVideo();
     if (t % 24 === 10 || w.videos.length < 5) publishLifeVlog();
-    if (t % 8 === 4) watchAndShare();
+    if (t % 6 === 4) { watchAndShare(); flushCommentBatches(); }
+    else if (t % 3 === 1) flushCommentBatches();
     if (t % 20 === 5) progressOnlineRomances();
     if (t % 1440 === 960) payCreatorIncentives();
   }

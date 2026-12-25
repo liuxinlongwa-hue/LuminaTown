@@ -42,9 +42,9 @@ export function brain(db,w,apply,token=process.env.DEEPSEEK_API_KEY,request=fetc
  db.exec('CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY,data TEXT); CREATE TABLE IF NOT EXISTS usage(day TEXT,person INTEGER,hit INTEGER,miss INTEGER,out INTEGER,fee REAL)')
  const date=()=>new Date().toLocaleDateString('sv-SE')
  let maxConc=Math.max(1,Math.min(10,Number(w.aiConcurrency??6)||6))
- let inFlight=0,error='',last=0,retryAt=0,generation=0
+ let inFlight=0,commentInFlight=0,error='',last=0,commentLast=0,retryAt=0,generation=0
  function stats(){
-  return {enabled:!!token,busy:inFlight>0,inFlight,maxConcurrency:maxConc,error,paused:isPaused(),...db.prepare('SELECT count(*) calls,total(hit) hit,total(miss) miss,total(out) output,total(fee) fee FROM usage WHERE day=?').get(date())}
+  return {enabled:!!token,busy:inFlight>0||commentInFlight>0,inFlight:inFlight+commentInFlight,maxConcurrency:maxConc,error,paused:isPaused(),...db.prepare('SELECT count(*) calls,total(hit) hit,total(miss) miss,total(out) output,total(fee) fee FROM usage WHERE day=?').get(date())}
  }
  function isPaused(){return !token||w.speed>5||(!!error&&Date.now()<retryAt)}
  function setConcurrency(next){
@@ -97,7 +97,53 @@ export function brain(db,w,apply,token=process.env.DEEPSEEK_API_KEY,request=fetc
   }catch{if(current!==generation)return false;error='网络请求异常，10 秒后自动重试…';retryAt=Date.now()+10000}
   finally{inFlight=Math.max(0,inFlight-1)}
  }
+ // 独立的短视频评论区批量生成通道：1次轻量请求让 3~5 位城内真实居民共同写真人评论，不与街头对话抢并发，也不会被人物走动打断。
+ function canComment(){
+  if(!token||w.speed>5)return false
+  const now=Date.now()
+  if(retryAt>now)return false
+  if(error&&commentInFlight>0)return false
+  return commentInFlight<2&&now-commentLast>=450
+ }
+ async function askComments(video,viewers,onDone){
+  if(!canComment()||!video||!viewers?.length)return false
+  const current=generation,epoch=w.epoch,day=date()
+  const existing=(video.comments||[]).slice(-4).map(c=>`${c.name}：${c.text}`)
+  const payload={
+   视频:{标题:video.title,正文:video.caption,作者:video.authorName,作者职业:video.authorJob||'',标签:video.tag,类型:video.intentLabel||video.intent,已有评论:existing.length?existing:undefined},
+   观众列表:viewers.map(x=>({
+    id:x.p.id,姓名:x.p.name,年龄:x.p.age,性别:x.p.sex,职业:x.p.job,性格:x.p.trait,
+    余额:Math.round(x.p.cash||0),心情:Math.round(x.p.mood||60),
+    与作者关系:x.relDesc||undefined,
+    评论提示:x.hint
+   }))
+  }
+  const sys='你在为虚拟城市「拾光城」的短视频评论区代笔。根据「观众列表」中每位真实居民的身份、性格、余额、心情和各自「评论提示」，为每个人分别写 1 条真实自然的中文口语评论（每人 8~36 字，禁止书面语/AI味/复读机/套话，不要带姓名前缀）。后面的观众可以自然接梗、附和或反驳前面的已有评论，让评论区像真人盖楼一样热闹。若某位观众表达了到店消费/应聘/合伙/交友意向，可设 intent:true；如作者有话说，可顺带在 authorReply 里回一句（可选）。仅返回 JSON：{"comments":[{"id":观众数字id,"text":"评论正文","intent":false,"authorReply":"可选作者回复"}]}'
+  const m=[{role:'system',content:sys},{role:'user',content:JSON.stringify(payload)}]
+  const max=cost(0,Buffer.byteLength(JSON.stringify(m))+512,512)
+  commentInFlight++;commentLast=Date.now()
+  const reserve=db.prepare('INSERT INTO usage VALUES(?,?,0,0,0,?)').run(day,viewers[0].p.id,max)
+  try{
+   const r=await request('https://api.deepseek.com/chat/completions',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},signal:AbortSignal.timeout(16000),body:JSON.stringify({model:'deepseek-flash',messages:m,thinking:{type:'disabled'},response_format:{type:'json_object'},max_tokens:520})})
+   if(!r.ok){
+    db.prepare('DELETE FROM usage WHERE rowid=?').run(reserve.lastInsertRowid)
+    if(current!==generation)return false
+    if(r.status===402){error='DeepSeek 余额不足（HTTP 402），每 10 秒自动重试中…';retryAt=Date.now()+10000}
+    else{error='DeepSeek 返回 HTTP '+r.status+'，10 秒后自动重试…';retryAt=Date.now()+10000}
+    return false
+   }
+   const data=await r.json(),u=data.usage,hit=u.prompt_cache_hit_tokens||0,miss=u.prompt_tokens-hit,out=u.completion_tokens
+   if(![hit,miss,out].every(n=>Number.isInteger(n)&&n>=0))throw Error()
+   db.prepare('UPDATE usage SET hit=?,miss=?,out=?,fee=? WHERE rowid=?').run(hit,miss,out,cost(hit,miss,out),reserve.lastInsertRowid)
+   if(current!==generation||epoch!==w.epoch)return false
+   const obj=JSON.parse(data.choices[0].message.content)
+   error='';retryAt=0
+   if(Array.isArray(obj?.comments)&&onDone)onDone(obj.comments)
+   return true
+  }catch{if(current!==generation)return false;return false}
+  finally{commentInFlight=Math.max(0,commentInFlight-1)}
+ }
  // 旧请求仍须计费，但不应使新连接进入冷却或发出旧回复。
- function replaceKey(next){token=next;generation++;error='';retryAt=0;last=0}
- return {stats,ask,available,replaceKey,setBudget,setConcurrency,isPaused}
+ function replaceKey(next){token=next;generation++;error='';retryAt=0;last=0;commentLast=0}
+ return {stats,ask,available,canComment,askComments,replaceKey,setBudget,setConcurrency,isPaused}
 }

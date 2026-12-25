@@ -472,11 +472,14 @@ function videoPanel(){
  const satHtml=(vp.saturatedTags||[]).length?`<div style="margin-top:4px"><small style="color:#b2493b">⚠️ <b>同质化限流赛道：</b>${vp.saturatedTags.map(t=>'#'+esc(t)).join('、')}</small></div>`:''
  const head=`<div class="box"><b>📱 拾光短视频平台（市政监管）</b><br><small>视频 ${vids.length} 条 · 🔥 爆款 ${hotCount} 条 · 政府投流收入 <b>¥${vp.adRevenue||0}</b> · 商单税 ¥${vp.taxRevenue||0} · 创作激励 ¥${vp.incentivePaid||0}${vp.finesCollected?' · 监管罚款 ¥'+vp.finesCollected:''}</small>${trendHtml}${satHtml}${kolHtml}</div><div class="row" style="margin:8px 0">${[['推荐','✨ 算法推荐'],['热门','🔥 全城热门'],['最新','🕒 最新发布'],['推广','📣 投流/商单']].map(([k,lb])=>btn(lb,'filter',k,(filter===k||(filter==='全部'&&k==='推荐'))?'active':'')).join('')}</div>`
  const cards=sorted.slice(0,24).map(v=>{
-  const cmts=(v.comments||[]).slice(-4).map(c=>{
+  const totalCmts=(v.comments||[]).length
+  const showMax=v.isHot||v.intent==='mystery'?10:7
+  const cmts=(v.comments||[]).slice(-showMax).map(c=>{
    const cUser=c.id!=null?link('person',c.id,esc(c.name)):`<b>${esc(c.name)}</b>`
    const rep=c.reply?`<div style="margin-top:2px;padding-left:10px;color:#2c5e4f"><small>↳ <b>${esc(c.reply.name)}（作者回复）</b>：${esc(c.reply.text)}</small></div>`:''
    return `<div style="margin-top:4px;padding-left:6px;border-left:2px solid #d9cfb8"><small>${cUser}${c.job?'('+esc(c.job)+')':''}：${esc(c.text)}</small>${rep}</div>`
   }).join('')
+  const moreCmtNote=totalCmts>showMax?`<div style="margin-top:4px"><small style="color:#8a7f6b">💬 共 ${totalCmts} 条评论，显示最新 ${showMax} 条</small></div>`:''
   const outs=(v.outcomes||[]).slice(0,2).map(o=>`<div style="margin-top:4px;padding:3px 6px;border-radius:6px;background:#f4ebd4"><small>${esc(o)}</small></div>`).join('')
   const sharesLine=v.sharedTo?.length?`<div style="margin-top:3px"><small style="color:#6d6452">↗ 最近转发：${v.sharedTo.slice(0,3).map(esc).join('、')}</small></div>`:''
   const boostLine=v.boostBudget?`<div style="margin-top:3px"><small style="color:#2d6a87">📣 <b>政府平台投流 ¥${v.boostBudget}</b>（定向：${esc(v.boostTargetLabel||'全城')} · 剩余加权 ${v.boostLeft||0}${v.directRevenue?` · 已转化 ¥${v.directRevenue}`:''}）</small></div>`:''
@@ -484,7 +487,7 @@ function videoPanel(){
   const expTag=v.exposureTone==='positive'?` <span class="tag 约定">📢 正向曝光${v.exposureLevel?' Lv.'+v.exposureLevel:''}</span>`:v.exposureTone==='negative'?` <span class="tag 生死">⚡ 负向曝光${v.exposureLevel?' Lv.'+v.exposureLevel:''}</span>`:''
   const metaExtra=(v.promoTag?`<div style="margin-top:3px"><small style="color:#b84a39">🏷 活动：<b>${esc(v.promoTag)}</b></small></div>`:'')+(v.inspiredBy?`<div style="margin-top:2px"><small style="color:#2d6a87">💡 借鉴优化自：${esc(v.inspiredBy)}</small></div>`:'')+boostLine
   const authorBtn=v.authorId!=null?link('person',v.authorId,esc(v.authorName)):`<b>${esc(v.authorName)}</b>`
-  return `<div class="box" style="margin-bottom:8px"><div class="line"><span class="tag ${v.isHot?'神谕':'日常'}">${v.isHot?'🔥 爆款':'#'+esc(v.tag)}</span>${throttleTag}${expTag} <small>🎯 ${esc(v.intentLabel||'生活记录')} · 算法分 ${Math.round(v.recScore||0)} · ${stamp(v.t)}</small></div><div style="margin:4px 0"><b>${esc(v.title)}</b></div><p style="margin:3px 0;font-size:13px">${esc(v.caption)}</p>${metaExtra}<small>作者：${authorBtn}${v.authorPersona?' · '+esc(v.authorPersona):''}（${v.authorFollowers||0}粉）${v.authorJob?' · '+esc(v.authorJob):''}<br>▶ ${v.views} 播放 · ❤ ${v.likes} 赞 · ⭐ ${v.favorites||0} 收藏 · ↗ ${v.shares} 转发</small>${outs}${sharesLine}${cmts}</div>`
+  return `<div class="box" style="margin-bottom:8px"><div class="line"><span class="tag ${v.isHot?'神谕':'日常'}">${v.isHot?'🔥 爆款':'#'+esc(v.tag)}</span>${throttleTag}${expTag} <small>🎯 ${esc(v.intentLabel||'生活记录')} · 算法分 ${Math.round(v.recScore||0)} · ${stamp(v.t)}</small></div><div style="margin:4px 0"><b>${esc(v.title)}</b></div><p style="margin:3px 0;font-size:13px">${esc(v.caption)}</p>${metaExtra}<small>作者：${authorBtn}${v.authorPersona?' · '+esc(v.authorPersona):''}（${v.authorFollowers||0}粉）${v.authorJob?' · '+esc(v.authorJob):''}<br>▶ ${v.views} 播放 · ❤ ${v.likes} 赞 · 💬 ${totalCmts} 评论 · ⭐ ${v.favorites||0} 收藏 · ↗ ${v.shares} 转发</small>${outs}${sharesLine}${moreCmtNote}${cmts}</div>`
  }).join('')||empty
  return head+cards
 }
