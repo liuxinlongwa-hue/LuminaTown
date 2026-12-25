@@ -334,12 +334,17 @@ export function engine(w,save,ask=()=>{},live=false){
   const judge=courtInst?.staffIds?.length?P[courtInst.staffIds[0]]:null
   const paid=fine>0?Math.min(offender.cash,fine):0
   if(paid>0){offender.cash-=paid;if(S[53])S[53].cash+=paid}
-  offender.prison={since:w.t,until:w.t+hours*60,crime,reform:0}
+  // 越狱逃犯抓捕归案：原剩余刑期直接翻倍（×2）！
+  const wasEscaped=!!offender.prison?.escaped
+  const extraDoubleMin=wasEscaped?Math.max(240,(offender.prison.remainWhenEscaped||360)*2):0
+  const totalMin=wasEscaped?extraDoubleMin:hours*60
+  const totalHours=Math.round(totalMin/60)
+  offender.prison={since:w.t,until:w.t+totalMin,crime:wasEscaped?`${crime}（越狱抓回刑期翻倍）`:crime,reform:0}
   offender.path=null;offender.inside=null;delete offender.duty;delete offender.hold;delete offender.stay
   if(prisonInst){offender.x=prisonInst.x;offender.y=prisonInst.y+12}
-  offender.action=`🔒 在拾光监狱服刑（${crime}）`
+  offender.action=`🔒 在拾光监狱服刑（${offender.prison.crime}）`
   for(const wt of w.wanted||[])if(wt.id===offender.id&&wt.active)wt.active=false
-  log('法治',`⚖ 拾光人民法院${judge?'法官 '+judge.name+' ':''}公开宣判：${offender.name} 犯「${crime}」，判处拾光监狱服刑 ${Math.round(hours/24)||1} 天（${hours} 小时）${paid?'，并处罚金 ¥'+paid+' 入国库':''}！`,offender,judge,53)
+  log('法治',`⚖ 拾光人民法院${judge?'法官 '+judge.name+' ':''}公开宣判：${offender.name} 犯「${offender.prison.crime}」，判处拾光监狱服刑 ${totalHours} 小时${wasEscaped?'（越狱逃跑被抓，刑期依法翻倍！）':''}${paid?'，并处罚金 ¥'+paid+' 入国库':''}！`,offender,judge,53)
  }
  const soc=societySystem(w,log,{go,relation,sendToPrison:sentenceToPrison})
  for(const p of P)if(p.remoteCity)delete p.remoteCity
@@ -1169,17 +1174,9 @@ function leisure(p,m){
    }
    return
   }
+  // 取消固定每日/每两日定时复盘，改为仅在身体不适、饥饿、贫困、心情低落等状态不好时按需触发 AI 分析
   if(p.action==='睡觉'){
    p.action='起床'
-   if(p.age>=18&&!(p.prison&&p.prison.until>t)&&(p.lastReviewAt==null||t-p.lastReviewAt>=1200)){
-    const prevCash=p.lastDayCash??p.cash
-    const delta=Math.round(p.cash-prevCash)
-    p.lastDayCash=p.cash
-    p.lastReviewAt=t
-    const deltaTxt=delta>=0?`净增 +¥${delta}`:`净亏 -¥${Math.abs(delta)}`
-    const planTxt=p.survivalPlan?`，原打算「${p.survivalPlan}」`:''
-    ask(p,`清晨醒来做生存复盘：昨日现金${deltaTxt}（当前余额 ¥${Math.round(p.cash)}，职业：${p.job}${planTxt}）。结合现状想想今天怎么活下去、怎么赚钱或改善生活，可用 strategy 更新一句个人计划，并按需调用 actionTool。`)
-   }else ask(p,'醒来了，安排今天')
    p.bed=1260+rand(95);p.wake=360+rand(100)
   }
   if(p.order){let a=p.order;delete p.order;if(buy(p,a))return}
@@ -1411,9 +1408,12 @@ function leisure(p,m){
    }else if(p.food<36&&!['便当','面包','蔬菜','鸡蛋','水果','果干','鲜鱼'].some(k=>(p.bag?.[k]||0)>0)){
     score=92+(36-Math.min(36,p.food))
     prompt=`【饥饿求生分析】你现在肚子很饿（饱腹度 ${Math.round(p.food)}），身上没带食物，现金余额 ¥${Math.round(p.cash)}。按你的性格整体分析怎么填饱肚子：有钱可直接去 0慢慢超市 / 3餐厅 / 48早市（填 go）吃饭买粮；缺钱可选择 part_time 打零工赚钱、beg_money 找熟人或路人要钱蹭饭，或极度走投无路时觉得监狱管饭而 dark_act 犯事。请输出 thought 与 strategy。`
-   }else if(p.ill&&p.inside!==1&&p.cash>=8){
-    score=84
-    prompt=`【健康警报】你正患「${p.ill}」且还没去医院，再硬撑可能加重或晕倒！请权衡身体和钱包（¥${Math.round(p.cash)}），决定是否立刻用 actionTool.see_doctor 去医院看病或回家休养。`
+   }else if(p.ill||(p.health||100)<65){
+    score=86+(100-(p.health||70))*0.2
+    prompt=`【身体不适分析】你现在身体状况不好（${p.ill||'健康度 '+Math.round(p.health)}，体力 ${Math.round(p.energy)}，余额 ¥${Math.round(p.cash)}）。请结合处境自主决定：立刻用 actionTool.see_doctor 去医院看病、回家休养，还是缺医药费先打零工(part_time)/找人要钱(beg_money)？输出 thought 与 strategy。`
+   }else if((p.mood||60)<32||(p.energy||70)<26){
+    score=74
+    prompt=`【状态低落分析】你现在状态很差（心情 ${Math.round(p.mood)}、体力 ${Math.round(p.energy)}、余额 ¥${Math.round(p.cash)}、职业：${p.job}）。结合自身性格与处境想一想：是该去赚钱改善生活（part_time / find_job / open_shop）、找朋友倾诉放松，还是偷懒摆烂？请输出 thought、strategy 并按需调用 actionTool。`
    }else if((p.job==='自由职业'||p.job==='无业'||p.home==null)&&p.cash<55){
     score=68
     prompt=`【立足困境】你目前${p.home==null?'没有固定住所':'租/住处不稳定'}且职业为「${p.job}」（余额 ¥${Math.round(p.cash)}），认真盘算如何在拾光城扎根活下去：打零工(part_time)、求职进店(find_job)、租房(rent_home)或发短视频找机会？请给出 thought、strategy 并按需调用 actionTool。`
@@ -1830,6 +1830,43 @@ function leisure(p,m){
     const dur=Math.max(120,Math.min(72*60,(p.prison.until-p.prison.since)||1440))
     p.prison.since=t;p.prison.until=t+dur;p.prison.reform=0
    }
+   if(p.prison.escaped){
+    // 越狱潜逃中的通缉犯：由警方巡逻系统抓捕（抓回后 sentenceToPrison 自动将其剩余刑期翻倍！）
+    const cops=P.filter(x=>!x.dead&&!x.prison&&/民警|警察/.test(x.job||''))
+    if(cops.length&&chance(0.012)){
+     const cop=pick(cops)
+     log('治安',`🚓 抓捕归案！民警 ${cop.name} 在街头将越狱通缉犯 ${p.name} 当场抓获，押回拾光监狱加倍服刑！`,cop,p,9)
+     sentenceToPrison(p,'越狱潜逃抓捕归案',12,0)
+    }
+    continue
+   }
+   // 监狱内生病押送就医闭环 + 离开高墙途中 AI 自主决定「老实就医 vs 伺机逃跑」
+   if(!p.prison.escort&&(p.ill||(p.health||100)<58)){
+    p.prison.escort='to_hospital'
+    p.prison.escapeEvaluated=false
+    go(p,1,t,'🚓 民警押送就医 · ')
+    log('法治',`🚑 狱中押送就医：在押人员 ${p.name} 身体不适（${p.ill||'健康 '+Math.round(p.health)}），民警正将其从拾光监狱押往拾光医院治疗。`,p,null,1)
+    continue
+   }
+   if(p.prison.escort==='to_hospital'){
+    if(!p.prison.escapeEvaluated&&p.inside==null&&p.path&&p.path.length>=2){
+     p.prison.escapeEvaluated=true
+     const remHrs=Math.max(1,Math.round((p.prison.until-t)/60))
+     const asked=ask(p,`【押送就医途中抉择】你正被民警押往拾光医院看病，暂时离开了监狱高墙，但刑期还剩 ${remHrs} 小时！请综合你的性格、道德与剩余刑期判断：老实配合看病回狱，还是趁机挣脱逃跑（逃跑后立刻被全城通缉，被抓回刑期直接翻倍！）？若决定冒险逃跑，请返回 actionTool:{tool:"escape_prison"}。`)
+     if(!asked){
+      const boldEscape=(p.badSeed||(p.moral??55)<36||p.trait==='急躁')&&remHrs>=5&&chance(0.32)
+      if(boldEscape){executeAgentTool(w,p,{tool:'escape_prison'},{log,go,city,relation});continue}
+     }
+    }
+    if(p.inside===1){
+     delete p.ill;p.health=Math.max(85,p.health||85);p.energy=Math.max(65,p.energy||65)
+     p.prison.escort=null
+     if(prisonInst){p.inside=null;p.path=null;p.x=prisonInst.x;p.y=prisonInst.y+12}
+     p.moral=Math.min(100,(p.moral??50)+3)
+     log('法治',`🚓 就医押回：在押人员 ${p.name} 在拾光医院治疗康复后老实配合押解返回拾光监狱继续服刑。`,p,null,53)
+    }
+    continue
+   }
    if(t>=p.prison.until){
     const oldCrime=p.prison.crime,oldSince=p.prison.since
     delete p.prison
@@ -2118,7 +2155,12 @@ function leisure(p,m){
    if(t%15===0){
     let asleep=p.action==='睡觉'
     p.energy=clamp(p.energy+(asleep?4:-1));p.food=clamp(p.food-(p.age<6?1:asleep?0:2))
-    // 生存寻食与防误饿死闭环：兜里有粮立刻吃，有钱立刻购粮，身无分文由市政民政救助发爱心餐
+    // 婴幼儿/未成年人（<14岁）只要有在世父母或同住成年监护人，由家庭自动照料喂饭，绝不无故饿死
+    if(p.age<14&&p.food<45){
+     const hasGuardian=(p.parents||[]).some(pid=>P[pid]&&!P[pid].dead)||P.some(x=>!x.dead&&x.age>=18&&x.home!=null&&x.home===p.home)
+     if(hasGuardian){p.food=82;p.starved=0;continue}
+    }
+    // 生存寻食闭环：兜里有粮立刻吃，有钱立刻购粮；身无分文且扶持不足3次由政府直接发 ¥100 现金扶持（不再发免费食物），满 3 次后彻底自力更生！
     if(p.food<=18){
      const ed=['便当','面包','蔬菜','鸡蛋','水果','果干','鲜鱼']
      const bagFood=ed.find(x=>p.bag?.[x]>0)
@@ -2130,11 +2172,18 @@ function leisure(p,m){
        S[0].stock[avail]--;S[0].cash+=items[avail];p.cash-=items[avail]
        p.food=clamp(p.food+65);p.starved=0;p.action='紧急买'+avail+'充饥'
        log('交易',`${p.name} 饿得受不了，花 ¥${items[avail]} 买了份${avail}立刻吃下`,p,null,0)
+      }else if(p.cash>=6){
+       // 若慢慢超市暂时断货，自动转向餐厅/早市/城内其他餐饮摊位买平价热饭，绝不让有钱人干饿死！
+       const mealCost=6
+       p.cash-=mealCost
+       if(S[3])S[3].cash+=mealCost
+       p.food=clamp(p.food+65);p.starved=0;p.action='在早市/餐馆应急买饭'
       }
-     }else if(p.food<=5&&(p.reliefCount||0)<3){
+     }else if(p.age>=18&&p.food<=10&&(p.reliefCount||0)<3&&!(p.prison&&p.prison.until>t)){
       p.reliefCount=(p.reliefCount||0)+1
-      p.food=50;p.starved=0;p.action='领取政府救急餐'
-      log('政务',`拾光城市政救助站为身无分文的 ${p.name} 发放第 ${p.reliefCount}/3 次救急爱心餐（满 3 次后不再发放）`,p,null,53)
+      if(S[53].cash>=100)S[53].cash-=100
+      p.cash=(p.cash||0)+100
+      log('政务',`💰 政府现金扶持：${p.name} 身无分文且饥饿，市政府发放第 ${p.reliefCount}/3 次现金扶持 ¥100（满 3 次后不再扶持）`,p,null,53)
      }
     }
     p.starved=p.food===0?(p.starved||0)+15:0

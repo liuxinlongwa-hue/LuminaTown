@@ -54,7 +54,8 @@ const ai=brain(db,w,(p,o,target,task,d)=>{
   if(typeof o.dream==='string')game.log('梦境',p.name+' 梦见：'+o.dream.slice(0,120),p)
  }else{
 
-  const inPrison=!!(p.prison&&p.prison.until>w.t)
+  const inPrison=!!(p.prison&&p.prison.until>w.t&&!p.prison.escaped)
+  const prisonEscorting=!!(p.prison&&p.prison.escort==='to_hospital')
   game.think(p,o.thought,'DeepSeek')
   if(!inPrison&&typeof o.strategy==='string'&&o.strategy.trim()){
    const st=o.strategy.trim().slice(0,26)
@@ -87,7 +88,7 @@ const ai=brain(db,w,(p,o,target,task,d)=>{
     game.log('短视频',`🤖 ${p.name}（AI 自主创作${created.boostBudget?` · 投流 ¥${created.boostBudget}`:''}）发布了短视频《${created.title}》！`,p,null,p.inside??p.at)
    }
   }
-  if(!inPrison&&o.actionTool&&typeof o.actionTool==='object'&&typeof o.actionTool.tool==='string'){
+  if((!inPrison||prisonEscorting)&&o.actionTool&&typeof o.actionTool==='object'&&typeof o.actionTool.tool==='string'){
    game.runTool(p,o.actionTool)
   }
   if(!inPrison&&Number.isInteger(o.go)&&buildings[o.go]&&!(p.hold>w.t)&&p.age>=3&&(p.age>=18||![42,47].includes(o.go))&&(!houseId(o.go)||o.go===p.home)){

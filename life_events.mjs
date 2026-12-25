@@ -93,8 +93,8 @@ function fiscalRebalance(w, log) {
   const treasury = S[53];
   if (!treasury || (treasury.cash || 0) < 100) return;
 
-  // A) 仅对快活不下去（cash <= 10 且饥饿或赤贫）的成年居民发放少量救急补贴 ¥25，每人严格上限 3 次！
-  const needy = P.filter(p => !p.dead && p.age >= 18 && !p.prison && ((p.cash || 0) <= 10 || (p.food || 100) <= 22));
+  // A) 对贫困成年居民（cash < 10 且饥饿或赤贫）直接发放现金扶持 ¥100，每人严格最多 3 次；满 3 次仍贫困不再扶持！
+  const needy = P.filter(p => !p.dead && p.age >= 18 && !p.prison && (p.cash || 0) < 10 && ((p.food || 100) <= 40 || (p.cash || 0) <= 2));
   let paidSum = 0;
   let helpedCount = 0;
   for (const p of needy) {
@@ -102,20 +102,20 @@ function fiscalRebalance(w, log) {
     if (used >= 3) {
       if (!p.reliefExhausted) {
         p.reliefExhausted = true;
-        p.memory?.push({ t: w.t, kind: '政务', msg: '已领满 3 次政府少量补贴，政府不再发钱，必须自己打工赚钱活下去' });
-        log('政务', `⛔ 补贴停发：${p.name} 已领满 3 次政府救急补贴，市政府不再发放，需靠自己劳动谋生！`, p, null, 53);
+        p.memory?.push({ t: w.t, kind: '政务', msg: '已领满 3 次政府 ¥100 现金扶持，政府不再发钱，必须自己想办法活下去' });
+        log('政务', `⛔ 扶持停发：${p.name} 已领满 3 次政府现金扶持（共 ¥300），现仍贫困市政府不再扶持，需靠自己谋生！`, p, null, 53);
       }
       continue;
     }
-    if (treasury.cash < 80 || helpedCount >= 12) break;
-    const grant = 25;
-    treasury.cash -= grant;
+    if (helpedCount >= 10) break;
+    const grant = 100;
+    if (treasury.cash >= grant) treasury.cash -= grant;
     p.cash = (p.cash || 0) + grant;
     p.reliefCount = used + 1;
     paidSum += grant;
     helpedCount++;
-    p.memory?.push({ t: w.t, kind: '政务', msg: `领到政府第 ${p.reliefCount}/3 次少量救急补贴 ¥${grant}（仅剩 ${3 - p.reliefCount} 次机会）` });
-    log('政务', `💰 政府救急补贴：向困难居民 ${p.name} 发放第 ${p.reliefCount}/3 次少量补贴 ¥${grant}（剩余可领 ${3 - p.reliefCount} 次）。`, p, null, 53);
+    p.memory?.push({ t: w.t, kind: '政务', msg: `领到政府第 ${p.reliefCount}/3 次现金扶持 ¥${grant}（仅剩 ${3 - p.reliefCount} 次机会）` });
+    log('政务', `💰 政府现金扶持：向贫困居民 ${p.name} 直接发放第 ${p.reliefCount}/3 次现金扶持 ¥${grant}（剩余可领 ${3 - p.reliefCount} 次）。`, p, null, 53);
   }
 
   // B) 仅当财政宽裕（>= 2500）时给公职人员发津贴
@@ -372,11 +372,37 @@ function socialDramaTick(w, log, go) {
 
 // 5) AI 全能生存工具箱执行器：DeepSeek 大脑通过 JSON 返回 actionTool:{tool, ...} 直接调用真实世界！
 export function executeAgentTool(w, p, toolObj, { log, go, city, relation }) {
-  if (!toolObj || typeof toolObj !== 'object' || !p || p.dead || p.prison?.until > w.t) return false;
+  if (!toolObj || typeof toolObj !== 'object' || !p || p.dead) return false;
+  const tName = String(toolObj.tool || '').trim();
+  if (p.prison?.until > w.t && !(tName === 'escape_prison' && p.prison?.escort)) return false;
   ensureLifeState(w);
   const P = w.people || [];
   const S = w.shops || [];
-  const tName = String(toolObj.tool || '').trim();
+
+  if (tName === 'escape_prison') {
+    if (!p.prison || !p.prison.escort) return false;
+    const remain = Math.max(120, (p.prison.until || w.t + 360) - w.t);
+    p.prison.escaped = true;
+    p.prison.escort = null;
+    p.prison.remainWhenEscaped = remain;
+    p.action = '🏃 趁就医押送越狱潜逃';
+    w.wanted ??= [];
+    if (!w.wanted.some(x => x.id === p.id && x.active)) {
+      w.wanted.push({ id: p.id, name: p.name, crime: '押送就医途中越狱潜逃', reward: 50, since: w.t, active: true });
+    }
+    if (go) go(p, pick([11, 42, 43]), w.t, '🏃 越狱潜逃 · ');
+    p.memory?.push({ t: w.t, kind: '法治', msg: '趁押送就医机会挣脱逃跑，已被全城通缉（若被抓回刑期直接翻倍！）' });
+    log('治安', `🚨 重大越狱通缉！在押人员 ${p.name} 趁押送就医离开高墙伺机挣脱逃跑！警方已发布全城通缉令（悬赏 ¥50，抓获后剩余刑期翻倍）！`, p, null, 9);
+    if (!w.network?.outage) {
+      publishVideo(w, {
+        authorId: null, authorName: '拾光警方官微', authorJob: '警方通报', city: '拾光城',
+        title: `【全城通缉】越狱逃犯 ${p.name} 就医途中脱逃，见者速报警！`,
+        caption: `犯罪嫌疑人 ${p.name} 趁押送就医逃脱监管，已启动全城布控，提供有效线索奖 ¥50，抓获后刑期翻倍！`,
+        tag: '警方通缉', intent: 'news', placeId: 9, subjectId: p.id, exposureTone: 'negative',
+      }, log);
+    }
+    return true;
+  }
 
   if (tName === 'beg_money') {
     const candidates = P.filter(x => x && x.id !== p.id && !x.dead && x.age >= 18 && !(x.prison?.until > w.t) && ((x.cash || 0) >= 18 || (x.bag?.面包 || 0) > 0 || (x.bag?.便当 || 0) > 0));

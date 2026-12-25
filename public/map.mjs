@@ -714,11 +714,10 @@ export function map(canvas,get,select){
    if(Math.abs(ds.x-x)<(ds.w||320)/2&&Math.abs(ds.y-y)<(ds.h||220)/2)return ['district',ds.id]
   }
   for(const rt of get().routes||[])for(const st of rt.stops||[]){
-   if(Math.hypot(st.x-x,st.y-y)<(rt.kind==='air'?90:36)){
-    const names=st.passengers?.length?st.passengers.join('、'):'暂无候车'
-    const tt=(rt.timetable||[]).map(t=>`${t.code} ${t.dep}${t.arr?'→'+t.arr:''}`).join(' | ')
-    selectedVehicle={key:'st-'+st.id,label:`${st.name}（${st.waiting||0}人）· 候车：${names}`+(tt?` · 时刻表：${tt}`:''),x:st.x,y:st.y,until:performance.now()+6500}
-    cx=st.x;cy=st.y;return null
+   const hitAir=rt.kind==='air'&&Math.abs(st.x-x)<220&&Math.abs(st.y-y)<115
+   const hitRail=rt.kind!=='air'&&Math.hypot(st.x-x,st.y-y)<42
+   if(hitAir||hitRail){
+    cx=st.x;cy=st.y;return ['stop',st.id]
    }
   }
   let car=vehicles.get('car')
@@ -1835,8 +1834,9 @@ export function map(canvas,get,select){
       // 拟真雨伞：复用 actor() 自带单把雨伞，不再叠加第二把蓝伞！仅约 60% 居民当日带伞（网购雨伞必带）。
       const actorWeather=rainWeather&&!carriesUmbrella?0:w.weather
       const isEmergencyDown=!!p.emergency
-      const isWheelchair=!isEmergencyDown&&p.mobility==='wheelchair'
-      const isRiding=!isEmergencyDown&&p.mobility==='bike'&&a.moving
+      const inJail=!!(p.prison&&p.prison.until>w.t&&!p.prison.escaped&&!p.prison.escort)
+      const isWheelchair=!isEmergencyDown&&!inJail&&p.mobility==='wheelchair'
+      const isRiding=!isEmergencyDown&&!inJail&&p.mobility==='bike'&&a.moving
       // 自行车与轮椅靠右非机动车道行驶（+13px 右侧偏移），绝不压在双黄线正中央！
       const byaw=yaw+Math.PI/2,cw=Math.cos(byaw),sw=Math.sin(byaw)
       const sideShift=(!isEmergencyDown&&(p.mobility==='bike'||isWheelchair)&&a.moving)?13:0

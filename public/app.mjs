@@ -22,7 +22,7 @@ const paths={
 }
 const icon=(key,s=20)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="${key==='sun'?'#ffcb4c':'none'}" stroke="${key==='sun'?'#e79a23':'currentColor'}" stroke-width="${key==='pause'?4:2}" stroke-linejoin="round" stroke-linecap="round"><path d="${paths[key]}"/></svg>`
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const pages={live:'拾光城动态',city:'市政总览',videos:'全球短视频',people:'居民名册',homes:'建筑一览',past:'城市历史',forbes:'福布斯富豪榜',settings:'系统设置',person:'居民档案',room:'地点详情',inst:'公共机构',district:'规划片区',cityroom:'地点详情',cityperson:'居民档案',god:'上帝模式',ai:'模型用量'}
+const pages={live:'拾光城动态',city:'市政总览',videos:'全球短视频',people:'居民名册',homes:'建筑一览',past:'城市历史',forbes:'福布斯富豪榜',settings:'系统设置',person:'居民档案',room:'地点详情',inst:'公共机构',stop:'交通枢纽详情',district:'规划片区',cityroom:'地点详情',cityperson:'居民档案',god:'上帝模式',ai:'模型用量'}
 let plot=0,w,page='live',id=0,filter='全部',query='',other='',records=[],before='',prevSpeed=1,timer,tab='概况',last=0,replayPos=0,replayMode='全部',replayTimer=0,replayTruncated=false,serverBoot='',povId=null,drawerOpen=false,drawerPinned=false,activeCity='shiguang'
 function renderCityBar(){
  const bar=$('city-bar');if(bar){bar.innerHTML='';bar.hidden=true}
@@ -673,10 +673,34 @@ function settingsPanel(){
  <p><small>✅ 已取消本地每日预算上限；如遇 DeepSeek HTTP 402 余额不足将每 10 秒自动重试，充值后自动恢复。</small></p>
  ${a.enabled?'<div style="margin-top:8px"><a class="keySettings" href="/setup">更换 DeepSeek API Key</a></div>':''}`
 }
+function stopPanel(){
+ let foundRt=null,foundSt=null
+ for(const rt of w.routes||[])for(const st of rt.stops||[])if(st.id===id){foundRt=rt;foundSt=st;break}
+ if(!foundSt)return '<div class="box">未找到该交通枢纽。</div>'
+ const isAir=foundRt.kind==='air',isHsr=foundRt.kind==='hsr'
+ const iconTxt=isAir?'✈️':isHsr?'🚄':'🚇'
+ const tObj=isAir?w.transit?.flight:isHsr?w.transit?.hsr:w.transit?.metro
+ const tt=(foundRt.timetable||[]).map(t=>`<span class="badge">${esc(t.code)} ${esc(t.dep)}${t.arr?'→'+esc(t.arr):''}</span>`).join(' ')
+ const paxNames=foundSt.passengers||[]
+ const paxBtns=paxNames.map(nm=>{
+  const p=w.people.find(x=>x.name===nm)
+  return p?row(p):`<div class="box">${esc(nm)}</div>`
+ }).join('')
+ const econ=w.economy||{}
+ return `<div class="box"><h3>${iconTxt} ${esc(foundSt.name)}</h3>
+  <p>线路：<b>${esc(foundRt.name||foundRt.kind)}</b> · 类型：${isAir?'民航国际机场':isHsr?'高速铁路站':'城市地铁站'}</p>
+  <p>实时运行：<b>${esc(tObj?.code||'—')}</b> · 状态：<b>${esc(tObj?.status||'正常运营')}</b></p>
+  <p>当前候乘人数：<b>${foundSt.waiting||paxNames.length||0}</b> 人</p>
+  ${tt?`<p>班次时刻表：${tt}</p>`:''}
+  <p><small>累计带动外贸创汇 ¥${econ.exportTotal||0} · 入境文旅消费 ¥${econ.tourismTotal||0}</small></p>
+ </div>
+ <h3>当前候乘/在站旅客（${paxNames.length}）</h3>
+ ${paxBtns||'<div class="box"><small>当前暂无居民候乘，航班/列车按时刻表自动停靠接驳外地客流。</small></div>'}`
+}
 function render(){
  if(!w)return
  let a=w.ai
- let html=page==='live'?list(filter==='全部'?w.events:(records.length?records:w.events.filter(e=>e.kind===filter||filter==='对话'&&e.kind==='AI对话'))):page==='videos'?videoPanel():page==='forbes'?forbesPanel():page==='settings'?settingsPanel():page==='city'?cityPanel():page==='inst'?instPanel():page==='district'?districtPanel():page==='cityroom'?cityRoomPanel():page==='people'?w.people.filter(p=>(p.name+p.job+p.trait).includes(query)).map(p=>row(p)).join(''):page==='homes'?B.filter(b=>b.name.includes(query)).sort((a,b)=>(b.id>=baseCount?b.id:0)-(a.id>=baseCount?a.id:0)).map(b=>`<button class="resident" data-page="room" data-id="${b.id}">${icon('homes')}<div>${b.name}</div>›</button>`).join(''):page==='past'?archive():page==='person'?person(w.people[id]):page==='room'?room():page==='god'?god():
+ let html=page==='live'?list(filter==='全部'?w.events:(records.length?records:w.events.filter(e=>e.kind===filter||filter==='对话'&&e.kind==='AI对话'))):page==='videos'?videoPanel():page==='forbes'?forbesPanel():page==='settings'?settingsPanel():page==='city'?cityPanel():page==='inst'?instPanel():page==='stop'?stopPanel():page==='district'?districtPanel():page==='cityroom'?cityRoomPanel():page==='people'?w.people.filter(p=>(p.name+p.job+p.trait).includes(query)).map(p=>row(p)).join(''):page==='homes'?B.filter(b=>b.name.includes(query)).sort((a,b)=>(b.id>=baseCount?b.id:0)-(a.id>=baseCount?a.id:0)).map(b=>`<button class="resident" data-page="room" data-id="${b.id}">${icon('homes')}<div>${b.name}</div>›</button>`).join(''):page==='past'?archive():page==='person'?person(w.people[id]):page==='room'?room():page==='god'?god():
  `<div class="box">DeepSeek Flash · ${a.enabled?'已配置':'未配置'}<br>${a.busy?'正在请求…':a.error||(w.speed>5?'高于 5 倍速，已暂停模型调用。':!a.enabled?'正在使用本地模拟。':'按事件调用')}</div>
  ${a.enabled?'<a class="keySettings" href="/setup">更换 DeepSeek API Key</a>':''}
  <h3>并发对话上限（进行中 ${a.dialogues?.length||0} 组 · 在途请求 ${a.inFlight||0}/${a.maxConcurrency||6}）</h3><div class="row">${[1,3,5,10].map(v=>`<button class="${(a.maxConcurrency||6)===v?'active':''}" data-act="concurrency" data-v="${v}">${v} 组</button>`).join('')}</div>
@@ -864,7 +888,7 @@ document.addEventListener('click',async e=>{
   if(page==='person'&&['oracle','dream','sleep','say','outing'].includes(op))town.locate(id)
   if(op==='build'||op==='expand')open('room',w.plots.at(-1).id)
   if(op==='newcomer'){open('person',w.people.at(-1).id);town.locate(id)}
-  if(op==='budget'||op==='concurrency'||op==='hard_reset'||op==='citygod'||op==='instgod'||page==='god'||page==='ai'||page==='settings'||page==='inst'||page==='district'||page==='cityroom'||page==='cityperson'||page==='person'&&tab==='控制')render()
+  if(op==='budget'||op==='concurrency'||op==='hard_reset'||op==='citygod'||op==='instgod'||page==='god'||page==='ai'||page==='settings'||page==='inst'||page==='stop'||page==='district'||page==='cityroom'||page==='cityperson'||page==='person'&&tab==='控制')render()
  }catch{toast('操作失败，请检查连接')}
 })
 document.addEventListener('keydown',e=>{
