@@ -1148,12 +1148,17 @@ function leisure(p,m){
      return next<17**2&&next<a*a+b*b
     }))
     if(p.wait)continue
-    // 轻量行人侧让避碰：避免迎面/同向行人重叠穿模，同时推离喷泉水面。
+    // 强化行人迎面避让与侧向靠右错开：提前在 24px 感知并绕行，杜绝两人迎面直接穿身而过。
     let sx=0,sy=0
+    const flen=Math.hypot(dx,dy)||1,rnx=-dy/flen,rny=dx/flen
     for(const q of P){
      if(q===p||q.dead||q.inside!=null)continue
      const ox=p.x-q.x,oy=p.y-q.y,dist=Math.hypot(ox,oy)
-     if(dist>0.1&&dist<11){const push=(11-dist)*0.22;sx+=ox/dist*push;sy+=oy/dist*push}
+     if(dist>0.1&&dist<24){
+      const push=(24-dist)*0.48
+      sx+=(ox/dist)*push+rnx*(dist<16?3.6:1.8)
+      sy+=(oy/dist)*push+rny*(dist<16?3.6:1.8)
+     }
     }
     const fpx=p.x+dx+sx-B[11].x,fpy=p.y+dy+sy-B[11].y,fd=Math.hypot(fpx,fpy)
     if(fd<31&&fd>0.1){dx+=(fpx/fd)*(31-fd);dy+=(fpy/fd)*(31-fd)}

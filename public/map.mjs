@@ -1238,7 +1238,7 @@ export function map(canvas,get,select){
     top=top<y?hit.top-h-5:hit.top+hit.h+5
    }
   }
-  if(tracked){
+  if(tracked&&povBlend<=.4){
    let a=anchor(tracked),[x,y]=project(a);y-=(a.z||0)*.694*scale
    c.beginPath();c.ellipse(x,y,tracked.inside!=null&&!depth?55*scale:12*scale,tracked.inside!=null&&!depth?32*scale:5*scale,0,0,7)
    c.strokeStyle='#125342';c.lineWidth=6;c.stroke();c.strokeStyle='#ffeb80';c.lineWidth=3;c.stroke()

@@ -5,6 +5,7 @@ uniform vec4 uCamera, uProject;
 uniform float uPersp, uEyeZ, uAspect;
 out vec3 vColor;
 out vec2 vUV;
+out vec2 vWorld;
 out float vFog;
 void main() {
   vec2 p = aPosition.xy - uCamera.xy;
@@ -27,21 +28,49 @@ void main() {
   gl_Position = uPersp > 0.99 ? persp : uPersp < 0.01 ? ortho : mix(ortho, persp / max(fwd, 12.0), uPersp);
   vFog = uPersp * clamp((fwd - 220.0) / 860.0, 0.0, 0.82);
   vColor = aColor;
+  vWorld = aPosition.xy;
   vUV = (aPosition.xy + vec2(3200., 2200.)) / vec2(7800., 5600.);
 }`;
 const FS = `#version 300 es
 precision highp float;
 in vec3 vColor;
 in vec2 vUV;
+in vec2 vWorld;
 in float vFog;
 uniform sampler2D uTexture;
 uniform bool uGround;
 uniform float uLight;
 uniform vec3 uSky;
 out vec4 outColor;
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1,0)), f.x),
+             mix(hash21(i + vec2(0,1)), hash21(i + vec2(1,1)), f.x), f.y);
+}
 void main() {
   vec4 base = uGround ? texture(uTexture, vUV) : vec4(vColor, 1.);
-  vec3 lit = mix(base.rgb * uLight, uSky, vFog);
+  vec3 col = base.rgb;
+  if (uGround) {
+    // 无限分辨率程序化地表纹理：消除近景马赛克，区分草地叶片肌理与沥青颗粒！
+    float n1 = vnoise(vWorld * 0.12);
+    float n2 = vnoise(vWorld * 0.45);
+    float n3 = hash21(floor(vWorld * 1.6));
+    bool isGrass = col.g > col.r + 0.04 && col.g > col.b + 0.06;
+    if (isGrass) {
+      float detail = (n1 - 0.5) * 0.10 + (n2 - 0.5) * 0.09 + (n3 - 0.5) * 0.05;
+      col += vec3(detail * 0.65, detail * 1.15, detail * 0.45);
+    } else {
+      float grit = (n2 - 0.5) * 0.055 + (n3 - 0.5) * 0.04;
+      col += vec3(grit);
+    }
+  }
+  vec3 lit = mix(col * uLight, uSky, vFog);
   outColor = vec4(lit, base.a);
 }`;
 
