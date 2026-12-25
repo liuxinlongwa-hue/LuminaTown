@@ -1515,14 +1515,88 @@ function leisure(p,m){
     }
    }
   }
+  // 宏观经济增长飞轮：外贸出口创汇 + 短视频/高铁/机场外地文旅消费（打破封闭零和货币池，让企业、居民与政府同步越赚越多！）
+  w.economy??={gdp:0,exportTotal:0,tourismTotal:0,dayExport:0,dayTourism:0}
+  const mNow=t%1440
+  // 1) 每日 16:00 外贸出口与跨城商业订单：实业、农场、工矿、写字楼、科技企业向城外大市场赚取真实增量资金
+  if(mNow===960){
+   let expTotal=0,expTax=0,expBonus=0,expBiz=0,activeFirms=0
+   const routeBonus=1+Math.min(1.5,(w.routes||[]).reduce((n,r)=>n+(r.stops?.length||0),0)*0.12)
+   for(const [sid,shop] of S.entries()){
+    if(!shop||sid===53||sid===54||sid===8||sid===1||sid===9)continue
+    const b=B[sid];if(!b)continue
+    const lot=sid>=baseCount?w.plots[sid-baseCount]:null
+    if(lot&&(!lot.open||lot.closed))continue
+    const isProd=[4,5,6].includes(sid)||b.kind>=3
+    if(!isProd)continue
+    const staff=P.filter(x=>!x.dead&&x.site===sid&&!(x.prison&&x.prison.until>t))
+    const owner=shop.boss!=null?P[shop.boss]:null
+    const headcount=Math.max(1,staff.length+(owner&&!owner.dead?1:0))
+    const gross=Math.round((16+headcount*14+rand(12))*routeBonus)
+    const tax=Math.max(2,Math.round(gross*0.14))
+    const bonusPool=Math.round(gross*0.24)
+    const firmNet=gross-tax-bonusPool
+    shop.cash+=firmNet
+    if(S[53])S[53].cash+=tax
+    const earners=staff.length?staff:(owner&&!owner.dead?[owner]:[])
+    if(earners.length){
+     const each=Math.max(1,Math.floor(bonusPool/earners.length))
+     for(const e of earners)e.cash+=each
+     expBonus+=each*earners.length
+    }else shop.cash+=bonusPool
+    expTotal+=gross;expTax+=tax;expBiz+=firmNet;activeFirms++
+   }
+   if(expTotal>0){
+    w.economy.exportTotal+=expTotal;w.economy.gdp+=expTotal;w.economy.dayExport=expTotal
+    log('经济',`📦 外贸创汇：${activeFirms} 家实业/农场完成跨城订单，为拾光城净赚城外资金 ¥${expTotal}（企业留存 ¥${expBiz} · 员工绩效 ¥${expBonus} · 出口税收 ¥${expTax}，国库 ¥${S[53]?.cash||0}）！`,null,null,53)
+   }
+  }
+  // 2) 每日 13:00 & 20:30 网红文旅与高铁/机场外地客流消费：爆款短视频 + 交通枢纽把城外游客消费资金源源不断引入服务业与国库
+  if(mNow===780||mNow===1230){
+   const hotViews=(w.videos||[]).reduce((s,v)=>s+(v.views||0),0)
+   const viralBoost=1+Math.min(2.2,Math.sqrt(hotViews/1200))
+   const transitBoost=1+Math.min(1.6,(w.routes||[]).reduce((n,r)=>n+(r.stops?.length||0),0)*0.15)
+   const venues=[]
+   for(const [sid,shop] of S.entries()){
+    if(!shop||sid===53||sid===54||sid===8||sid===1||sid===9)continue
+    const b=B[sid];if(!b)continue
+    const lot=sid>=baseCount?w.plots[sid-baseCount]:null
+    if(lot&&(!lot.open||lot.closed))continue
+    if([0,3,42,45,46,47,48,49].includes(sid)||b.kind>=3)venues.push([sid,shop,b])
+   }
+   if(venues.length){
+    const pickCount=Math.min(venues.length,4+rand(4))
+    let tourTotal=0,tourTax=0,tourBiz=0
+    for(let k=0;k<pickCount;k++){
+     const [sid,shop]=venues[(Math.floor(t/60)+k*3)%venues.length]
+     const spend=Math.round((14+rand(18))*viralBoost*transitBoost)
+     const tax=Math.max(2,Math.round(spend*0.16))
+     const net=spend-tax
+     shop.cash+=net
+     if(S[53])S[53].cash+=tax
+     // 服务业店主与员工即时获客提成
+     const staff=P.filter(x=>!x.dead&&x.site===sid&&!(x.prison&&x.prison.until>t))
+     if(staff.length){
+      const tip=Math.max(1,Math.floor(net*0.18/staff.length))
+      for(const e of staff){e.cash+=tip;shop.cash=Math.max(0,shop.cash-tip)}
+     }
+     tourTotal+=spend;tourTax+=tax;tourBiz+=net
+    }
+    if(tourTotal>0){
+     w.economy.tourismTotal+=tourTotal;w.economy.gdp+=tourTotal;w.economy.dayTourism=tourTotal
+     log('经济',`🚄 文旅入境消费：受爆款短视频与高铁/航空客流带动，外地游客在拾光城消费 ¥${tourTotal}（商铺增收 ¥${tourBiz} · 文旅与站务税入国库 ¥${tourTax}，国库 ¥${S[53]?.cash||0}）！`,null,null,53)
+    }
+   }
+  }
   // 政务大厅动态税收制度：每日 23:00 征税 + 偷漏税违法报案 + 国库充裕度动态调税率
-  if(!w.tax)w.tax={threshold:150,rate:0.12,bizRate:0.10,collected:0,records:[]}
+  if(!w.tax)w.tax={threshold:80,rate:0.10,bizRate:0.10,collected:0,records:[]}
+  if(w.tax.threshold>110&&S[53]?.cash<500)w.tax.threshold=80
   if(t%1440===1380){
    let dayTax=0
    for(const p of P){
     if(p.dead||p.age<18)continue
     if(p.cash>w.tax.threshold){
-     const due=Math.max(1,Math.round((p.cash-w.tax.threshold)*w.tax.rate*0.1))
+     const due=Math.max(1,Math.round((p.cash-w.tax.threshold)*w.tax.rate*0.12))
      if(p.cash>=due){p.cash-=due;S[53].cash+=due;dayTax+=due}
      else{
       w.cases.push({kind:'偷漏税',site:53,t,suspect:p.id,victim:53,amount:due,seen:true,caller:p.id})
@@ -1532,15 +1606,15 @@ function leisure(p,m){
     }
    }
    for(const [sid,shop] of S.entries()){
-    if(!shop||sid===53||sid===54||sid===8||shop.cash<=120)continue
-    const bizDue=Math.round((shop.cash-120)*w.tax.bizRate)
+    if(!shop||sid===53||sid===54||sid===8||shop.cash<=60)continue
+    const bizDue=Math.round((shop.cash-60)*w.tax.bizRate)
     if(bizDue>0){shop.cash-=bizDue;S[53].cash+=bizDue;dayTax+=bizDue}
    }
    w.tax.collected=(w.tax.collected||0)+dayTax
    if(dayTax>0)log('政务',`政务大厅今日征收个人与商户所得税共 ¥${dayTax}（起征点 ¥${w.tax.threshold}，税率 ${Math.round(w.tax.rate*100)}%），国库余额 ¥${S[53].cash}。`,null,null,53)
    // 动态调节税制：国库充足减税惠民，国库紧张适度上调
    if(S[53].cash>3500&&w.tax.rate>0.08){w.tax.rate=+(w.tax.rate-0.01).toFixed(2);w.tax.threshold+=10}
-   else if(S[53].cash<900&&w.tax.rate<0.2){w.tax.rate=+(w.tax.rate+0.01).toFixed(2);w.tax.threshold=Math.max(100,w.tax.threshold-10)}
+   else if(S[53].cash<900&&w.tax.rate<0.18){w.tax.rate=+(w.tax.rate+0.01).toFixed(2);w.tax.threshold=Math.max(70,w.tax.threshold-5)}
   }
   // 公共安全、司法、急救与国防应急真实出警闭环（起火立刻惊醒逃生 + 滞留呛伤掉血送医 + 消防车停门外扑救）
   w.incidents??=[]
