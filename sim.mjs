@@ -1181,9 +1181,9 @@ function leisure(p,m){
    p.bed=1260+rand(95);p.wake=360+rand(100)
   }
   if(p.order){let a=p.order;delete p.order;if(buy(p,a))return}
-  if(p.energy<12&&p.age>2&&p.food>=15){
-   if(!here(p,h))return go(p,h,t)
-   p.action='午睡';p.energy+=20;if(p.dream)enterDream(p);return
+  if(p.energy<24&&p.age>2&&p.food>=15){
+   if(!here(p,h))return go(p,h,t,'疲惫回家休息 · ')
+   p.action='午睡';p.energy=clamp((p.energy||0)+28);if(p.dream)enterDream(p);return
   }
   if(p.ill||p.health<65&&p.food>=46){
    if(p.inside!==1)return go(p,1,t,'去看病 · ')
@@ -1404,8 +1404,11 @@ function leisure(p,m){
    let score=0,prompt=''
    const ownedShop=(w.shops||[]).find(s=>s&&s.boss===p.id)
    if(p.cash<8&&((p.reliefCount||0)>=3||p.food<36)){
-    score=100+(36-Math.min(36,p.food))
-    prompt=`【生存绝境】你现在只剩 ¥${Math.round(p.cash)}、饱腹度 ${Math.round(p.food)}，政府救急补贴已领 ${p.reliefCount||0}/3 次！必须立刻想办法活下去：你可以调用 actionTool（part_time 打零工、find_job 求职、bank_loan 贷款、或极度绝望时 dark_act 铤而走险），也可发短视频求助，并写下 strategy。`
+    score=105+(36-Math.min(36,p.food))
+    prompt=`【生存绝境】你现在只剩 ¥${Math.round(p.cash)}、饱腹度 ${Math.round(p.food)}，政府救急补贴已领 ${p.reliefCount||0}/3 次！必须立刻整体分析怎么填饱肚子活下去：你可以调用 actionTool（part_time 打零工赚饭钱、find_job 求职、bank_loan 贷款、或极度绝望时 dark_act 铤而走险），也可去 0慢慢超市/3餐厅/48早市(go)买平价吃食，并写下 strategy。`
+   }else if(p.food<36&&!['便当','面包','蔬菜','鸡蛋','水果','果干','鲜鱼'].some(k=>(p.bag?.[k]||0)>0)){
+    score=92+(36-Math.min(36,p.food))
+    prompt=`【饥饿求生分析】你现在肚子很饿（饱腹度 ${Math.round(p.food)}），身上没带食物，现金余额 ¥${Math.round(p.cash)}。请整体分析当下处境并决定怎么填饱肚子：有钱可直接去 0慢慢超市 / 3餐厅 / 48早市（填 go）吃饭买粮，缺钱则可调用 actionTool.part_time 打零工赚快钱、找熟人求助或发短视频，并输出 thought 与 strategy。`
    }else if(p.ill&&p.inside!==1&&p.cash>=8){
     score=84
     prompt=`【健康警报】你正患「${p.ill}」且还没去医院，再硬撑可能加重或晕倒！请权衡身体和钱包（¥${Math.round(p.cash)}），决定是否立刻用 actionTool.see_doctor 去医院看病或回家休养。`
@@ -1520,6 +1523,20 @@ function leisure(p,m){
       if(w.hotelRegistry.length>60)w.hotelRegistry.length=60
       save({t,kind:'日常',msg:guest.name+'（'+guest.idCard.slice(-6)+'）实名登记入住松风酒店 '+free+' 房休息（'+singleFee+' 元）',a:guest.id,b:null,place:47})
      }
+    }
+   }
+  }
+  // 拾光监狱食堂：每日早(07:30)、午(12:00)、晚(18:00)定时免费管饭 + 在押饱腹保底，绝不让服刑人员在狱中饿死！
+  const mPrison=t%1440
+  for(const p of P){
+   if(!p.dead&&p.prison&&p.prison.until>t){
+    p.starved=0
+    if(mPrison===450||mPrison===720||mPrison===1080){
+     p.food=Math.max(p.food||0,86)
+     p.energy=Math.max(p.energy||0,74)
+     p.health=Math.max(p.health||0,Math.min(100,(p.health||70)+4))
+    }else if((p.food||0)<45){
+     p.food=48
     }
    }
   }
