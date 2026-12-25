@@ -1,0 +1,200 @@
+const VS = `#version 300 es
+layout(location=0) in vec3 aPosition;
+layout(location=1) in vec3 aColor;
+uniform vec4 uCamera, uProject;
+out vec3 vColor;
+out vec2 vUV;
+void main() {
+  vec2 p = aPosition.xy - uCamera.xy;
+  float x = uCamera.z * p.x - uCamera.w * p.y;
+  float y = uCamera.w * p.x + uCamera.z * p.y;
+  float depth = .694 * y + .72 * aPosition.z;
+  gl_Position = vec4(x * uProject.x, (.694 * aPosition.z - .72 * y) * uProject.y,
+                     (depth - uProject.w) * uProject.z, 1.);
+  vColor = aColor;
+  vUV = (aPosition.xy + vec2(1090., 975.)) / vec2(3360., 2860.);
+}`;
+const FS = `#version 300 es
+precision highp float;
+in vec3 vColor;
+in vec2 vUV;
+uniform sampler2D uTexture;
+uniform bool uGround;
+uniform float uLight;
+out vec4 outColor;
+void main() {
+  vec4 base = uGround ? texture(uTexture, vUV) : vec4(vColor, 1.);
+  outColor = vec4(base.rgb * uLight, base.a);
+}`;
+
+export function renderer(canvas) {
+  const gl = canvas.getContext('webgl2');
+  if (!gl) throw new Error('WebGL2 unavailable');
+  const program = gl.createProgram();
+  for (const [type, source] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  const camera = gl.getUniformLocation(program, 'uCamera'), project = gl.getUniformLocation(program, 'uProject');
+  const light = gl.getUniformLocation(program, 'uLight'), groundPass = gl.getUniformLocation(program, 'uGround');
+  const texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.enable(gl.DEPTH_TEST);
+  gl.polygonOffset(1, 1);
+
+  function batch() {
+    const vao = gl.createVertexArray(), buffer = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    for (let i = 0; i < 2; i++) {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12);
+    }
+    return { vao, buffer, count: 0, capacity: 0, radius: 0 };
+  }
+  const floor = batch(), fixed = batch(), moving = batch();
+  let vertices = new Float32Array(6144);
+  let used = 0, radius = 0;
+  function reset() { used = 0; radius = 0; }
+  function vertex(p, red, green, blue) {
+    if (used + 6 > vertices.length) {
+      const larger = new Float32Array(vertices.length * 2);
+      larger.set(vertices);
+      vertices = larger;
+    }
+    radius = Math.max(radius, Math.abs(p[0]), Math.abs(p[1]), Math.abs(p[2]));
+    vertices.set(p, used); used += 3;
+    vertices[used++] = red; vertices[used++] = green; vertices[used++] = blue;
+  }
+  function upload(mesh, stream) {
+    Object.assign(mesh, { count: used / 6, radius });
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+    if (!stream) gl.bufferData(gl.ARRAY_BUFFER, vertices.subarray(0, used), gl.STATIC_DRAW);
+    else {
+      if (used * 4 > mesh.capacity) {
+        mesh.capacity = vertices.byteLength;
+        gl.bufferData(gl.ARRAY_BUFFER, mesh.capacity, gl.DYNAMIC_DRAW);
+      }
+      if (used) gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices, 0, used);
+    }
+  }
+
+  const rgb = color => Number.parseInt(color.slice(1), 16);
+  function face(a, b, c, color, d) {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+    const shade = (.70 + .30 * Math.max(0, (-.36 * nx - .40 * ny + .84 * nz) / len)) / 255;
+    const red = (color >> 16) * shade, green = ((color >> 8) & 255) * shade, blue = (color & 255) * shade;
+    vertex(a, red, green, blue); vertex(b, red, green, blue); vertex(c, red, green, blue);
+    if (d) { vertex(a, red, green, blue); vertex(c, red, green, blue); vertex(d, red, green, blue); }
+  }
+  function prism(bottom, top, color) {
+    for (let i = 0; i < bottom.length; i++) {
+      const j = (i + 1) % bottom.length;
+      face(bottom[i], bottom[j], top[j], color, top[i]);
+    }
+    for (let i = 1; i < bottom.length - 1; i++) {
+      face(bottom[0], bottom[i + 1], bottom[i], color);
+      face(top[0], top[i], top[i + 1], color);
+    }
+  }
+  const square = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  const circle = Array.from({ length: 8 }, (_, i) => {
+    const a = i * Math.PI / 4;
+    return [Math.cos(a), Math.sin(a)];
+  });
+  const sphere = Array.from({ length: 4 }, (_, i) => {
+    const phi = ((i + 1) / 5 - .5) * Math.PI;
+    return circle.map(([u, v]) => [u * Math.cos(phi), v * Math.cos(phi), Math.sin(phi)]);
+  });
+  const pen = {
+    box(x, y, z, w, d, h, color, yaw = 0) {
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      const ring = height => square.map(([i, j]) => {
+        const u = i * w / 2, v = j * d / 2;
+        return [x + u * c - v * s, y + u * s + v * c, height];
+      });
+      prism(ring(z - h / 2), ring(z + h / 2), rgb(color));
+    },
+    ball(x, y, z, rx, ry, rz, color) {
+      const rings = sphere.map(ring => ring.map(([u, v, w]) => [x + rx * u, y + ry * v, z + rz * w]));
+      const bottom = [x, y, z - rz];
+      const top = [x, y, z + rz];
+      const tint = rgb(color);
+      for (let i = 0; i < circle.length; i++) {
+        const j = (i + 1) % circle.length;
+        face(bottom, rings[0][j], rings[0][i], tint);
+        for (let k = 1; k < rings.length; k++) {
+          face(rings[k - 1][i], rings[k - 1][j], rings[k][j], tint, rings[k][i]);
+        }
+        face(top, rings[3][i], rings[3][j], tint);
+      }
+    },
+    rod(x1, y1, z1, x2, y2, z2, r, color) {
+      const dx = x2 - x1, dy = y2 - y1, dz = z2 - z1;
+      const size = Math.hypot(dx, dy, dz);
+      if (!size) return;
+      const ax = dx / size, ay = dy / size, az = dz / size;
+      const cross = Math.abs(az) < .9 ? [-ay, ax, 0] : [az, 0, -ax];
+      const len = Math.hypot(...cross);
+      const [ux, uy, uz] = cross.map(value => value / len);
+      const vx = ay * uz - az * uy, vy = az * ux - ax * uz, vz = ax * uy - ay * ux;
+      const ring = (x, y, z) => circle.map(([i, j]) => {
+        const u = i * r;
+        const v = j * r;
+        return [x + u * ux + v * vx, y + u * uy + v * vy, z + u * uz + v * vz];
+      });
+      prism(ring(x1, y1, z1), ring(x2, y2, z2), rgb(color));
+    },
+    tri(a, b, c, color) { face(a, b, c, rgb(color)); },
+  };
+
+  return {
+    bake(ground, build) {
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, ground);
+      reset();
+      face([-1090, -975, 0], [2270, -975, 0], [2270, 1885, 0], 0xffffff, [-1090, 1885, 0]);
+      upload(floor, false);
+      reset();
+      build(pen);
+      upload(fixed, false);
+    },
+    draw(view, build) {
+      reset();
+      build(pen);
+      upload(moving, true);
+      const { cx, cy, scale, width, height, angle } = view;
+      const c = Math.cos(angle), s = Math.sin(angle);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      if (!(width > 0 && height > 0)) return;
+      // 世界坐标的最大绝对值乘以 2，涵盖任意旋转下的深度范围。
+      const depthRange = 2 * Math.max(1, floor.radius, fixed.radius, moving.radius);
+      gl.uniform4f(camera, cx, cy, c, s);
+      gl.uniform4f(project, 2 * scale / width, 2 * scale / height, -1 / depthRange, -.694 * (s * cx + c * cy));
+      gl.uniform1f(light, view.light);
+      for (const mesh of [floor, fixed, moving]) {
+        if (!mesh.count) continue;
+        gl.uniform1i(groundPass, mesh === floor);
+        // 仅给地面增加深度偏移，避免贴地网格闪烁。
+        if (mesh === floor) gl.enable(gl.POLYGON_OFFSET_FILL);
+        gl.bindVertexArray(mesh.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+        if (mesh === floor) gl.disable(gl.POLYGON_OFFSET_FILL);
+      }
+    },
+  };
+}

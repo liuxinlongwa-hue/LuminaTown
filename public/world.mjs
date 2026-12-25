@@ -1,0 +1,195 @@
+export const weather=['晴天','多云','小雨','暴雨','下雪','大雾','干旱']
+export const sites=['超市','医院','学校','餐厅','南田农场','北坡农场','工坊','公园','银行','警局','墓园','广场']
+export const jobs='超市老板:1 超市员工:4 农场主:2 农场工人:6 餐厅老板:1 厨师:4 医生:3 教师:2 警察:2 银行职员:2 工坊老板:1 工匠:5 维修工:3 学生:5 退休居民:3 酒吧老板:1 调酒师:1 待业:4'.split(' ').flatMap(s=>Array(+s.split(':')[1]).fill(s.split(':')[0]))
+export const roles=['超市','农场','餐厅','厨','医','教师','警','银行','工坊','工匠','学生','酒吧','调酒']
+export const work=[0,4,3,3,1,2,9,8,6,6,2,42,42]
+export const items={蔬菜:5,面粉:6,鸡蛋:4,面包:12,便当:14,药品:22,婴儿用品:18,木材:8,家具:36,水果:5,衣物:26}
+export function stamp(t){return '第'+(1+Math.floor(t/1440))+'天 '+[Math.floor(t/60)%24,t%60].map(x=>String(x).padStart(2,'0')).join(':')}
+export const buildings=[],roads=[],outdoors=[4,5,7,10,11,43,48]
+// 每个点依次为路口横纵坐标、地点编号、进门距离。绘图和寻路共用。
+const nodes=new Map()
+function street(...points){
+ const line=points.map(([x,y,id,depth=48])=>{
+  const key=x+','+y
+  if(!nodes.has(key))nodes.set(key,{x,y,links:[]})
+  let n=nodes.get(key)
+  if(id!=null){
+   let district=[18,19,22,25].includes(id)?'桂花小区':id>=33&&id<=41?'南岸里':''
+   let name=sites[id]||({42:'月光酒吧',43:'松风森林',44:'图书馆',45:'河岸咖啡馆',46:'健身房',47:'松风旅店',48:'早市'})[id]||district+String(id-11).padStart(2,'0')+' 号住宅'
+   buildings[id]={id,name,x,y:y-depth,road:n,district}
+  }
+  return n
+ })
+ line.slice(1).forEach((n,i)=>{n.links.push(line[i]);line[i].links.push(n)})
+ roads.push(line)
+}
+street([46,99,12],[164,115,5,54],[256,111],[331,96,13],[475,106,14,64],[570,96],[637,89,15])
+street([59,251,18],[178,239,19],[251,235],[338,221,2],[481,234,20],[557,230],[624,212,1,51])
+street([65,383,22,51],[181,366,8],[255,357],[350,369,0,54],[484,350,11],[563,343],[629,354,3],[683,354],[805,354],[873,352,23,55],[955,362],[1045,377,24])
+street([95,498,25],[187,487,9],[267,479],[352,475,26],[466,491,7,56],[560,482],[632,472,42])
+street([52,622,29],[159,606,30],[245,604],[338,613,4,59],[490,608,31],[573,593],[637,612,32],[684,613],[804,613],[877,598,33],[954,602],[1054,626,34,54])
+street([69,747,35],[200,736,36],[272,731],[369,750,37,61],[489,738,38],[568,743],[629,750,39])
+street([256,111],[251,235],[255,357],[267,479],[245,604],[272,731])
+street([570,96],[557,230],[563,343],[560,482],[573,593],[568,743],[570,849,27])
+street([822,109,16],[945,113,43,53],[1073,91,17])
+street([832,247,21],[955,251],[1049,259,10,56])
+street([945,113],[955,251],[955,362],[967,477],[954,602],[979,756])
+street([865,490,6],[967,477],[1057,497,28])
+street([860,734,40],[979,756],[1060,741,41])
+street([70,874,48],[225,882,44],[272,878],[412,884,46],[570,849])
+street([272,731],[272,878])
+street([866,865,45],[974,882],[1065,877,47])
+street([979,756],[974,882])
+const paths=new Map()
+const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)
+export function near(p,q,w){
+  return p&&q&&p!==q&&[p,q].every(x=>!x.dead&&!x.emergency&&!x.duty&&x.action!=='睡觉'&&x.action!=='午睡')&&p.inside===q.inside&&(p.inside!=null||Math.hypot(p.x-q.x,p.y-q.y)<(w.weather===5?22:46))
+ }
+// 行人沿路北侧、东侧通行，最后一步仍走到真实门口。车辆继续走中心线。
+export const walkX=25,walkY=-24
+export function walkRoute(p,b){
+ const start={x:p.x-walkX,y:p.y-walkY}
+ return sidewalk(route(start,b),b)
+}
+export function sidewalk(path,b){
+ return path.map(([x,y],i)=>i===path.length-1?[b.x,b.y+26]:[x+walkX,y+walkY])
+}
+export function route(p,b){
+ let start=null,best=Infinity
+ for(let n of nodes.values()){
+  let d=distance(n,p)
+  if(d<best){best=d;start=n}
+ }
+ let key=start.x+','+start.y+':'+b.id
+ if(paths.has(key))return paths.get(key).slice()
+ let pending=new Set(nodes.values()),dist=new Map([[start,0]]),prev=new Map()
+ while(pending.size){
+  let a=null
+  for(let n of pending)if(dist.has(n)&&(!a||dist.get(n)<dist.get(a)))a=n
+  if(a===b.road)break
+  pending.delete(a)
+  for(let n of a.links){
+   let d=dist.get(a)+distance(a,n)
+   if(d<(dist.get(n)??Infinity)){dist.set(n,d);prev.set(n,a)}
+  }
+ }
+ let path=[[b.x,b.y+26]]
+ for(let n=b.road;n;n=prev.get(n))path.unshift([n.x,n.y])
+ paths.set(key,path.slice())
+ return path
+}
+export const graves=people=>people.filter(p=>p.dead&&!p.burial).sort((a,b)=>(a.died??0)-(b.died??0)||a.id-b.id)
+street([95,498],[-56,510,49,55])
+buildings[49].name='爪印宠物店'
+street([256,111],[250,-32,50,57],[104,-55,51,60])
+street([250,-32],[398,-50,52,62])
+street([1045,377],[1190,350,53,55],[1212,494,54,53])
+buildings[2].name='拾光小学'
+;['溪畔初中','青禾高中','松风大学','镇政务厅','监察局'].forEach((name,i)=>buildings[50+i].name=name)
+// 保留河道中心，扩大街区间距，并给支路留出建设用地。
+export const east=x=>Math.round(740+(x-740)*1.36)
+export const south=y=>Math.round(430+(y-430)*1.36)
+const baseNodes=[...nodes.values()]
+nodes.clear()
+for(let n of baseNodes){
+ n.x=east(n.x);n.y=south(n.y)
+ nodes.set(n.x+','+n.y,n)
+}
+for(let b of buildings){
+ b.y=b.road.y-16-Math.max(48,Math.round((b.road.y-south(b.y))/1.28))
+ b.x=b.road.x
+}
+buildings[47].name='松风酒店'
+export const baseCount=buildings.length
+export const levels=['小学','初中','高中','专科','本科','硕士研究生','博士研究生']
+export const campuses=[2,50,51,52,52,52,52]
+export const projects=[
+ {title:'林间木屋',price:260},{title:'花园洋房',price:410},{title:'合租公寓',price:530},
+ {title:'烘焙厂',price:350,inputs:['面粉','鸡蛋'],product:'面包'},
+ {title:'果干厂',price:320,inputs:['水果'],product:'果干'},
+ {title:'木器厂',price:380,inputs:['木材'],product:'家具'},
+ {title:'饲料厂',price:330,inputs:['面粉','蔬菜'],product:'宠物粮'}
+]
+Object.assign(items,{果干:9,宠物粮:10})
+const baseRoads=roads.length
+let plotted=''
+export function townMap(plots){
+ const key=JSON.stringify(plots.map(p=>[p.x,p.y,p.from,p.kind,p.name]))
+ if(key===plotted)return
+ plotted=key
+ for(let line of roads.splice(baseRoads)){
+  const [a,b]=line
+  a.links.splice(a.links.indexOf(b),1)
+  nodes.delete(b.x+','+b.y)
+ }
+ buildings.length=baseCount;outdoors.splice(7);paths.clear()
+ for(let lot of plots){
+  let a=buildings[lot.from].road
+  street([a.x,a.y],[lot.x,lot.y,lot.id,lot.depth+16])
+  if(lot.kind===-1)outdoors.push(lot.id)
+  Object.assign(buildings[lot.id],{name:lot.name,kind:lot.kind})
+ }
+}
+export const houseId=id=>id>=12&&id<42||id>=baseCount&&buildings[id]?.kind>=0&&buildings[id]?.kind<3
+export const lights=Array.from(new Set(roads.flat())).filter(n=>n.links.length>=3&&n.x>east(150)&&n.x<east(1020)).map((n,i)=>({x:n.x,y:n.y,offset:i*7}))
+export const horizontalGreen=(n,t)=>(t+n.offset)%18<9
+// 在进入横道前等灯，已经进入路口就继续通过。
+export function crossing(x,y,dx,dy,t){
+ const horizontal=Math.abs(dx)>Math.abs(dy)
+ return lights.some(l=>{
+  const ahead=horizontal?(l.x-x)*Math.sign(dx):(l.y-y)*Math.sign(dy)
+  const side=horizontal?l.y+walkY-y:l.x+walkX-x
+  return ahead>=16&&ahead<=44&&Math.abs(side)<13&&horizontalGreen(l,t)!==horizontal
+ })
+}
+export function redLight(x,y,dx,dy,t){
+ // 只看正驶向的路口。留出半个车身、斑马线及一帧行程，进线后不急停。
+ const d=Math.hypot(dx,dy)
+ if(d<48||d>64)return false
+ const n=lights.find(l=>l.x===Math.round(x+dx)&&l.y===Math.round(y+dy))
+ return !!n&&horizontalGreen(n,t)!==(Math.abs(dx)>Math.abs(dy))
+}
+
+// 预留款仍在本人钱包中。吃饭、治病、房租及照护不受娱乐预算限制。
+export function reserve(p){
+ const v=p.values
+ if(!v||p.age<6)return 0
+ const base=10+Math.round(v.节俭*.65)
+ return p.aim?.kind==='save'?Math.max(base,p.aim.target):base
+}
+export const affordable=(p,cost)=>p.cash-cost>=reserve(p)
+export const distant=(p,q,t)=>p.rel[q.id]?.avoidUntil>t||q.rel[p.id]?.avoidUntil>t
+export function bond(r,t){
+ if(!r)return '陌生'
+ if(r.avoidUntil>t||r.trust<0)return '疏远'
+ if(r.misses>=2)return '有隔阂'
+ if(r.like>=24&&r.trust>=9)return '挚友'
+ if(r.like>=8&&r.trust>=3)return '朋友'
+ if(r.trust>=6)return '信赖'
+ return r.talks?'认识':'有过来往'
+}
+export function friends(p,q,t){
+ const close=r=>['朋友','挚友'].includes(bond(r,t))
+ return !p.dead&&!q.dead&&p!==q&&close(p.rel[q.id])&&close(q.rel[p.id])
+}
+export function circle(p,people,t){
+ return Object.keys(p.rel).map(i=>people[i]).filter(q=>q&&friends(p,q,t))
+}
+export function outlook(p,q,t){
+ const r=p.rel[q.id]
+ if(!r)return ''
+ return [bond(r,t),r.misses?'连续失约 '+r.misses+' 次':'',r.note].filter(Boolean).join(' · ')
+}
+export function progress(p,people,t){
+ const a=p.aim
+ if(!a)return 0
+ if(a.kind==='save')return p.cash
+ if(a.kind==='friends')return circle(p,people,t).length
+ if(a.kind==='study')return p.skills[a.subject]||0
+ return p.helped||0
+}
+
+export function gravePoint(index){
+ const i=index%8,b=buildings[10]
+ return {x:b.x+[-43,-19,19,43][i%4],y:b.y+(i<4?-20:9)}
+}

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>拾光镇 · AI 小镇</title><link rel="stylesheet" href="style.css"></head>
+<body><header>
+<div class="brand"><svg width="44" height="42" viewBox="0 0 22 21" shape-rendering="crispEdges"><path fill="#375a43" d="M1 18h20v2H1zM3 9h16v10H3z"/><path fill="#ffe4a6" d="M5 8h12v10H5z"/><path fill="#925038" d="M15 2h3v6h-3zM1 9h2V7h2V5h3V3h2V1h2v2h2v2h2v2h3v2h2v2H1z"/><path fill="#e47843" d="M3 9h2V7h2V5h3V3h2v2h2v2h3v2z"/><path fill="#477368" d="M7 12h3v3H7zm5 0h3v6h-3z"/><path fill="#75a542" d="M0 15h4v3H0zm17 0h5v3h-5z"/></svg>拾光镇</div>
+<div class="clock"><b id="day"></b><strong id="time"></strong></div>
+<button id="climate" data-page="god"></button>
+<div id="player"></div>
+<button id="ai" data-page="ai"></button>
+</header>
+<main><section><canvas id="town" aria-label="小镇地图"></canvas>
+<button id="tracker" hidden data-act="stop" title="停止跟随"></button><nav id="tools"></nav>
+<button data-act="watch" id="watch" hidden></button>
+<div id="zoom"><button data-act="minus">−</button><b id="percent">100%</b><button data-act="plus">+</button><button data-act="home" title="全镇视野"></button><button data-act="labels" title="显示或隐藏地名"></button><button data-act="rotate" title="旋转视角 45°" aria-label="旋转视角">↻</button><button data-act="mode" title="切换立体与平面视角">3D</button><button data-act="cinema" title="电影观察模式：自动切镜跟拍精彩时刻">电影</button></div>
+<button id="god" data-page="god"></button>
+</section>
+<aside><div id="heading"></div><div id="bar"></div><div id="content"></div></aside></main>
+<div id="toast" hidden></div>
+<script type="module" src="app.mjs"></script></body></html>

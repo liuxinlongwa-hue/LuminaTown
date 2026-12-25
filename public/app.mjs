@@ -1,0 +1,426 @@
+import {outfit} from './resident.mjs'
+import {circle,outlook,progress,reserve,stamp,weather,buildings as B,graves,outdoors,projects,baseCount,townMap,levels,houseId,near as canTalk} from './world.mjs'
+import {map,sprite} from './map.mjs'
+const $=id=>document.getElementById(id)
+const paths={
+ live:'M3 4h18v13H9l-5 4v-4H3z M7 9h10M7 13h6',
+ people:'M9 4a4 4 0 1 0 .01 8A4 4 0 0 0 9 4 M2 21v-2a7 5 0 0 1 14 0v2M16 5a4 4 0 0 1 0 7M18 15q4 1 4 6',
+ homes:'M2 11 12 3l10 8M5 10v11h14V10M10 21v-7h4v7',
+ past:'M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v6l4 2',
+ god:'m12 2 2.5 7 6.5 3-6.5 2.5L12 22l-3-7.5L2 12l7-3zM19 2v5m-2-2h5',
+ home:'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6 M9 12h6m-3-3v6',
+ labels:'M2 3h10l10 10-9 9L2 11zM7 7h1v1H7z',
+ ai:'M5 5h14v14H5zM9 1v4m6-4v4M9 19v4m6-4v4M1 9h4m-4 6h4m14-6h4m-4 6h4M9 9h6v6H9z',
+ sun:'M12 6a6 6 0 1 0 .01 12A6 6 0 0 0 12 6M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1 1m14 14 1 1M4 20l1-1M19 5l1-1',
+ pause:'M8 5v14M16 5v14',play:'M6 4v16l14-8z',person:'M12 3a5 5 0 1 0 .1 10A5 5 0 0 0 12 3M3 21a9 6 0 0 1 18 0'
+}
+const icon=(key,s=20)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="${key==='sun'?'#ffcb4c':'none'}" stroke="${key==='sun'?'#e79a23':'currentColor'}" stroke-width="${key==='pause'?4:2}" stroke-linejoin="round" stroke-linecap="round"><path d="${paths[key]}"/></svg>`
+const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const pages={live:'小镇动态',people:'居民名册',homes:'建筑一览',past:'小镇历史',person:'居民档案',room:'地点详情',god:'上帝模式',ai:'模型用量'}
+let plot=0,w,page='live',id=0,filter='全部',query='',other='',records=[],before='',prevSpeed=1,timer,tab='概况',last=0,replayPos=0,replayMode='全部',replayTimer=0,replayTruncated=false,serverBoot=''
+window.addEventListener('error',e=>{if(e?.message)toast('页面出错：'+e.message.slice(0,40))})
+window.addEventListener('unhandledrejection',()=>{toast('请求或运行异常，请刷新重试')})
+const town=map($('town'),()=>w,open)
+window.__town=town;Object.defineProperty(window,'__townState',{get:()=>w})
+$('tools').innerHTML=['live','people','homes','past'].map((k,i)=>`<button data-page="${k}">${icon(k,21)}${['动态','居民','建筑','历史'][i]}</button>`).join('')
+$('god').innerHTML=icon('god')+'上帝模式'
+for(let k of ['home','labels'])document.querySelector('[data-act='+k+']').innerHTML=icon(k,18)
+function toast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,2300)}
+function btn(s,act,v='',cls=''){return `<button class="${cls}" data-act="${act}" data-v="${v}">${s}</button>`}
+function link(page,id,s){return `<button data-page="${page}" data-id="${id}">${s}</button>`}
+function face(p,n=41){return `<canvas class="face" width="${n}" height="${n}" data-face="${p.id}"></canvas>`}
+function row(p,info){return `<button class="resident" data-page="person" data-id="${p.id}">${face(p)}<div><b>${p.name}</b> · ${p.age} 岁<small>${esc(info||p.job+' · '+p.action)}</small></div>›</button>`}
+function event(e){
+ let p=w.people[e.a]
+ return `<button class="event" data-page="${p?'person':e.place!=null?'room':'past'}" data-id="${p?.id??e.place??0}">${p?face(p):icon('god',36)}<div><div class="line"><span class="tag ${e.kind}">${e.kind}</span><small>${stamp(e.t)}</small></div><p>${esc(e.msg)}</p></div></button>`
+}
+const empty='<p class="muted">暂时没有相关记录</p>'
+const FISH_TOTAL=10
+function lakeInfo(w){
+ const lake=w.lake||{}
+ const stock=Number.isFinite(lake.stock)?lake.stock:20
+ const maxStock=Number.isFinite(lake.maxStock)?lake.maxStock:30
+ const health=Number.isFinite(lake.health)?lake.health:85
+ const ratio=stock/maxStock
+ const label=ratio>=0.7&&health>=70?'生态丰沛':ratio>=0.45?'生态良好':ratio>=0.25?'轻度捕捞':'资源紧张'
+ return {stock,maxStock,health,label}
+}
+const list=a=>a.map(event).join('')||empty
+const options=(a,sel)=>a.map(s=>`<option ${s===sel?'selected':''}>${s}</option>`).join('')
+function bar(){
+ $('heading').innerHTML=icon(page==='room'?'homes':page,22)+pages[page]+(page==='live'?'<span><i class="dot"></i> '+w.people.filter(p=>!p.dead).length+' 位居民</span>':btn('返回','back'))
+ let a=''
+ if(page==='live'||page==='person')a=(page==='live'?['全部','对话','约定','成长','交易','钓鱼','教育','建设','治安','梦境']:['概况','日程','关系','记忆','回放','控制']).map(k=>btn(k,'filter',k,(page==='live'?filter:tab)===k?'active':'')).join('')
+ if(['people','homes','past'].includes(page))a='<input id="query" placeholder="搜索姓名、地点或关键词" value="'+esc(query)+'">'
+ if(page==='past')a+='<select id="kind">'+options(['全部','对话','约定','成长','交易','钓鱼','生产','求助','心理','家庭','教育','政务','经营','住房','建设','招工','治安','报警','出警','交通','急救','葬礼','宠物','健康','异常','梦境','日记','神谕','干预','生死'],filter)+'</select>'
+ $('bar').innerHTML=a
+ for(let b of $('tools').children)b.classList.toggle('active',b.dataset.page===page)
+}
+function open(k,n=0){
+ replayStop();last++;plot=0;page=k;id=n;filter='全部';tab='概况';query='';other='';records=[];before='';if(k==='room')town.focus(n)
+ $('content').scrollTop=0;bar();render()
+ if(['past','person','room'].includes(k))history()
+}
+async function history(){
+ if(page==='person'&&tab==='回放')return replayHistory()
+ let key=++last,params=new URLSearchParams({query,other,before,kind:filter==='全部'?'':filter})
+ if(page==='person')params.set('person',id)
+ if(page==='room')params.set('place',id)
+ let arr=await (await fetch('/history?'+params)).json()
+ if(key===last){const top=$('content').scrollTop;records=arr;render();$('content').scrollTop=top}
+}
+async function replayHistory(){
+ let key=++last,all=[],beforeId=''
+ for(let i=0;i<10;i++){
+  let arr=await (await fetch('/history?'+new URLSearchParams({person:id,before:beforeId}))).json()
+  if(key!==last)return
+  all.push(...arr)
+  if(arr.length<80)break
+  beforeId=arr.at(-1).id
+ }
+ if(key===last){records=all;replayTruncated=all.length>=800;render()}
+}
+function controls(p){
+ if(p.dead)return '<div class="row">'+btn('让他复活','revive')+'</div>'
+ let near=w.people.filter(q=>canTalk(p,q,w)),dead=graves(w.people)
+ const activities={jump:'蹦跳',kick:'踢球',swing:'荡秋千',sit:'坐长椅',stretch:'拉伸'}
+ if(p.age>=12)activities.fish='钓鱼'
+ if(p.bag.鲜鱼)activities.sell='去餐厅卖鱼'
+ return `<h3>衣柜与卫生</h3><div class="row">${btn('换一套','dress')+btn('去超市买新衣','clothes')}</div><small>衣柜 ${p.wardrobe?.length||2} 套 · 卫生 ${p.hygiene??100} / 100</small>
+ <h3>指定行动</h3><div class="row"><select id="dest">${B.map(b=>`<option value="${b.id}">${b.name}</option>`).join('')}</select>${btn('出发','go')}</div>
+ <div class="row">${btn('快进到下一个生日','birthday')}</div><small>完整模拟到下一个生日（最多 365 天），期间镇上的生活照常运转。</small>
+ <div class="row">${btn('强制睡觉','sleep')+btn('恢复自主','free')}</div>
+ ${p.age>=6?'<h3>户外活动</h3><div class="row">'+Object.entries(activities).map(([k,l])=>btn(l,'outing',k)).join('')+'</div>'+(p.age>=12?'<small>公园湖畔 · 鱼竿 30 元，鱼饵 5 元 / 5 次。暴雨暂停。</small>':'')+(dead.length?'<div class="row"><select id="graveId" aria-label="选择墓位">'+dead.map(q=>'<option value="'+q.id+'">'+esc(q.name)+'</option>').join('')+'</select>'+btn('前去祭拜','outing','visit')+'</div>':''):''}
+ <h3>思想与对话</h3><small>神谕可直接改变现实。如“你获得了五百块”。“你的生命还剩2天”到期会离世，点恢复可解除。托梦只影响感受。</small><input style="width:100%" id="idea" maxlength="100" placeholder="输入一句话…">
+ <div class="row">${btn('神谕','oracle')+btn('托梦','dream')+btn('设为目标','goal')}</div>
+ ${near.length?'<div class="row"><select id="target">'+near.map(q=>'<option value="'+q.id+'">'+q.name+'</option>').join('')+'</select>'+btn('对 TA 说','say')+'</div>':'<small>靠近其他居民后可以指定对话。</small>'}
+ ${p.age>=18?'<h3>自费扩建</h3><div class="row"><select id="project">'+projects.map((x,i)=>'<option value="'+i+'">'+x.title+' · ¥'+x.price+'</option>').join('')+'</select>'+btn('开工','build')+'</div><small>消耗本人存款，含开路、建设和工厂启动资金。</small>':''}
+ <h3>身体与财富</h3><div class="row">${btn('生病','sick')+btn('恢复','heal')+btn('+100 元','money',100)+btn('−100 元','money',-100)+btn('死亡','kill','','warn')}</div>`
+}
+function archive(){return list(records)+(records.length===80?btn('更早记录','more'):'')+(before?btn('回到最新','latest'):'')}
+function extra(p){
+ const pets=w.animals.filter(a=>a.owner===p.id)
+ const props=Object.keys(w.owners).filter(i=>w.owners[i]===p.id)
+ const skills=Object.entries(p.skills||{}).sort((a,b)=>b[1]-a[1]).map(([k,v])=>k+' '+v).join(' · ')
+ return `<div class="box">${p.home==null?'暂无固定住所':(w.owners[p.home]===p.id?'自住':'同住 / 租住')+' · '+B[p.home].name}${p.arrears?' · 欠租 '+p.arrears+' 天':''}
+ ${p.ill?'<br>健康状况 · '+esc(p.ill):''}
+ ${p.chat>w.t&&w.people[p.chatWith]?.chatWith===p.id?'<br>正停步与 '+w.people[p.chatWith].name+' 交谈':''}
+ ${pets.length?'<br>宠物 · '+pets.map(a=>a.type+'「'+a.name+'」').join('、'):''}
+ ${props.length?'<div class="row">'+props.map(i=>link('room',i,'房产 · '+B[i].name)).join('')+'</div>':''}</div>
+ <h3>${p.job==='学生'?levels[p.level]+' · 已上 '+p.lessons+' 节课':p.degree||'技能与经验'}</h3>
+ <p>${p.job==='教师'?'教学专长':p.level<2?'兴趣方向':'专业方向'} · ${esc(p.major)}</p><small>${skills||'还没有掌握的技能'}</small>
+ <div class="row">${w.plots.filter(x=>x.owner===p.id).map(x=>link('room',x.id,x.name)).join('')}</div>`
+}
+function details(id){
+ let s=w.shops[id],lot=w.plots[id-baseCount],out=''
+ if(houseId(id))out+='<div class="row">房主 '+link('person',w.owners[id]??lot?.owner,w.people[w.owners[id]??lot?.owner]?.name??'待继承')+'</div>'
+ if(lot&&lot.kind>=0)out+='<div class="box">'+(lot.closed?'停业':lot.open?'已竣工':lot.approval>w.t?'建设审批中':'施工中')+' · 总投资 ¥'+lot.cost+(!lot.open?'<br>预计落成 '+stamp(lot.ready):'')+(lot.kind>=3?'<br>原料 '+projects[lot.kind].inputs.join('、')+' → '+projects[lot.kind].product+'<br>供货 '+(lot.source||'待采购')+' · 销往 '+(lot.buyer||'待销售')+'<br>最近净现金流 ¥'+(lot.profit||0)+' · 累计 ¥'+(lot.total||0):'')+'</div>'
+ if(s.boss!=null&&!houseId(id))out+='<div class="row">经营者 '+link('person',s.boss,w.people[s.boss].name)+'</div>'
+ if(lot?.kind>=3)out+='<h3>在职员工</h3><div class="row">'+(w.people.filter(p=>!p.dead&&p.site===id).map(p=>link('person',p.id,p.name)).join('')||'暂无雇员')+'</div>'
+ if(id===1)out+='<div class="box">120 救护车 · '+w.rescue.state+'　等待 '+w.rescue.queue.length+' 人<br>'+(w.people[w.rescue.job?.id]?.name||'')+'</div>'
+ if(id===9)out+='<div class="box">警车 · '+w.car.state+'　待处理 '+w.cases.length+' 件<br>'+(w.people[w.car.officer]?.name||'')+(w.cases[0]?' · '+B[w.cases[0].site].name+' '+w.cases[0].kind:'')+'</div>'
+ if(id===7){
+  const ls=lakeInfo(w)
+  out+='<div class="box">公园湖畔水域 · '+ls.label+'（'+ls.stock+' / '+ls.maxStock+' 条）<br>生态健康度 '+ls.health+' / 100 · 可栖息 '+FISH_TOTAL+' 种鱼类</div>'
+ }
+ if(id===49)out+='<h3>动物名册</h3>'+w.animals.map(a=>'<p>'+a.type+'「'+a.name+'」 · '+(a.store?'等待领养':a.owner==null?'出没在'+B[a.at].name:link('person',a.owner,w.people[a.owner].name))+'</p>').join('')
+ if([2,50,51,52].includes(id)){
+  out+='<h3>师生名册</h3><div class="row">'+w.people.filter(p=>!p.dead&&p.site===id).map(p=>link('person',p.id,p.name+' · '+(levels[p.level]||p.job))).join('')+'</div>'
+ }
+ if([53,54].includes(id))out+='<div class="box">账面 ¥'+s.cash+' · '+w.people.filter(p=>!p.dead&&p.site===id).map(p=>p.job+' '+p.name).join('、')+'</div>'
+ return out
+}
+function agenda(p){
+ const upcoming=w.agenda.filter(a=>a.ids.includes(p.id)).sort((a,b)=>a.time-b.time)
+ function card(a){
+  const other=w.people[a.ids.find(i=>i!==p.id)]
+  return `<section class="box itinerary"><b>${stamp(a.time)} · ${esc(B[a.place].name)}</b>
+   <div>${other?'与 '+link('person',other.id,esc(other.name))+' 一起':'个人计划 · '}${esc(a.action)}</div>
+   <ol>${a.steps.map(s=>`<li><small>${stamp(s.t)}</small>${esc(s.msg)}</li>`).join('')}</ol></section>`
+ }
+ return '<h3>接下来的安排</h3>'+(upcoming.map(card).join('')||empty)+'<h3>最近的经过与结果</h3>'+((p.traces||[]).map(card).join('')||empty)
+}
+function growth(p){
+ const aim=p.aim
+ if(!p.values||p.age<6)return ''
+ const actual=progress(p,w.people,w.t)
+ const unit=aim?{save:'元',friends:'人',help:'次',study:'点'}[aim.kind]:''
+ return `<h3>近期目标</h3>${aim?`<div class="box aim"><b>${esc(aim.title)}</b>　${actual} / ${aim.target} ${unit}
+ <progress value="${actual}" max="${aim.target}" aria-label="目标进度"></progress>
+ <small>${esc(aim.why)} · ${stamp(aim.start)} 起</small></div>`:'暂时没有明确的打算'}
+ <h3>价值取向</h3><div class="stat">${Object.entries(p.values).map(([k,v])=>`<b>${k}　${v}<meter min="0" max="100" value="${v}"></meter></b>`).join('')}</div>
+ <p>希望留存 ¥${reserve(p)}　可用于娱乐 ¥${Math.max(0,p.cash-reserve(p))}</p>
+ ${p.changes.length?'<h3>什么改变了我</h3>'+p.changes.slice(0,3).map(x=>`<p><small>${stamp(x.t)}</small><br>${esc(x.msg)}</p>`).join(''):''}`
+}
+function friends(p){
+ if(!p.values)return ''
+ const close=circle(p,w.people,w.t)
+ return '<h3>朋友圈 · '+close.length+' 人</h3>'+(close.map(q=>row(q,outlook(p,q,w.t))).join('')||'<small>还没有双方都认可的朋友</small>')
+}
+const replayQuiet=new Set(['日常','交易','对话','心声','AI对话','梦境'])
+function replayEvents(){
+ const list=records.slice().sort((a,b)=>(a.t-b.t)||(a.id-b.id))
+ return replayMode==='高光'?list.filter(e=>!replayQuiet.has(e.kind)):list
+}
+function replayStop(){if(replayTimer){clearInterval(replayTimer);replayTimer=0}}
+function replay(p){
+ const ls=replayEvents()
+ if(!ls.length)return '<h3>人生回放 · '+esc(p.name)+'</h3>'+empty
+ replayPos=Math.max(0,Math.min(replayPos,ls.length-1))
+ const e=ls[replayPos],big=records.filter(x=>!replayQuiet.has(x.kind)).length
+ return `<h3>人生回放 · ${esc(p.name)}</h3>
+ <small>按时间正序，重走一遍 ${esc(p.name)} 的人生。${replayMode==='高光'?'现在只看人生大事。':'现在看全部经历。'}已载入 ${records.length} 条记录，其中人生大事 ${big} 条。${replayTruncated?'（最多载入最近 800 条）':''}</small>
+ <div class="box"><small>第 ${replayPos+1} / ${ls.length} 幕 · ${stamp(e.t)} · ${esc(e.kind)}</small><br>${esc(e.msg)}</div>
+ <div class="row">${btn('上一幕','replay','prev')+btn(replayTimer?'暂停':'播放','replay','play')+btn('下一幕','replay','next')+btn('回到开头','replay','first')}</div>
+ <div class="row">${btn('只看人生大事','replaymode','高光',replayMode==='高光'?'active':'')+btn('全部记录','replaymode','全部',replayMode==='全部'?'active':'')}</div>
+ <small>回放只是翻阅记录，不会改变世界。附近场景可以点开查看。</small>
+ <h3>这一刻前后</h3><div>${list(ls.slice(Math.max(0,replayPos-3),replayPos+4))}</div>`
+}
+function person(p){
+ let a=`<div class="resident">${face(p,58)}<div><b>${p.name}</b> · ${p.age} 岁 · ${p.sex}<small id="occupation">${p.trait} · ${p.job} · ¥${p.cash}</small><small id="doing">${esc(p.action)}</small></div></div>`
+ if(p.look)a+='<small>'+outfit(p,w.t,w.weather).wear+' · '+(p.age<3?'婴幼儿':p.age<6?'幼儿':p.age<13?'儿童':p.age<18?'少年':p.age<36?'青年':p.age<60?'中年':'老年')+'</small>'
+ if(p.angling){
+  const sp=p.angling.species||{}
+  const got=Object.keys(sp).filter(k=>sp[k]>0)
+  a+='<div class="box">钓鱼技巧 '+p.angling.skill+'/10 · 累计 '+p.angling.count+' 条 · 图鉴 '+got.length+'/'+FISH_TOTAL+' 种<br>最重 '+p.angling.best+' kg · 最近 '+esc(p.angling.last||'暂无')+(got.length?'<br><small>'+got.map(k=>esc(k)+'×'+sp[k]).join('、')+'</small>':'')+'</div>'
+ }
+ if(p.reaction)a+='<div class="box" role="status"><b>'+p.reaction.kind+' · '+stamp(p.reaction.t)+'</b><br>'+esc(p.reaction.text)+'</div>'
+ if(p.deathAt!=null)a+='<p class="warn">生命期限 '+stamp(p.deathAt)+' · 还剩 <b id="remaining">'+(p.deathAt-w.t)+'</b> 分钟</p>'
+ if(tab==='日程')return a+agenda(p)
+ if(tab==='回放')return a+replay(p)
+ if(tab==='记忆'&&filter==='全部'&&other===''){
+  a+='<h3>长久记得的事</h3>'+((p.memories||[]).slice().reverse().map(e=>`<div class="box"><small>${stamp(e.t)} · ${esc(e.kind)}</small><br>${esc(e.msg)}</div>`).join('')||empty)+'<h3>完整经历</h3>'
+ }
+ if(tab==='控制')return a+controls(p)
+ if(tab==='关系')return a+friends(p)+(p.age>=18?'<div class="row">'+btn('私密记录','private')+'</div>':'')+'<h3>家人</h3>'+w.people.filter(q=>p.partner===q.id||p.parents.includes(q.id)||q.parents.includes(p.id)).map(q=>row(q,p.partner===q.id?'伴侣':p.parents.includes(q.id)?'父母':'孩子')).join('')+'<h3>点选关系查看共同记录</h3>'+ (Object.entries(p.rel).map(([i,r])=>`<button class="resident" data-act="pair" data-v="${i}">${face(w.people[i])}<div>${w.people[i].name} · 交谈 ${r.talks} 次<small>${esc(outlook(p,w.people[i],w.t))}${r.avoidUntil>w.t?' · '+stamp(r.avoidUntil)+' 前不再邀约':''}</small><small>好感 ${r.like}　信任 ${r.trust}　爱慕 ${r.love}${r.intimacy?' · '+r.historyType+' '+r.intimacy+' 次':''}</small></div>›</button>`).join('')||empty)
+ if(tab==='记忆')return a+(filter==='私密'?'<h3>私密记录 · 仅上帝可查看</h3>':'')+(other!==''?'<h3>与'+w.people[other].name+'的共同记录</h3>':'')+archive()
+ return a+`<div class="row">${(p.dead?btn('查看墓碑','tomb'):btn('跟随','follow'))+(p.inside!=null||p.home!=null?link('room',p.inside??p.home,p.inside!=null?'进入当前房间':'查看住所'):'')+btn('干预','filter','控制')}</div>
+ <div class="stat">${['健康','心情','饱腹','体力','卫生'].map((s,i)=>{let v=p[['health','mood','food','energy','hygiene'][i]]??100;return '<b>'+s+'　'+v+'<meter value="'+v+'" max="100"></meter></b>'}).join('')}</div>
+ ${p.thought?`<h3>内心想法 · 仅上帝可见</h3><div class="box">${esc(p.thought.text)}<br><small>${stamp(p.thought.t)} · ${esc(p.thought.source)}</small></div>`:''}${p.dead?'':growth(p)}${extra(p)}${p.starved?'<p>连续断粮 '+Math.floor(p.starved/60)+' 小时</p>':''}${p.distress>=24?'<p>持续低落，正在寻求支持</p>':''}<h3>生活习惯</h3><p>${Object.entries(p.interests).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k])=>k).join(' · ')}　${p.pace<8?'慢步':p.pace>11?'快步':'常速'}</p>${p.reason?'<p>此刻 · '+esc(p.reason)+'</p>':''}<h3>人生目标</h3><p>${esc(p.goal)}</p><div class="box">${esc(p.prompt)}</div>
+ <p>随身物品 · ${stock(p.bag)}</p>${p.odd?'<h3>记得的异常</h3>'+esc(p.odd):''}<h3>最近经历</h3>${list(records.slice(0,5))}`
+}
+const stock=o=>Object.entries(o).filter(([,n])=>n).map(([a,n])=>a+' × '+n).join('、')||'暂无'
+function cemetery(){
+ const dead=graves(w.people),pending=w.people.filter(x=>x.dead&&x.burial)
+ if(plot*8>=dead.length&&plot){plot=0;town.focus(10)}
+ const choose=dead.length<=8?'':'<div class="row">'+Array.from({length:Math.ceil(dead.length/8)},(_,i)=>btn((i===plot?'✓ ':'')+(i+1)+'区','sector',i)).join('')+'</div>'
+ return pending.map(x=>row(x,'葬礼 · '+stamp(x.burial))).join('')+'<h3>静园 · '+dead.length+' 座墓碑</h3>'+choose+(dead.length?'<div class="stones">'+dead.slice(plot*8,plot*8+8).map(p=>`<button data-page="person" data-id="${p.id}"><b>${p.name} 之墓</b><small>${p.age} 岁 · ${esc(p.cause)}</small><small>${p.died!=null?stamp(p.died):'日期不详'}</small></button>`).join('')+'</div>':'<p class="muted">还没有居民安葬在这里。</p>')
+}
+function room(){
+ let b=B[id],ps=w.people.filter(p=>!p.dead&&(p.inside===id||outdoors.includes(id)&&p.at===id&&!p.path))
+ return `<h3>${b.name} · ${ps.length} 人</h3>${outdoors.includes(id)?'':'<canvas id="room" width="280" height="186"></canvas>'}
+ ${id===10?cemetery():details(id)}
+ ${ps.map(p=>row(p,p.until>w.t?'对'+w.people[p.listener].name+'说：'+p.bubble:p.action)).join('')}
+ ${houseId(id)?'<h3>住户</h3><div class="row">'+w.people.filter(p=>p.home===id).map(p=>link('person',p.id,p.name)).join('')+'</div>':''}
+ ${Object.keys(w.shops[id].stock).length?'<div class="box">账面 ¥'+w.shops[id].cash+'<br>'+stock(w.shops[id].stock)+'</div>':''}
+ <h3>这里发生过</h3>${archive()}`
+}
+function interior(){
+ let cv=$('room'),c=cv.getContext('2d')
+ function rect(x,y,w,h,col){c.fillStyle=col;c.fillRect(x,y,w,h)}
+ rect(0,0,280,186,'#795037');rect(5,5,270,176,'#deb074')
+ for(let i=0;i<17;i++)rect(6,8+i*11,268,1,'#c69261')
+ rect(5,5,270,29,'#fae9b9');rect(100,9,60,22,'#8ed3d4');rect(128,9,4,22,'white')
+ rect(81,68,123,84,'#c16243');rect(85,72,115,76,'#efd394');rect(89,76,107,68,'#ca7753')
+ for(let x of [14,206]){
+  rect(x,19,57,54,'#85563a');rect(x+3,22,51,46,'#fff3cd')
+  if(id<12||id===42||id===44||id===49||id>=50&&!houseId(id))for(let j=0;j<3;j++){for(let i=0;i<5;i++)rect(x+5+i*10,26+j*14,7,8,['#a7bf5b','#e07b45','#62939a'][i%3]);rect(x,34+j*14,56,3,'#8a6349')}
+  else if(id===46){rect(x+6,28,44,5,'#333e48');for(let dx of [6,40])rect(x+dx,23,10,17,'#343c40');rect(x+6,46,45,15,'#628c97')}
+  else if(id===45){rect(x+10,32,33,24,'#ae6935');rect(x+17,36,9,9,'#fffade');rect(x+19,38,5,5,'#713e27')}
+  else{rect(x+6,25,40,10,'white');rect(x+3,39,51,27,x===14?'#75afaa':'#ce8c50')}
+ }
+ rect(115,91,52,28,'#824528');rect(115,86,52,28,'#e8ad61')
+ if([2,50,51,52,53,54].includes(id)){
+  rect(8,8,264,168,'#e9cca1');rect(76,12,128,34,'#68482e');rect(80,15,120,27,'#376456')
+  c.fillStyle='#f9edca';c.font='bold 12px system-ui';c.textAlign='center'
+  c.fillText(id===53?'政 务 服 务':id===54?'监 察 受 理':B[id].name,140,33)
+  for(let j=0;j<3;j++)for(let i=0;i<4;i++){
+   let x=23+i*64,y=59+j*38
+   rect(x,y,40,19,'#855938');rect(x,y,40,15,'#c98b54');rect(x+7,y+3,13,9,'#fff7db');rect(x+24,y+3,11,9,'#5a826e')
+  }
+ }else if(id===1){
+  rect(7,7,266,170,'#b5d8cb');rect(135,11,10,30,'#c34638');rect(125,21,30,10,'#c34638')
+  for(let x of [17,187])for(let y of [24,82,139]){
+   rect(x,y,75,30,'#699c9a');rect(x,y,71,27,'#eaf4ec');rect(x+6,y+4,15,20,'white');rect(x+26,y,42,27,'#86bcd2')
+  }
+ }else if(id===49){
+  for(let [i,a] of w.animals.filter(a=>a.store).entries()){
+   let x=20+i*63;rect(x,116,47,32,'#9e704c');rect(x+3,119,41,24,'#fff0c3')
+   c.fillStyle='#3f563d';c.font='bold 10px system-ui';c.textAlign='center';c.fillText(a.type+' '+a.name,x+23,135)
+  }
+ }else if(id>=baseCount&&!houseId(id)){
+  rect(6,28,268,150,'#b2ada3')
+  for(let y of [55,113]){
+   rect(14,y,250,26,'#434a4c')
+   for(let x=18;x<260;x+=14)rect(x,y+3,8,20,'#9ba49a')
+   for(let x of [32,139,213]){rect(x,y,23,20,'#965531');rect(x+2,y+2,19,15,'#d19550')}
+  }
+ }
+ let ps=w.people.filter(p=>p.inside===id&&!p.dead)
+ ps.forEach((p,i)=>{let x=24+i%7*38,y=88+Math.floor(i/7)*39;sprite(c,outfit(p,w.t,w.weather),x,y);c.fillStyle='#333';c.textAlign='center';c.font='bold 10px system-ui';c.fillText(p.name,x,y+12)})
+ cv.onclick=e=>{let p=ps[Math.round((e.offsetX*280/cv.clientWidth-24)/38)+7*Math.round((e.offsetY*186/cv.clientHeight-77)/39)];if(p)open('person',p.id)}
+}
+function god(){
+ return `<h3>天气</h3><div class="row">${weather.map((s,i)=>btn((w.weather===i?'✓ ':'')+s,'weather',i)).join('')}</div>
+ <h3>温度</h3><div class="row"><input id="temp" min="-50" max="60" type="range" value="${w.temp}" aria-label="温度"><b id="degrees">${w.temp}℃</b>${btn('改变','temp')}</div>
+ <h3>时间流速</h3><div class="row">${[0,1,2,5,10,20,50,100].map(i=>btn(i?i+'×':'暂停','speed',i)).join('')}</div>
+ <h3>快进</h3><div class="row">${[60,360,1440].map(i=>btn('+'+i/60+'小时','skip',i)).join('')}</div>
+ <h3>年龄加速</h3><div class="row">${[[1,'正常'],[4,'4×'],[12,'12×']].map(([i,l])=>btn(l,'agespeed',i,(w.ageSpeed||1)===i?'active':'')).join('')}</div>
+ <small>只加快年龄：正常 365 天长一岁，4× 约 91 天，12× 约 30 天。升学、退休与寿数会同步提前，日常时间流速不变。</small>
+ <small>每秒推进 1 个游戏分钟。快进与 5 倍以上仅做本地模拟。</small>
+ <h3>干预居民</h3><div class="row"><select id="who">${w.people.map(p=>'<option value="'+p.id+'">'+p.name+' · '+p.job+'</option>').join('')}</select>${btn('接管','take')}</div>
+ <h3>开路与建设</h3>
+ <small>优先从所选位置往外延伸，空间不足时另选空地。上帝建设不扣居民存款。</small>
+ <div class="row"><select id="origin" aria-label="起点">${B.map(b=>'<option value="'+b.id+'">'+b.name+'</option>').join('')}</select>${btn('开路','expand',-1)}</div>
+ <div class="row"><select id="beneficiary" aria-label="业主">${w.people.filter(p=>p.age>=18&&!p.dead).map(p=>'<option value="'+p.id+'">'+p.name+'</option>').join('')}</select>
+ <select id="kindBuild" aria-label="建筑类型">${projects.map((s,i)=>'<option value="'+i+'">'+s.title+'</option>').join('')}</select>${btn('建造','expand','house')}</div>
+ <h3>新居民</h3><div class="row"><input id="newname" maxlength="10" placeholder="姓名，留空则随机">${btn('加入小镇','newcomer')}</div>
+ <hr><small>本机自动存档，关闭所有游戏页面约 4 秒后暂停。</small>`
+}
+function render(){
+ if(!w)return
+ let a=w.ai
+ let html=page==='live'?list(w.events.filter(e=>filter==='全部'||e.kind===filter||filter==='对话'&&e.kind==='AI对话')):page==='people'?w.people.filter(p=>(p.name+p.job+p.trait).includes(query)).map(p=>row(p)).join(''):page==='homes'?B.filter(b=>b.name.includes(query)).sort((a,b)=>(b.id>=baseCount?b.id:0)-(a.id>=baseCount?a.id:0)).map(b=>`<button class="resident" data-page="room" data-id="${b.id}">${icon('homes')}<div>${b.name}</div>›</button>`).join(''):page==='past'?archive():page==='person'?person(w.people[id]):page==='room'?room():page==='god'?god():
+ `<div class="box">DeepSeek Flash · ${a.enabled?'已配置':'未配置'}<br>${a.busy?'正在请求…':a.error||(w.speed>5?'高于 5 倍速，已暂停模型调用。':!a.enabled?'正在使用本地模拟。':'按事件调用')}</div>
+ ${a.enabled?'<a class="keySettings" href="/setup">更换 DeepSeek API Key</a>':''}
+ <h3>今日用量</h3><p>请求　${a.calls} 次<br>缓存命中率　${a.hit+a.miss?(100*a.hit/(a.hit+a.miss)).toFixed(1)+'%':'—'}<br>命中输入　${a.hit}<br>未命中输入　${a.miss}<br>输出　${a.output}</p>
+ <h3>费用估算</h3><p>¥${a.fee.toFixed(4)} / ¥${a.budget} 每自然日</p><small>按高峰单价估算，包含在途及未知用量的预留。实际以平台账单为准。</small>`
+ if(page==='live'&&$('content').dataset.event===String(w.events[0]?.id)+filter)return
+ $('content').dataset.event=page==='live'?String(w.events[0]?.id)+filter:''
+ $('content').innerHTML=html||empty
+ for(let v of document.querySelectorAll('[data-face]'))sprite(v.getContext('2d'),outfit(w.people[v.dataset.face],w.t,w.weather),v.width/2,v.width*.93,v.width/32)
+ if($('room'))interior()
+}
+let loading=false
+async function refresh(force=false){
+ if(loading&&!force)return
+ loading=true
+ try{
+  let first=!w,old=w?.events[0]?.id,prior=w?.people[id]?.reaction
+  const qs=new URLSearchParams()
+  if(page==='person')qs.set('person',id)
+  else if(!force&&w&&w.speed>0&&page==='live'){qs.set('since',String(w.t));qs.set('ev',String(w.events[0]?.id??''))}
+  const data=await (await fetch('/state'+(qs.toString()?'?'+qs:''))).json()
+  if(data.boot&&serverBoot&&data.boot!==serverBoot)toast('检测到服务端已更新或重启，建议刷新页面')
+  if(data.boot)serverBoot=data.boot
+  if(data.unchanged){
+   if(data.ai)w.ai=data.ai
+   return
+  }
+  w=data
+  townMap(w.plots)
+  if(page==='person'&&tab==='控制'&&!force&&JSON.stringify(prior)!==JSON.stringify(w.people[id].reaction)){
+   let draft=$('idea')?.value
+   render()
+   if(draft&&$('idea'))$('idea').value=draft
+  }
+  if(page==='person'&&$('doing')){
+   const p=w.people[id]
+   $('doing').textContent=p.action
+   $('occupation').textContent=p.trait+' · '+p.job+' · ¥'+p.cash
+  }
+  if(page==='person'&&tab==='控制'&&$('remaining')){
+   if(w.people[id].deathAt==null)render()
+   else $('remaining').textContent=w.people[id].deathAt-w.t
+  }
+  ;[$('day').textContent,$('time').textContent]=stamp(w.t).split(' ')
+  $('climate').innerHTML=(w.weather===0?icon('sun',23):'')+weather[w.weather]+'　'+w.temp+'°C'
+  $('ai').innerHTML='<i class="dot"></i>'+(w.ai.enabled?(w.speed>5?'加速 · 本地':w.ai.error?'AI 暂停':w.ai.busy?'AI 思考中':'Flash · ¥'+w.ai.fee.toFixed(3)):'本地模拟')
+  $('player').innerHTML=btn(icon(w.speed?'pause':'play',18),'speed',w.speed?0:prevSpeed)+[1,2,5,10,20].map(n=>btn(n+'×','speed',n,w.speed===n?'active':'')).join('')+(w.speed>20?btn(w.speed+'×','speed',w.speed,'active'):'')
+  $('player').firstChild.title=w.speed?'暂停':'继续'
+  const pair=w.ai.dialogue?.map(i=>w.people[i])
+  const watch=$('watch')
+  watch.hidden=!pair
+  if(pair){
+   watch.textContent=pair[0].name+' ↔ '+pair[1].name+' · '+(w.ai.busy?'正在想怎么说':'查看交谈')
+   watch.dataset.v=pair[0].id
+  }
+  if(first){
+   if(w.demo){town.focus(7);document.querySelector('.brand').append(' · 试玩');$('ai').title='离线试玩，服务停止后不保存'}
+   bar();render()
+  }
+  else if(page==='homes'&&B.length!==document.querySelectorAll('#content .resident').length&&!query)render()
+  else if(page==='live'){if($('heading span'))$('heading span').innerHTML='<i class="dot"></i> '+w.people.filter(p=>!p.dead).length+' 位居民';if(force||$('content').scrollTop<15)render()}
+  else if(!before&&(page==='room'||page==='past'||page==='person'&&tab!=='控制'&&tab!=='回放')&&(force||old!==w.events[0]?.id))await history()
+  else if(force||page!=='god'&&!(page==='person'&&tab==='控制')&&page!=='homes'&&page!=='past'&&$('content').scrollTop<15)render()
+ }catch{toast('连接中断，正在重试…')}finally{loading=false}
+}
+document.addEventListener('input',e=>{
+ if(e.target.id==='temp')$('degrees').textContent=e.target.value+'℃'
+ if(['query','kind'].includes(e.target.id)){
+  query=$('query').value;filter=$('kind')?.value||'全部';before='';if(page==='past')history();else render()
+ }
+})
+document.addEventListener('click',async e=>{
+ let b=e.target.closest('button');if(!b||!w)return
+ let {page:k,id:n,act:op,v}=b.dataset
+ if(k)return open(k,Number(n||0))
+ if(op==='back')return open(page==='person'?'people':'live')
+ if(op==='take'){open('person',+$('who').value);last++;tab='控制';bar();render();return}
+ if(op==='more'||op==='latest'){before=op==='more'?records.at(-1).id:'';$('content').scrollTop=0;return history()}
+ if(op==='private'){tab='记忆';filter='私密';other='';before='';bar();return history()}
+ if(op==='pair'||op==='filter'){
+  if(page==='person')filter='全部'
+  other=op==='pair'?v:'';before=''
+  if(page==='person'){tab=op==='pair'?'记忆':v;if(tab==='回放'){replayPos=0;replayMode='全部'}replayStop();if(tab==='控制')last++;else history();if(tab==='日程'||tab==='记忆')refresh(true)}else filter=v
+  $('content').scrollTop=0;bar();return render()
+ }
+ if(op==='replaymode'){if(page!=='person'||tab!=='回放')return;replayStop();replayMode=v;replayPos=0;return render()}
+ if(op==='replay'){
+ if(page!=='person'||tab!=='回放')return
+ const l=replayEvents();if(!l.length)return
+ if(v==='first'){replayStop();replayPos=0}
+ else if(v==='prev'){replayStop();replayPos=(replayPos-1+l.length)%l.length}
+ else if(v==='next'){replayStop();replayPos=(replayPos+1)%l.length}
+ else if(v==='play'){
+  if(replayTimer)replayStop()
+  else{
+   if(replayPos>=l.length-1)replayPos=0
+   replayTimer=setInterval(()=>{
+    if(page!=='person'||tab!=='回放'){replayStop();return}
+    const now=replayEvents()
+    if(!now.length||replayPos>=now.length-1){replayStop();render();return}
+    replayPos++;render()
+   },1400)
+  }
+ }
+ return render()
+ }
+ if(op==='sector'){plot=Number(v);town.focus(10,plot);return render()}
+ if(op==='tomb'){let sector=Math.floor(graves(w.people).findIndex(p=>p.id===id)/8);open('room',10);plot=Math.max(0,sector);town.focus(10,plot);return render()}
+ if(op==='watch'){
+  let p=w.people[+v]
+  if(p.inside!=null)return open('room',p.inside)
+  town.locate(p.id);return
+ }
+ if(op==='stop')return town.stop()
+ if(op==='rotate')return town.rotate()
+ if(op==='cinema'){town.cinema();return}
+ if(op==='mode'){b.textContent=town.mode()?'3D':'2D';return}
+ if(op==='follow')return town.locate(id)
+ if(op==='home')return town.home()
+ if(op==='labels')return town.toggle()
+ if(op==='plus'||op==='minus')return town.zoom(op==='plus'?1.2:1/1.2)
+ if(op==='oracle'&&/生命|寿命|能再?活/.test($('idea').value)&&/分钟|小时|天/.test($('idea').value)&&!confirm('明确的生命期限会让居民到期离世，可在到期前点恢复解除。继续传达吗？'))return
+ if(op==='outing'&&v==='fish'&&!w.people[id].bag.鱼竿&&!confirm('首次钓鱼会用居民的 35 元购买鱼竿和一包鱼饵。继续吗？'))return
+ if(op==='kill'&&!confirm('确定让'+w.people[id].name+'离世吗？可以复活，但历史记录会保留。'))return
+ if(op==='speed'&&w.speed)prevSpeed=w.speed
+ if(op==='birthday')toast('正在快进到下一个生日，可能要等一会儿…')
+ let value=op==='outing'?v:op==='newcomer'?$('newname').value.trim():op==='expand'?(v==='house'?+$('kindBuild').value:-1):op==='build'?+$('project').value:op==='temp'?+$('temp').value:op==='go'?+$('dest').value:['dream','oracle','goal','say'].includes(op)?$('idea').value:Number(v)
+ try{
+  let result=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,id:op==='expand'?+$('beneficiary').value:page==='person'?id:undefined,v:value,to:op==='outing'?Number($('graveId')?.value):op==='expand'?+$('origin').value:Number($('target')?.value)})})
+  if(!result.ok)return toast(op==='newcomer'?'姓名重复、有特殊字符或人口已满':op==='build'||op==='expand'?'余额不足、工地未完工或暂无可用土地':'操作未生效，请检查输入或居民位置')
+  if(page==='person'&&tab==='控制'||page==='god')toast('已生效')
+  await refresh(true)
+  if(page==='person'&&['oracle','dream','sleep','say','outing'].includes(op))town.locate(id)
+  if(op==='build'||op==='expand')open('room',w.plots.at(-1).id)
+  if(op==='newcomer'){open('person',w.people.at(-1).id);town.locate(id)}
+  if(page==='god'||page==='person'&&tab==='控制')render()
+ }catch{toast('操作失败，请检查连接')}
+})
+// 运行中以约 420ms 轮询避免与服务端 1000ms 步进产生拍频停顿，暂停时降回 1000ms。
+async function pollLoop(){
+ await refresh()
+ setTimeout(pollLoop,w?.speed?420:1000)
+}
+pollLoop()

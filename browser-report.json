@@ -1,0 +1,122 @@
+{
+  "date": "2026-12-25 12:03:21",
+  "browser": "Chrome 159.0.8154.108 (Playwright, headless)",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "data": "离线模拟：TOWN_OFFLINE 临时库 / TOWN_DEMO 内存；未使用正式存档或 AI",
+  "total_seconds": 134.22,
+  "cases": [
+    {
+      "name": "WebGL 断开回退 2D",
+      "ok": true,
+      "detail": {
+        "mode": "2D"
+      },
+      "seconds": 0.41
+    },
+    {
+      "name": "旋转 45° 后点选居民",
+      "ok": true,
+      "detail": {
+        "picked_after_rotation": true,
+        "heading": "居民档案 返回",
+        "name_in_profile": "周兰 · 20 岁 · 女"
+      },
+      "seconds": 5.63
+    },
+    {
+      "name": "老人祭拜已故居民",
+      "ok": true,
+      "detail": {
+        "elder": "余乐",
+        "target": "林夏",
+        "phase_seen": "idle",
+        "note": "初始存档的高龄老人没有登记在世亲属；以已故同镇居民走通送葬→安葬→祭拜全链路"
+      },
+      "seconds": 8.08
+    },
+    {
+      "name": "暴雨中止钓鱼收竿",
+      "ok": true,
+      "detail": {
+        "angler": "陈屿",
+        "weather": "暴雨"
+      },
+      "seconds": 3.09
+    },
+    {
+      "name": "读档不重结算",
+      "ok": false,
+      "detail": {
+        "exception": "TimeoutError: 等待状态超时"
+      },
+      "seconds": 99.13
+    },
+    {
+      "name": "满员设施 FIFO 排队",
+      "ok": true,
+      "detail": {
+        "seated": "陈屿",
+        "waiting": "苏木"
+      },
+      "seconds": 1.09
+    },
+    {
+      "name": "儿童成长（生日）",
+      "ok": true,
+      "detail": {
+        "child": "温言",
+        "age": "13→14"
+      },
+      "seconds": 3.56
+    },
+    {
+      "name": "正式存档与试玩隔离",
+      "ok": true,
+      "detail": {
+        "demo_demo42": true,
+        "normal_file": "临时 world.sqlite"
+      },
+      "seconds": 0.25
+    },
+    {
+      "name": "人生回放",
+      "ok": true,
+      "detail": {
+        "person": "钟南",
+        "loaded": "含人生大事过滤与上一幕/下一幕/播放"
+      },
+      "seconds": 4.38
+    },
+    {
+      "name": "电影观察模式",
+      "ok": true,
+      "detail": {
+        "target": 35,
+        "reason": "在街上散步",
+        "tracker": "🎬 正在拍摄 石榴 · 在街上散步 · 12秒后切镜　×"
+      },
+      "seconds": 3.05
+    },
+    {
+      "name": "自然神谕与多阶段反应",
+      "ok": true,
+      "detail": {
+        "cash_delta": 500,
+        "stage1": "咦？这分量不对——里面是钱？！",
+        "warn": "……等等，谁在说话？我刚刚还喘着气，怎么会突然说"
+      },
+      "seconds": 2.44
+    },
+    {
+      "name": "条件轮询与室内寻路视图",
+      "ok": false,
+      "detail": {
+        "exception": "JSONDecodeError: Expecting value: line 1 column 1 (char 0)"
+      },
+      "seconds": 2.4
+    }
+  ]
+}
