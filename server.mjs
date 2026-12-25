@@ -36,10 +36,12 @@ if(prev&&!w.agenda){
  for(const p of w.people)for(const e of past.all(p.id,p.id).reverse())remember(p,e)
 }
 let activity=0,skipping=false
-const askFn=(p,task,target,d)=>{
+const askFn=(p,task,target,d,priority=false)=>{
  if(skipping||!live||w.speed>5)return false
- if(!ai.available())return 'wait'
- void ai.ask(p,task,target,d).then(ok=>{
+ const isDivine=/^(回应神谕|感受托梦|梦醒回想)/.test(String(task||''))
+ const pri=priority||isDivine
+ if(!ai.available(pri))return 'wait'
+ void ai.ask(p,task,target,d,pri).then(ok=>{
   if(d&&!ok&&game.dialogue===d){game.stopTalk();save()}
  })
  return true

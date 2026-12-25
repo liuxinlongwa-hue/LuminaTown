@@ -504,16 +504,37 @@ export function engine(w,save,ask=()=>{},live=false){
    else if(/病|伤|骨折|倒下/.test(str))feel(p,'焦虑',30)
    else if(/别怕|放心|平安|加油|会好|祝福|好运/.test(str)){feel(p,'焦虑',-20);feel(p,'欣喜',20)}
   }
-  p.reaction={t:w.t,kind,text}
-  if(followUp)p.oracleBeat={at:w.t+(followUp.delay||2),kind,action:followUp.action,text:followUp.text,moodDelta:followUp.moodDelta||0,go:followUp.go}
-  else delete p.oracleBeat
-  log('神谕',p.name+' · '+kind+'「'+str+'」 · '+text,p)
-  think(p,text,kind)
-  // 保留路途、睡眠和正在执行的任务，空闲时才短暂停下来。
-  if(!sleeping(p)&&!p.path&&!p.duty&&!p.emergency&&!p.mourning&&!(p.hold>w.t)&&!(p.chat>w.t)&&!(p.privateUntil>w.t)){
-   p.action=action;p.due=w.t+Math.min(5,minutes||5)
+  const fxParts=[]
+  if(fx.bankrupt)fxParts.push(`存款瞬间清零（损失 ¥${Math.abs(actualCash)}）`)
+  else if(actualCash>0)fxParts.push(`口袋里凭空多出 ¥${actualCash}（当前总存款 ¥${Math.round(p.cash||0)}）`)
+  else if(actualCash<0)fxParts.push(`口袋里凭空少了 ¥${Math.abs(actualCash)}（剩余存款 ¥${Math.round(p.cash||0)}）`)
+  if(minutes)fxParts.push(`脑海里响起生命倒计时：仅剩 ${minutes>=1440?Math.round(minutes/1440)+'天':minutes>=60?Math.round(minutes/60)+'小时':minutes+'分钟'}`)
+  if(fx.faint)fxParts.push('突然两眼一黑晕倒在地')
+  else if(fx.heal)fxParts.push('浑身病痛瞬间痊愈、精力充沛')
+  else if(fx.ill)fxParts.push('突然感到身体发冷不适')
+  if(fx.jailHours)fxParts.push(`被天意直接收押进拾光监狱服刑 ${fx.jailHours} 小时`)
+  else if(fx.release)fxParts.push('突然重获自由走出监狱')
+  const effectSummary=fxParts.join('，')
+  p.reaction={t:w.t,kind,raw:str,effectSummary,text}
+  p.memory??=[]
+  p.memory.push({t:w.t,kind,msg:`收到${kind}「${str}」${effectSummary?'（'+effectSummary+'）':''}`})
+  // 真实 AI 模式下不秒弹写死模板，优先交由 DeepSeek 结合神谕原文与实际变化深度分析并自主决策行动（创业/买房/还贷/改命/去指定地点/发视频等）
+  const sentAi=ask(p,kind==='神谕'?'回应神谕':kind==='托梦'?'感受托梦':'梦醒回想',undefined,undefined,true)
+  if(sentAi===true){
+   delete p.oracleBeat
+   log('神谕',`✨ ${p.name} · ${kind}「${str}」${effectSummary?'（'+effectSummary+'）':''} · 正在深度消化与思考行动…`,p)
+   if(!sleeping(p)&&!p.path&&!p.duty&&!p.emergency&&!p.mourning&&!(p.hold>w.t)&&!(p.chat>w.t)&&!(p.privateUntil>w.t)){
+    p.action='停下脚步，若有所思';p.due=w.t+6
+   }
+  }else{
+   if(followUp)p.oracleBeat={at:w.t+(followUp.delay||2),kind,action:followUp.action,text:followUp.text,moodDelta:followUp.moodDelta||0,go:followUp.go}
+   else delete p.oracleBeat
+   log('神谕',p.name+' · '+kind+'「'+str+'」 · '+text,p)
+   think(p,text,kind)
+   if(!sleeping(p)&&!p.path&&!p.duty&&!p.emergency&&!p.mourning&&!(p.hold>w.t)&&!(p.chat>w.t)&&!(p.privateUntil>w.t)){
+    p.action=action;p.due=w.t+Math.min(5,minutes||5)
+   }
   }
-  ask(p,kind==='神谕'?'回应神谕':kind==='托梦'?'感受托梦':'梦醒回想')
  }
  function enterDream(p){
   p.dreamRecall=p.dream;delete p.dream

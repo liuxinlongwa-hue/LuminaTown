@@ -10,7 +10,7 @@ export function messages(p,w,history,task,target,dialogue){
  const recall=[...new Set([...relevant,...important.slice(-4).reverse()])].slice(0,4)
  const plans=w.agenda?.filter(a=>a.ids.includes(p.id)).sort((a,b)=>a.time-b.time).slice(0,4).map(a=>[stamp(a.time),buildings[a.place].name,a.action,w.people[a.ids.find(id=>id!==p.id)]?.name])
  const focus=p.aim&&{目标:p.aim.title,进展:progress(p,w.people,w.t),需要:p.aim.target,原因:p.aim.why}
- const divine=['回应神谕','感受托梦','梦醒回想'].includes(task)
+ const divine=/^(回应神谕|感受托梦|梦醒回想)/.test(String(task||''))
  const activeEmo=p.emotions?Object.entries(p.emotions).filter(([,v])=>v>=20).map(([k,v])=>k+v).join('、'):''
  const heardNews=(w.rumors||[]).filter(u=>u.knownBy.includes(p.id)).slice(0,2).map(u=>u.msg)
  const inPrison=!!(p.prison&&p.prison.until>w.t)
@@ -35,7 +35,7 @@ export function messages(p,w,history,task,target,dialogue){
  const workStyle=(p.values?.进取??50)<38||p.trait==='懒散'?'偏懒散爱摆烂（不爱干重活，穷时可能想蹭饭要钱甚至动歪脑筋）':(p.values?.进取??50)>=65?'勤快有野心（喜欢搞钱/创业做生意）':'踏实过日子（倾向找工作上班）'
  const financeStatus={人生轨迹:p.lifePath||'安稳平凡',勤懒习惯:workStyle,合租室友:p.roommate!=null&&w.people?.[p.roommate]?.name?w.people[p.roommate].name:undefined,财产被没收经历:p.confiscation?.text||undefined,世界异象探索度:(p.awakening||0)>=25?`极高（${p.awakening}%，你深感城里怪事频发，正在怀疑自己到底是不是真人、拾光城是不是虚拟世界、头顶有没有“上帝”在注视）`:undefined,当前求生策略:p.survivalPlan||undefined,已领政府救急补贴:`${p.reliefCount||0}/3次`,银行贷款:loanBal,案底记录:recordTxt,失信黑名单:(w.blacklist||[]).includes(p.id)?'是（禁止贷款/投流）':undefined,城内可拍低价空铺:inPrison?undefined:(closedCount||undefined)}
  const prisonTaskHint=inPrison?'【你在拾光监狱服刑中，失去人身自由且没有手机，严禁说自己在外面或刷短视频，也不要填 postVideo/go/invite/actionTool。请结合你的罪名与性格，真实表达狱中心境：如懊悔反思、盘算出狱后重新做人、思念家人，或心怀怨恨打算出狱报复/另作打算。】':''
- let now={季节:seasonOf(w.t).name,星期:weekdayOf(w.t).name,兴趣:p.hobby||p.interests,服刑状态:prisonInfo,自媒体近况:myMedia,生存与财务:financeStatus,特色消费与约会场所:featSpots||undefined,听说的近事:inPrison?undefined:(heardNews.length?heardNews:undefined),全网热议:showMediaCtx&&hotVideos.length?hotVideos:undefined,朋友转发:sharedVid,刚刷到的视频:watchedVid,刚才的感受:divine?p.reaction:undefined,情绪状态:activeEmo||undefined,孕期:p.pregnancy?(p.pregnancy.checked?'怀孕中（已产检，预产期'+stamp(p.pregnancy.dueAt)+'）':'怀孕中（待产检，预产期'+stamp(p.pregnancy.dueAt)+'）'):undefined,生命剩余分钟:p.deathAt==null?undefined:p.deathAt-w.t,价值取向:p.values,近期目标:focus,希望留存的生活费:reserve(p),相熟的朋友:circle(p,w.people,w.t).slice(0,4).map(x=>x.name),近期变化:p.changes?.[0]?.msg,待确认邀约:inPrison?undefined:(dialogue?.offer&&[stamp(dialogue.offer.time),buildings[dialogue.offer.place].name]),日程:inPrison?undefined:plans,长期记忆:recall.map(e=>stamp(e.t)+e.msg),时间:stamp(w.t),地点:inPrison?'拾光监狱（在押监舍）':buildings[p.inside??p.at].name,行动:p.action,年龄:p.age,职业:inPrison?'在押服刑人员（原：'+p.job+'）':p.job,技能:p.skills,学段:p.level,住所:inPrison?'拾光监狱':(p.home==null?'无固定住所':buildings[p.home].name),身体情况:p.ill,体力:p.energy,动机:p.reason,目标:p.goal,余额:p.cash,心情:p.mood,饱腹:p.food,天气:p.inside==null&&!inPrison?weather[w.weather]:undefined,感觉异常:p.odd,重要经历:p.key,近期:p.memory.slice(-5),交往对象:other,任务:divine?task+'。上面的经历仅作情境，结合性格补充一句新的内心感受 thought，不说话，不重复发放奖励或改变寿命，梦境不是事实。':(task+prisonTaskHint)}
+ let now={季节:seasonOf(w.t).name,星期:weekdayOf(w.t).name,兴趣:p.hobby||p.interests,服刑状态:prisonInfo,自媒体近况:myMedia,生存与财务:financeStatus,特色消费与约会场所:featSpots||undefined,听说的近事:inPrison?undefined:(heardNews.length?heardNews:undefined),全网热议:showMediaCtx&&hotVideos.length?hotVideos:undefined,朋友转发:sharedVid,刚刷到的视频:watchedVid,刚才的感受:divine?p.reaction:undefined,情绪状态:activeEmo||undefined,孕期:p.pregnancy?(p.pregnancy.checked?'怀孕中（已产检，预产期'+stamp(p.pregnancy.dueAt)+'）':'怀孕中（待产检，预产期'+stamp(p.pregnancy.dueAt)+'）'):undefined,生命剩余分钟:p.deathAt==null?undefined:p.deathAt-w.t,价值取向:p.values,近期目标:focus,希望留存的生活费:reserve(p),相熟的朋友:circle(p,w.people,w.t).slice(0,4).map(x=>x.name),近期变化:p.changes?.[0]?.msg,待确认邀约:inPrison?undefined:(dialogue?.offer&&[stamp(dialogue.offer.time),buildings[dialogue.offer.place].name]),日程:inPrison?undefined:plans,长期记忆:recall.map(e=>stamp(e.t)+e.msg),时间:stamp(w.t),地点:inPrison?'拾光监狱（在押监舍）':buildings[p.inside??p.at].name,行动:p.action,年龄:p.age,职业:inPrison?'在押服刑人员（原：'+p.job+'）':p.job,技能:p.skills,学段:p.level,住所:inPrison?'拾光监狱':(p.home==null?'无固定住所':buildings[p.home].name),身体情况:p.ill,体力:p.energy,动机:p.reason,目标:p.goal,余额:p.cash,心情:p.mood,饱腹:p.food,天气:p.inside==null&&!inPrison?weather[w.weather]:undefined,感觉异常:p.odd,重要经历:p.key,近期:p.memory.slice(-5),交往对象:other,任务:divine?`你刚刚经历了「${p.reaction?.kind||task}」——耳边/梦中清晰浮现：「${p.reaction?.raw||''}」${p.reaction?.effectSummary?'；紧接着你真切感受到现实发生了变化：'+p.reaction.effectSummary:''}。请完全结合你的性格、野心、现有存款（¥${Math.round(p.cash||0)}）和当下处境，深度思考这句指引或异象，写出真实的内心反应 thought，并自主决定是否立刻付诸行动：例如拿到大钱可调用 actionTool:{tool:"open_shop"} 创业开店、bank_repay 还贷、rent_home 租房、find_job 求职、see_doctor 看病，或用 go+activity 前往指引地点，或更新 strategy 人生计划，或震撼时附 postVideo 分享奇遇（不说话 speech，不重复发钱或改寿命）。`:(task+prisonTaskHint)}
  return [{role:'system',content:rules},{role:'user',content:p.prompt},...history,{role:'user',content:JSON.stringify(now)}]
 }
 export function cost(hit,miss,out){return (hit*.04+miss*2+out*8)/1e6}
@@ -53,16 +53,19 @@ export function brain(db,w,apply,token=process.env.DEEPSEEK_API_KEY,request=fetc
   w.aiConcurrency=maxConc
  }
  function setBudget(){}
- function available(){
+ function available(priority=false){
   if(!token||w.speed>5)return false
   const now=Date.now()
   if(retryAt>now)return false
   // 402/错误重试阶段仅放行 1 个探针请求，成功后立刻恢复满并发
   if(error&&inFlight>0)return false
+  if(priority)return inFlight<maxConc+2
   return inFlight<maxConc&&now-last>=Math.max(350,Math.round(1400/maxConc))
  }
- async function ask(p,task,target,dialogue){
-  if(!available())return
+ async function ask(p,task,target,dialogue,priority=false){
+  const isDivine=/^(回应神谕|感受托梦|梦醒回想)/.test(String(task||''))
+  const pri=priority||isDivine
+  if(!available(pri))return
   const old=JSON.parse(db.prepare('SELECT data FROM sessions WHERE id=?').get(p.id)?.data||'[]')
   let m=messages(p,w,old,task,target,dialogue)
   if(Buffer.byteLength(JSON.stringify(m))>36000){
@@ -71,11 +74,11 @@ export function brain(db,w,apply,token=process.env.DEEPSEEK_API_KEY,request=fetc
   }
   const max=cost(0,Buffer.byteLength(JSON.stringify(m))+2048,256)
   const current=generation
-  inFlight++;last=Date.now()
+  inFlight++;if(!pri)last=Date.now()
   const start=w.t,epoch=w.epoch,revision=p.revision,reaction=p.reaction,day=date()
   const reserve=db.prepare('INSERT INTO usage VALUES(?,?,0,0,0,?)').run(day,p.id,max)
   try{
-   let r=await request('https://api.deepseek.com/chat/completions',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({model:'deepseek-flash',messages:m,thinking:{type:'disabled'},response_format:{type:'json_object'},max_tokens:256})})
+   let r=await request('https://api.deepseek.com/chat/completions',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({model:'deepseek-flash',messages:m,thinking:{type:'disabled'},response_format:{type:'json_object'},max_tokens:300})})
    if(!r.ok){
     db.prepare('DELETE FROM usage WHERE rowid=?').run(reserve.lastInsertRowid)
     if(current!==generation)return false
@@ -90,7 +93,7 @@ export function brain(db,w,apply,token=process.env.DEEPSEEK_API_KEY,request=fetc
    let content=data.choices[0].message.content,obj=JSON.parse(content)
    if(!obj||typeof obj!=='object')throw Error()
    error='';retryAt=0
-   if(p.dead||(!dialogue&&reaction!==p.reaction)||epoch!==w.epoch||revision!==p.revision||w.t-start>Math.max(30,16*w.speed))return false
+   if(p.dead||epoch!==w.epoch||(!pri&&((!dialogue&&reaction!==p.reaction)||revision!==p.revision||w.t-start>Math.max(30,16*w.speed))))return false
    const accepted=apply(p,obj,target,task,dialogue)
    // 已离场或被打断的回复不能在下一次对话中变成既成事实。
    if(accepted!==false)db.prepare('INSERT OR REPLACE INTO sessions VALUES(?,?)').run(p.id,JSON.stringify([...m.slice(2),{role:'assistant',content}]))
