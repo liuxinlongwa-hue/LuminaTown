@@ -485,7 +485,7 @@ export function map(canvas,get,select){
  }
  function bounds(){
   let x=B.map(b=>b.x),y=B.map(b=>b.y)
-  return [Math.min(...x)-125,Math.max(...x)+125,Math.min(...y)-120,Math.max(...y)+120]
+  return [Math.min(...x,-700)-220,Math.max(...x,1900)+260,Math.min(...y,-420)-220,Math.max(...y,1300)+260]
  }
  function home(){
   cut=null;angle=0
@@ -636,37 +636,71 @@ export function map(canvas,get,select){
     pen.box(dx,dy-10,12,64,24,24,'#60876d')
     pen.box(dx,dy-10,25.2,68,28,2.4,'#3e5c48')
     for(const u of [-18,0,18])pen.box(dx+u,dy+10,4,13,12,8,u<0?'#568265':u>0?'#5f7f9e':'#b88848')
-    // 3D 拾光高铁站与铁轨（数据驱动多站点：每站独立站台与连线轨道）
+    // 3D 多站点轨道交通与双进出站口（进站口 / 出站口 / 闸机 / 到站指示灯）
     for(const rt of w.routes||[]){
      const stops=rt.stops||[]
      if(rt.kind==='hsr'){
       for(let i=1;i<stops.length;i++){
        const a=stops[i-1],b=stops[i]
-       pen.rod(a.x,a.y,0.4,b.x,b.y,0.4,3.2,'#6b7075')
-       pen.rod(a.x-4,a.y,0.8,b.x-4,b.y,0.8,0.8,'#aeb8be')
-       pen.rod(a.x+4,a.y,0.8,b.x+4,b.y,0.8,0.8,'#aeb8be')
+       pen.rod(a.x,a.y,0.4,b.x,b.y,0.4,3.6,'#6b7075')
+       pen.rod(a.x-4.5,a.y,0.8,b.x-4.5,b.y,0.8,0.85,'#aeb8be')
+       pen.rod(a.x+4.5,a.y,0.8,b.x+4.5,b.y,0.8,0.85,'#aeb8be')
       }
-      for(const st of stops){
-       pen.box(st.x+24,st.y,11,36,68,22,'#e5eaee')
-       pen.box(st.x+24,st.y,23,40,74,2.6,'#2c679c')
+      for(let si=0;si<stops.length;si++){
+       const st=stops[si],arrived=rt.stopIdx===si&&rt.dwell>0
+       // 主站房 + 站台黄色安全线
+       pen.box(st.x+26,st.y,11,36,74,22,'#e5eaee')
+       pen.box(st.x+26,st.y,23,42,80,2.8,'#2c679c')
+       pen.box(st.x+10,st.y,0.8,2.2,72,0.5,'#f2c94c')
+       // 独立「进站口」与「出站口」双雨棚 + 闸机门柱
+       pen.box(st.x+46,st.y-18,7,14,18,14,'#d9f0e4')
+       pen.box(st.x+46,st.y-18,14.8,18,22,2,'#2e8b5f')
+       pen.box(st.x+46,st.y+18,7,14,18,14,'#dbe9f7')
+       pen.box(st.x+46,st.y+18,14.8,18,22,2,'#2b649c')
+       // 到站指示灯（列车停靠时亮翠绿）
+       pen.rod(st.x+26,st.y-36,24,st.x+26,st.y-36,34,0.7,'#3c474a')
+       pen.ball(st.x+26,st.y-36,35,3.2,3.2,3.2,arrived?'#4aff80':'#ffbe4d')
       }
      }else if(rt.kind==='metro'){
-      for(const st of stops){
-       pen.box(st.x,st.y,7,20,14,14,'#d9ece5')
-       pen.box(st.x,st.y,14.8,24,18,2,'#2e8b6a')
-       pen.rod(st.x+12,st.y+8,0.2,st.x+12,st.y+8,20,0.8,'#2e8b6a')
-       pen.ball(st.x+12,st.y+8,21,3.2,3.2,3.2,'#34c78e')
+      // 地下环城线地面虚拟连接标记线
+      for(let i=1;i<stops.length;i++){
+       const a=stops[i-1],b=stops[i]
+       pen.rod(a.x,a.y,0.18,b.x,b.y,0.18,1.1,'#2e8b6a')
+      }
+      for(let si=0;si<stops.length;si++){
+       const st=stops[si],arrived=rt.stopIdx===si&&rt.dwell>0
+       // 进站口（西侧，绿色雨棚 + 护栏）
+       pen.box(st.x-15,st.y,5.5,14,12,11,'#d9ece5')
+       pen.box(st.x-15,st.y,11.8,18,16,1.8,'#2e8b6a')
+       pen.box(st.x-15,st.y+7,2.5,10,1.2,5,'#355c4c')
+       // 出站口（东侧，蓝色雨棚 + 护栏）
+       pen.box(st.x+15,st.y,5.5,14,12,11,'#dbe8f5')
+       pen.box(st.x+15,st.y,11.8,18,16,1.8,'#2b6296')
+       pen.box(st.x+15,st.y+7,2.5,10,1.2,5,'#2c4866')
+       // 中央闸机通道与站点状态指示灯柱
+       pen.box(st.x,st.y,1.6,16,8,3.2,'#9ba6a8')
+       pen.rod(st.x,st.y-9,0.2,st.x,st.y-9,22,0.8,'#2e8b6a')
+       pen.ball(st.x,st.y-9,23,3.2,3.2,3.2,arrived?'#4aff80':'#34c78e')
       }
      }else if(rt.kind==='air'){
       for(const st of stops){
-       pen.box(st.x,st.y,0.25,220,38,0.5,'#4e565c')
-       for(let i=-80;i<=80;i+=32)pen.box(st.x+i,st.y,0.55,18,2.2,0.2,'#f7f3df')
-       pen.box(st.x,st.y-42,14,92,34,28,'#dce6ec')
-       pen.box(st.x,st.y-42,29,96,38,2.4,'#4f6e82')
-       pen.box(st.x+52,st.y-42,28,16,16,56,'#cfdbe2')
-       pen.box(st.x+52,st.y-42,58,20,20,8,'#78adc9')
+       pen.box(st.x,st.y,0.25,240,40,0.5,'#4e565c')
+       for(let i=-90;i<=90;i+=30)pen.box(st.x+i,st.y,0.55,18,2.4,0.2,'#f7f3df')
+       pen.box(st.x,st.y-46,16,104,36,32,'#dce6ec')
+       pen.box(st.x,st.y-46,33,108,40,2.6,'#4f6e82')
+       pen.box(st.x+58,st.y-46,30,18,18,60,'#cfdbe2')
+       pen.box(st.x+58,st.y-46,62,22,22,9,'#78adc9')
+       // 机场航站楼进/出港双通道
+       pen.box(st.x-28,st.y-24,6,18,10,12,'#d9f0e4')
+       pen.box(st.x+28,st.y-24,6,18,10,12,'#dbe9f7')
       }
      }
+    }
+    // 未开垦新城规划地块（东岭新城 / 南湾新区）
+    for(const ds of w.districts||[]){
+     if(ds.developed)continue
+     for(const sx of [-110,110])pen.box(ds.x+sx,ds.y,2,2.5,140,4,'#d9a536')
+     for(const sy of [-70,70])pen.box(ds.x,ds.y+sy,2,220,2.5,4,'#d9a536')
     }
     // 精确检测道路线段距离，彻底禁止任何 3D 树木长在马路、人行道或十字路口里。
     const nearRoad=(tx,ty)=>{
@@ -1212,7 +1246,14 @@ export function map(canvas,get,select){
    card({x:east(1050),y:south(120)},-(depth?46:35)*scale,'垃圾站','','#3d664ae6')
    for(const rt of w.routes||[])for(const st of rt.stops||[]){
     const col=rt.kind==='air'?'#2d5c85e6':rt.kind==='hsr'?'#2c567ce6':'#236b52e6'
-    card(st,-(depth?44:34)*scale,st.name+(st.waiting?' · '+st.waiting+'人':''),'',col)
+    card(st,-(depth?46:34)*scale,st.name+(st.waiting?' · '+st.waiting+'人':''),'',col)
+    if(scale>1.25&&rt.kind!=='air'){
+     card({x:st.x+(rt.kind==='hsr'?46:-15),y:st.y+(rt.kind==='hsr'?-18:0)},-(depth?28:22)*scale,'进站口','','#2e8b5fe6')
+     card({x:st.x+(rt.kind==='hsr'?46:15),y:st.y+(rt.kind==='hsr'?18:0)},-(depth?28:22)*scale,'出站口','','#2b6296e6')
+    }
+   }
+   for(const ds of w.districts||[])if(!ds.developed){
+    card(ds,-(depth?34:24)*scale,ds.name+' · 未开垦','','#a87b23e6')
    }
   }
 

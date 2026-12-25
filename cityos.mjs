@@ -160,12 +160,15 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
     }
   }
 
-  // 4) 每日城市需求分析 → 政府招标 → 有头脑/富有的 NPC 竞标拿地
-  function dailyTender() {
+  // 4) 每日城市需求分析（支持 DeepSeek 智囊自由策划）→ 政府招标 → NPC 竞标拿地
+  function dailyTender(aiProposal = null) {
     const existingNames = new Set((w.plots || []).map(x => String(x.name || '')));
     const missing = TRADES.filter(tr => !existingNames.has(tr.title) && !w.tenders.some(td => td.title === tr.title && td.status === '招标中'));
-    if (!missing.length) return;
-    const picked = pick(missing);
+    const fallback = missing.length ? pick(missing) : pick(TRADES);
+    const picked = aiProposal && aiProposal.title
+      ? { key: 'ai', title: String(aiProposal.title).slice(0, 14), kind: aiProposal.kind === 5 ? 5 : aiProposal.kind === 4 ? 4 : 3, need: { 木材: 2, 混凝土: 3, 玻璃: 2, 灯具: 2 }, price: 380, next: String(aiProposal.next || '配套商业服务').slice(0, 14) }
+      : fallback;
+    w.lastAnalysis = { t: w.t, source: aiProposal ? 'AI 智囊' : '本地分析', summary: `人口 ${P.filter(x => !x.dead).length} · 待业 ${P.filter(x => !x.dead && x.job === '待业').length} · 推荐建设「${picked.title}」` };
     const tender = {
       id: (w.tenders[0]?.id || 0) + 1,
       title: picked.title,

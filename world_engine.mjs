@@ -13,35 +13,39 @@ const DEFAULT_ROUTES = () => [
   {
     id: 'hsr-1',
     kind: 'hsr',
-    name: '京拾高铁 G202',
+    name: '京拾跨城高铁 G202',
     color: '#2c679c',
-    speed: 0.012,
+    speed: 0.014,
     pos: 0,
     dir: 1,
     dwell: 0,
     stopIdx: 0,
     stops: [
-      { id: 'hsr-south', name: '拾光南站', x: east(540), y: south(980), waiting: 3 },
-      { id: 'hsr-mid', name: '中心换乘站', x: east(540), y: south(520), waiting: 2 },
-      { id: 'hsr-north', name: '北郊物流站', x: east(540), y: south(80), waiting: 1 },
+      { id: 'hsr-south', name: '拾光南站', x: east(520), y: south(1060), waiting: 3 },
+      { id: 'hsr-mid', name: '中心换乘站', x: east(520), y: south(560), waiting: 2 },
+      { id: 'hsr-north', name: '北郊物流站', x: east(680), y: south(40), waiting: 2 },
+      { id: 'hsr-east', name: '东岭新城站', x: east(1560), y: south(120), waiting: 1 },
+      { id: 'hsr-bay', name: '南湾新区站', x: east(1520), y: south(1040), waiting: 1 },
     ],
   },
   {
     id: 'metro-1',
     kind: 'metro',
-    name: '地铁 1 号线',
+    name: '地铁 1 号环城线',
     color: '#2e8b6a',
-    speed: 0.02,
+    speed: 0.022,
     pos: 0,
     dir: 1,
     dwell: 0,
     stopIdx: 0,
     stops: [
-      { id: 'm-plaza', name: '中央广场站', x: east(450), y: south(460), waiting: 2 },
-      { id: 'm-guihua', name: '桂花小区站', x: east(110), y: south(280), waiting: 3 },
-      { id: 'm-hosp', name: '医院站', x: east(350), y: south(160), waiting: 1 },
-      { id: 'm-tech', name: '科技园站', x: east(840), y: south(260), waiting: 2 },
-      { id: 'm-hsr', name: '高铁枢纽站', x: east(590), y: south(950), waiting: 2 },
+      { id: 'm-guihua', name: '桂花小区站', x: east(60), y: south(280), waiting: 3 },
+      { id: 'm-hosp', name: '医院站', x: east(340), y: south(110), waiting: 2 },
+      { id: 'm-plaza', name: '中央广场站', x: east(450), y: south(450), waiting: 4 },
+      { id: 'm-tech', name: '科技园站', x: east(920), y: south(240), waiting: 2 },
+      { id: 'm-east', name: '东岭新城站', x: east(1420), y: south(280), waiting: 1 },
+      { id: 'm-south', name: '南湾站', x: east(1180), y: south(860), waiting: 2 },
+      { id: 'm-hsr', name: '高铁枢纽站', x: east(580), y: south(1010), waiting: 3 },
     ],
   },
   {
@@ -49,21 +53,28 @@ const DEFAULT_ROUTES = () => [
     kind: 'air',
     name: 'SG101 跨城航线',
     color: '#3b73a5',
-    speed: 0.016,
+    speed: 0.015,
     pos: 0,
     dir: 1,
     dwell: 0,
     stopIdx: 0,
     stops: [
-      { id: 'ap-nw', name: '拾光主机场', x: east(-260), y: south(-140), waiting: 4 },
-      { id: 'ap-se', name: '南湖通用机场', x: east(1280), y: south(820), waiting: 2 },
+      { id: 'ap-nw', name: '拾光主机场', x: east(-420), y: south(-220), waiting: 4 },
+      { id: 'ap-se', name: '南湖通用机场', x: east(1320), y: south(960), waiting: 2 },
+      { id: 'ap-ne', name: '东岭国际机场', x: east(1680), y: south(-180), waiting: 3 },
     ],
   },
+];
+
+const DEFAULT_DISTRICTS = () => [
+  { id: 'east-new', name: '东岭新城', x: east(1480), y: south(220), developed: false, progress: 0, desc: '未开垦空地 · 可招标开发商业与住宅' },
+  { id: 'bay-new', name: '南湾新区', x: east(1360), y: south(980), developed: false, progress: 0, desc: '未开垦滨水区 · 预留物流与文旅用地' },
 ];
 
 export function ensureWorldEngine(w) {
   w.ecs ??= { nextId: 1, entities: {} };
   if (!Array.isArray(w.routes) || !w.routes.length) w.routes = DEFAULT_ROUTES();
+  if (!Array.isArray(w.districts) || !w.districts.length) w.districts = DEFAULT_DISTRICTS();
   return w;
 }
 
