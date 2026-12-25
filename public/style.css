@@ -41,21 +41,22 @@ body.drawer-open aside{transform:translateX(0);pointer-events:auto}
 @media(max-width:450px){#zoom button{width:25px}#zoom b{width:32px}#god{bottom:55px}}
 
 #town.overlay{background:transparent}
-#pov{position:absolute;left:calc((100% - var(--drawer-offset)) / 2);bottom:24px;transform:translateX(-50%);width:min(520px,calc(100% - var(--drawer-offset) - 36px));background:rgba(255,250,240,.94);backdrop-filter:blur(10px);border:2px solid #59543740;border-radius:18px;padding:14px 16px;box-shadow:0 10px 28px rgba(24,42,32,.28);z-index:4;color:#2f4134;transition:left .28s cubic-bezier(.22,.8,.28,1)}
+#pov{position:absolute;left:92px;top:14px;width:min(320px,calc(100% - var(--drawer-offset) - 116px));max-height:calc(100% - 110px);overflow-y:auto;background:rgba(255,250,240,.88);backdrop-filter:blur(10px);border:1.5px solid #59543738;border-radius:16px;padding:10px 12px;box-shadow:0 8px 24px rgba(24,42,32,.22);z-index:4;color:#2f4134;transition:width .28s cubic-bezier(.22,.8,.28,1)}
 #pov[hidden]{display:none}
-#pov.sleeping{background:rgba(28,36,64,.9);color:#eef2ff;border-color:#7486c255}
-#pov .pov-head{display:flex;align-items:center;gap:10px;margin-bottom:8px}
-#pov .pov-head b{font-size:16px}
-#pov .pov-head small{color:inherit;opacity:.75}
-#pov .pov-exit{margin-left:auto;background:#326147;color:#fffaf0;padding:6px 12px;border-radius:20px;font-size:12px}
+#pov.sleeping{background:rgba(28,36,64,.88);color:#eef2ff;border-color:#7486c255}
+#pov .pov-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+#pov .pov-head b{font-size:15px}
+#pov .pov-head small{color:inherit;opacity:.75;font-size:11px}
+#pov .pov-exit{margin-left:auto;background:#326147;color:#fffaf0;padding:5px 10px;border-radius:18px;font-size:11px;white-space:nowrap}
 #pov.sleeping .pov-exit{background:#5264a3}
-#pov .pov-thought{font-style:italic;background:rgba(116,138,98,.13);border-left:3px solid #4d805b;padding:7px 10px;border-radius:8px;margin:7px 0;line-height:1.55;font-size:13px}
+#pov .pov-thought{font-style:italic;background:rgba(116,138,98,.13);border-left:3px solid #4d805b;padding:6px 9px;border-radius:8px;margin:5px 0;line-height:1.45;font-size:12px}
 #pov.sleeping .pov-thought{background:rgba(148,166,230,.18);border-left-color:#9bb0f5}
-#pov .pov-line{font-size:13px;margin:4px 0;line-height:1.5}
-#pov .pov-meters{display:flex;gap:8px;margin:8px 0;font-size:11px}
+#pov .pov-line{font-size:12px;margin:3px 0;line-height:1.45}
+#pov .pov-meters{display:flex;gap:6px;margin:6px 0;font-size:11px}
 #pov .pov-meters span{flex:1}
-#pov .pov-meters meter{height:7px}
-#pov .pov-feed{border-top:1px dashed rgba(110,120,100,.32);margin-top:8px;padding-top:6px;font-size:12px;line-height:1.55;opacity:.9}
+#pov .pov-meters meter{height:6px}
+#pov .pov-feed{border-top:1px dashed rgba(110,120,100,.32);margin-top:6px;padding-top:5px;font-size:11.5px;line-height:1.45;opacity:.9}
+@media(max-width:600px){#pov{left:12px;right:12px;top:10px;width:auto}}
 .pov-vignette{pointer-events:none;position:absolute;inset:0;box-shadow:inset 0 0 110px rgba(18,32,26,.42);transition:opacity .45s;opacity:0;z-index:2}
 .pov-vignette.on{opacity:1}
 .pov-vignette.sleep{box-shadow:inset 0 0 140px rgba(12,18,48,.78)}
