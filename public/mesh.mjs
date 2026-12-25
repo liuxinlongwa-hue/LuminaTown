@@ -27,7 +27,7 @@ void main() {
   gl_Position = uPersp > 0.99 ? persp : uPersp < 0.01 ? ortho : mix(ortho, persp / max(fwd, 12.0), uPersp);
   vFog = uPersp * clamp((fwd - 220.0) / 860.0, 0.0, 0.82);
   vColor = aColor;
-  vUV = (aPosition.xy + vec2(1090., 975.)) / vec2(3360., 2860.);
+  vUV = (aPosition.xy + vec2(3200., 2200.)) / vec2(7800., 5600.);
 }`;
 const FS = `#version 300 es
 precision highp float;
@@ -190,7 +190,7 @@ export function renderer(canvas) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, ground);
       gl.generateMipmap(gl.TEXTURE_2D);
       reset();
-      face([-1090, -975, 0], [2270, -975, 0], [2270, 1885, 0], 0xffffff, [-1090, 1885, 0]);
+      face([-3200, -2200, 0], [4600, -2200, 0], [4600, 3400, 0], 0xffffff, [-3200, 3400, 0]);
       upload(floor, false);
       reset();
       build(pen);

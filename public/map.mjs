@@ -369,21 +369,24 @@ export function sprite(ctx,p,x,y,z=1,walk=0){
 let depth=true
 function ground(plots,night){
  seed=78
- let canvas=document.createElement('canvas');canvas.width=3360;canvas.height=2860;c=canvas.getContext('2d');c.translate(1090,975)
- r(-1090,-975,3360,2860,depth?'#a7be79':'#a1cd69')
- for(let i=0;i<17500;i++){
-  let x=random(3360)-1090,y=random(2860)-975
-  r(x,y,2+random(6),2,i%2?'#91bf5b':'#b5d976')
-  if(i%7===0){r(x,y,2,3,'#6ca44d');r(x+3,y-2,2,4,'#7eae4b');r(x,y-2,3,3,i%3?'#fff2b5':'#fc9777')}
+ // 2× 超大规划地图：使用 4096×2940 纹理覆盖 (-3200,-2200) → (4600,3400) 世界范围（兼容所有 GPU）
+ const GX=-3200,GY=-2200,GW=7800,GH=5600
+ let canvas=document.createElement('canvas');canvas.width=3900;canvas.height=2800;c=canvas.getContext('2d')
+ c.scale(0.5,0.5);c.translate(-GX,-GY)
+ r(GX,GY,GW,GH,depth?'#a7be79':'#a1cd69')
+ for(let i=0;i<18000;i++){
+  let x=GX+random(GW),y=GY+random(GH)
+  r(x,y,4+random(10),4,i%2?'#91bf5b':'#b5d976')
+  if(i%8===0){r(x,y,4,5,'#6ca44d');r(x+5,y-3,4,6,'#7eae4b');r(x,y-3,5,5,i%3?'#fff2b5':'#fc9777')}
  }
- for(let y=-975;y<1885;y+=5){
-  let l=-897+Math.round(74*Math.sin(y/124)+40*Math.sin(y/45)),u=2070+Math.round(70*Math.cos(y/103)+23*Math.sin(y/42))
-  for(let [inset,col] of [[0,'#eed48f'],[9,'#6bd3cd'],[18,'#4db9cc']]){
-   r(-1090,y,1090+l-inset,5,col);r(u+inset,y,2270-u-inset,5,col)
+ for(let y=GY;y<GY+GH;y+=10){
+  let l=east(-120)+Math.round(74*Math.sin(y/180)),u=east(1260)+Math.round(70*Math.cos(y/160))
+  for(let [inset,col] of [[0,'#eed48f'],[12,'#6bd3cd'],[24,'#4db9cc']]){
+   r(GX,y,Math.max(0,l-GX-inset),10,col);r(u+inset,y,Math.max(0,GX+GW-u-inset),10,col)
   }
-  let x=740+Math.round(9*Math.sin(y/60)+4*Math.sin(y/19))
-  r(x-40,y,82,5,'#749e52');r(x-37,y,76,5,'#ecca82');r(x-34,y,70,5,'#66d5cc');r(x-30,y,62,5,'#4abace')
-  r(x-27+random(45),y,random(12)+2,2,'#99e4dc')
+  let x=740+Math.round(11*Math.sin(y/90)+5*Math.sin(y/32))
+  r(x-46,y,94,10,'#749e52');r(x-42,y,86,10,'#ecca82');r(x-38,y,78,10,'#66d5cc');r(x-33,y,68,10,'#4abace')
+  r(x-28+random(45),y,random(12)+3,4,'#99e4dc')
  }
  for(let x=-810;x<2010;x+=22)for(let y=-750;y<1670;y+=23){
   let tx=x+random(21),ty=y+random(19)
@@ -485,7 +488,7 @@ export function map(canvas,get,select){
  }
  function bounds(){
   let x=B.map(b=>b.x),y=B.map(b=>b.y)
-  return [Math.min(...x,-700)-220,Math.max(...x,1900)+260,Math.min(...y,-420)-220,Math.max(...y,1300)+260]
+  return [Math.min(...x,-2200)-420,Math.max(...x,3200)+420,Math.min(...y,-1400)-420,Math.max(...y,2600)+420]
  }
  function home(){
   cut=null;angle=0
@@ -722,7 +725,7 @@ export function map(canvas,get,select){
     }
     let ts=131
     const tr=n=>{ts=(ts*16807)%2147483647;return Math.floor(ts/2147483647*n)}
-    for(let x=-740;x<1900;x+=88)for(let y=-660;y<1560;y+=88){
+    for(let x=-2200;x<3400;x+=130)for(let y=-1400;y<2600;y+=130){
      const tx=x+tr(50)-25,ty=y+tr(50)-25
      if(Math.abs(tx-740)<62||nearRoad(tx,ty)||B.some(b=>Math.abs(tx-b.x)<72&&ty>b.y-58&&ty<b.road.y+42))continue
      if(tr(4)===0)continue
@@ -1137,7 +1140,7 @@ export function map(canvas,get,select){
    })
    if([2,3,4].includes(w.weather))for(let i=0;i<165;i++)r(i*413%W,(clock*(w.weather===4?.04:.25)+i*87)%H,2,w.weather===4?3:10,'#ffffffbc')
   }else{
-  c.save();c.translate(ox,oy);c.scale(scale,scale);c.drawImage(bg,-1090,-975)
+  c.save();c.translate(ox,oy);c.scale(scale,scale);c.drawImage(bg,-3200,-2200,7800,5600)
   if(ox>249*scale||oy>249*scale||W>ox+1349*scale||H>oy+949*scale){
    c.globalCompositeOperation='destination-over'
    r(-2200,-2200,4400,4400,'#95c463');c.globalCompositeOperation='source-over'
@@ -1153,7 +1156,7 @@ export function map(canvas,get,select){
    r(x-2,y-23,6,5,green?'#653d35':'#ff5842');r(x-2,y-15,6,5,green?'#66f86c':'#416046')
    c.restore()
   }
-  if(night||w.weather)r(-1090,-975,3360,2860,night?'#17205799':w.weather===5?'#a9b9b858':w.weather===6?'#ff8a2426':'#344c752e')
+  if(night||w.weather)r(-3200,-2200,7800,5600,night?'#17205799':w.weather===5?'#a9b9b858':w.weather===6?'#ff8a2426':'#344c752e')
 
   for(let {p,x,y} of stones){
    c.save();c.translate(x,y)

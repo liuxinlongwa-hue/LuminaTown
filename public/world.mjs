@@ -106,8 +106,8 @@ street([1045,377],[1190,350,53,55],[1212,494,54,53])
 buildings[2].name='拾光小学'
 ;['溪畔初中','青禾高中','松风大学','镇政务厅','监察局'].forEach((name,i)=>buildings[50+i].name=name)
 // 保留河道中心，扩大街区间距，并给支路留出建设用地。
-export const east=x=>Math.round(740+(x-740)*1.36)
-export const south=y=>Math.round(430+(y-430)*1.36)
+export const east=x=>Math.round(740+(x-740)*2.72)
+export const south=y=>Math.round(430+(y-430)*2.72)
 const baseNodes=[...nodes.values()]
 nodes.clear()
 for(let n of baseNodes){
