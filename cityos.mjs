@@ -283,6 +283,7 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
         }
         // 政府检测持续瓶颈且国库充足 → 自动拨款升级宽带 +20M！
         const nextCost = 100 + Math.floor(w.network.bandwidth / 20) * 50;
+        const S = w.shops || [];
         if (w.network.bottleneckHits >= 3 && S[53] && S[53].cash >= nextCost + 60) {
           const oldBw = w.network.bandwidth;
           S[53].cash -= nextCost;

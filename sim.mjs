@@ -297,7 +297,6 @@ export function engine(w,save,ask=()=>{},live=false){
  const videos=videoSystem(w,log,{go,city,schedule})
  ensureLifeState(w)
  const life=lifeEvents(w,log,{go,die,call120:road.call120,dispatch120:road.dispatch120})
- const soc=societySystem(w,log,{go,relation,sendToPrison})
  // 初始化道德值与坏人倾向（确保 150 人里有天生偏执/贪婪的少数派，也有受挫黑化的可能）
  w.wanted??=[];w.coldCases??=[];w.listings??=[];w.insurancePool??=800
  if(!P.some(x=>x.moral!=null)){
@@ -342,6 +341,7 @@ export function engine(w,save,ask=()=>{},live=false){
   for(const wt of w.wanted||[])if(wt.id===offender.id&&wt.active)wt.active=false
   log('法治',`⚖ 拾光人民法院${judge?'法官 '+judge.name+' ':''}公开宣判：${offender.name} 犯「${crime}」，判处拾光监狱服刑 ${Math.round(hours/24)||1} 天（${hours} 小时）${paid?'，并处罚金 ¥'+paid+' 入国库':''}！`,offender,judge,53)
  }
+ const soc=societySystem(w,log,{go,relation,sendToPrison:sentenceToPrison})
  for(const p of P)if(p.remoteCity)delete p.remoteCity
   function addRumor(kind,msg,subject,deltaTrust=0){
    const list=w.rumors??=[]
