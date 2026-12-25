@@ -103,8 +103,9 @@ function archive(){return list(records)+(records.length===80?btn('更早记录',
 function extra(p){
  const pets=w.animals.filter(a=>a.owner===p.id)
  const props=Object.keys(w.owners).filter(i=>w.owners[i]===p.id)
+ const estAssets=p.cash+props.length*450+(w.shops||[]).filter(s=>s.boss===p.id).reduce((sum,s)=>sum+(s.cash||0),0)
  const skills=Object.entries(p.skills||{}).sort((a,b)=>b[1]-a[1]).map(([k,v])=>k+' '+v).join(' · ')
- return `<div class="box">${p.home==null?'暂无固定住所':(w.owners[p.home]===p.id?'自住':'同住 / 租住')+' · '+B[p.home].name}${p.arrears?' · 欠租 '+p.arrears+' 天':''}
+ return `<div class="box">${p.home==null?'暂无固定住所':(w.owners[p.home]===p.id?'自住':'同住 / 租住')+' · '+B[p.home].name}${p.arrears?' · 欠租 '+p.arrears+' 天':''}<br>资产估值 · ¥${estAssets}（含现金、房产与名下店铺）
  ${p.ill?'<br>健康状况 · '+esc(p.ill):''}
  ${p.chat>w.t&&w.people[p.chatWith]?.chatWith===p.id?'<br>正停步与 '+w.people[p.chatWith].name+' 交谈':''}
  ${pets.length?'<br>宠物 · '+pets.map(a=>a.type+'「'+a.name+'」').join('、'):''}

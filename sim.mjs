@@ -657,6 +657,9 @@ function leisure(p,m){
   }
   if(p.bag.鲜鱼&&S[3].cash>=12)options.push({id:3,type:'sell',score:25})
   offer(7,'在公园慢走','想出门透透气','自然',2)
+  if(p.age>=18&&m>=480&&m<1050&&(p.cash<140||p.aim?.kind==='save'))offer(43,'在森林伐木','想砍些木材卖柴火贴补家用','自然',2.2)
+  if(p.age>=18&&m>=600&&m<1200&&p.bag.木材>0)offer(6,'送木材去工坊','把砍来的木材卖给工坊','经营',8)
+  if(p.age>=18&&m>=1050&&m<1260&&(p.cash<120||p.values.进取>60))offer(11,'摆摊卖小吃','趁晚上市集赚点外快','经营',1.8)
   offer(43,'在森林观鸟','想去林子里听鸟鸣','自然',m<1040?2.5:0)
   offer(11,'在广场拉琴','想给过路的人演奏','音乐',2.5)
   if(p.age>=18&&m<660)offer(7,'在公园打太极','想舒活筋骨，静一静心','运动',1.4)
@@ -729,6 +732,20 @@ function leisure(p,m){
    if(pet){pet.store=false;pet.owner=p.id;pet.at=49;p.cash-=50;S[49].cash+=50;log('宠物',p.name+' 花50元领养了'+pet.type+'「'+pet.name+'」',p)}
   }
   let shop=S[o.id]
+  if(o.action==='在森林伐木'){
+   add(p.bag,'木材',1);p.energy=clamp(p.energy-10);p.action='在森林伐木';p.due=w.t+28+rand(12)
+   log('生产',p.name+' 在森林砍伐并整理了 1 捆木材。',p,null,43);return
+  }
+  if(o.action==='送木材去工坊'&&p.bag.木材>0){
+   const n=p.bag.木材,price=Math.min(S[6].cash,n*14)
+   if(price>0){p.bag.木材=0;S[6].stock.木材=(S[6].stock.木材||0)+n;S[6].cash-=price;p.cash+=price;log('交易',p.name+' 向工坊出售 '+n+' 捆木材，收入 '+price+' 元。',p,null,6)}
+   p.action='在工坊交货';p.due=w.t+10;return
+  }
+  if(o.action==='摆摊卖小吃'){
+   const earned=p.cash>2?6+rand(12):10+rand(10)
+   p.cash+=earned;p.mood=clamp(p.mood+4);p.action='摆摊卖小吃';p.due=w.t+45+rand(20)
+   log('交易',p.name+' 在广场摆摊卖小吃，收入 '+earned+' 元。',p,null,11);return
+  }
   if(o.id===3){
    if(!shop.stock.便当)return
    shop.stock.便当--;p.food=clamp(p.food+35)
@@ -1033,6 +1050,24 @@ function leisure(p,m){
     let n=Math.min(35,Math.floor(S[0].cash/wholesale));add(S[0].stock,a,n);S[0].cash-=n*wholesale
    }
    log('日常','新的一天开始了，超市按库存补货。')
+   // 简单自由劳动力市场：盈利店主招工，亏空店主裁员
+   for(let sid=0;sid<S.length;sid++){
+    const shop=S[sid],boss=shop?.boss!=null?P[shop.boss]:null
+    if(!boss||boss.dead||sid===0||sid===1||sid===2||sid===9||sid===53||sid===54)continue
+    const staff=P.filter(x=>!x.dead&&x.id!==boss.id&&x.site===sid)
+    if(shop.cash<25&&staff.length>0){
+     const victim=staff[0]
+     victim.site=11;victim.job='待业';feel(victim,'焦虑',25)
+     relation(victim,boss).trust=clamp(relation(victim,boss).trust-15)
+     log('招工',boss.name+' 因经营资金紧张，解雇了 '+victim.name+'。',boss,victim,sid)
+    }else if(shop.cash>420&&staff.length<2){
+     const candidate=P.find(x=>!x.dead&&x.age>=18&&x.age<60&&x.job==='待业'&&x.id!==boss.id)
+     if(candidate){
+      candidate.site=sid;candidate.job='店员';feel(candidate,'欣喜',28)
+      log('招工',boss.name+' 雇佣了 '+candidate.name+' 到'+B[sid].name+'工作。',boss,candidate,sid)
+     }
+    }
+   }
    for(const p of P)if(!p.dead)p.hygiene=Math.max(0,(p.hygiene??100)-20)
   }
   for(let p of P){

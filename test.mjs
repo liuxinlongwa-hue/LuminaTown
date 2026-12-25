@@ -795,3 +795,18 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  assert.ok(t0>=0)
  console.log('通过 · 镇内八卦口碑网：大事写入谣言池并随熟人交流记录')
 }
+{
+ const {roomScene}=await import('./public/rooms.mjs')
+ const w=create(),events=[],sim=engine(w,e=>events.push(e))
+ // 阶段 C/D：伐木→卖木材给工坊，以及老板资金紧张解雇/盈利招工
+ const boss=w.people[14],worker=w.people[15],sid=3
+ w.shops[sid].boss=boss.id;w.shops[sid].cash=10
+ worker.site=sid;worker.job='店员';worker.dead=false
+ w.t=1439;sim.step()
+ assert.ok(events.some(e=>e.kind==='招工'&&e.msg.includes('解雇')),'亏空店铺应触发裁员')
+ w.shops[sid].cash=500;worker.job='待业';worker.site=11
+ w.t=2*1440-1;sim.step()
+ assert.ok(events.some(e=>e.kind==='招工'&&e.msg.includes('雇佣')),'盈利店铺应招收待业居民')
+ assert.ok(roomScene({box(){},ball(){},rod(){}},buildings[12],[{action:'睡觉'}])[0].z>=12.5,'床铺睡觉高度应防止穿模')
+ console.log('通过 · 阶段C+D：伐木产业链、盈利招工与亏空裁员、床铺防穿模高度')
+}

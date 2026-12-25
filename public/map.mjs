@@ -45,6 +45,7 @@ export function actionPose(action,p,world){
  if(s.includes('讲笑话'))return 'laugh'
  if(s.includes('欢呼'))return 'cheer'
  if(s.includes('大扫除'))return 'sweep'
+ if(s.includes('伐木')||s.includes('砍'))return 'chop'
  if(s.includes('拖地'))return 'mop'
  if(s.includes('织毛衣'))return 'knit'
  if(s.includes('缝补'))return 'sew'
@@ -808,7 +809,14 @@ export function map(canvas,get,select){
      // 靠右行驶：按行驶方向偏移到左右双向车道，避免对向车辆重叠穿插。
      const yaw=a.yaw??(obj.vertical?Math.PI/2:0),lane=7.5
      const lx=a.x-Math.sin(yaw)*lane,ly=a.y+Math.cos(yaw)*lane
-     if(visible({x:lx,y:ly}))car(pen,lx,ly,yaw,type,obj.color??0,sec)
+     if(visible({x:lx,y:ly})){
+      car(pen,lx,ly,yaw,type,obj.color??0,sec)
+      // 第 0、1 辆日常车改为载货小货车外观，体现农场↔工坊↔超市的物流运输。
+      if(type==='auto'&&i<2){
+       const cYaw=Math.cos(yaw),sYaw=Math.sin(yaw)
+       pen.box(lx-cYaw*7,ly-sYaw*7,8.5,12,11,6.5,'#b88b55',yaw)
+      }
+     }
     }
     for(let pet of w.animals){
      let master=w.people[pet.owner]
@@ -842,6 +850,14 @@ export function map(canvas,get,select){
       // 刚换姿势的 0.44 秒内，从上一姿势的地面状态缓到新姿势，落座/起身/收竿不再瞬移。
       const blend=a.prevPose?Math.min(1,(sec-a.since)/.44):1
       actor(pen,outfit(p,w.t,w.weather),a.x,y,yaw,pose,time,w.weather,0,a.prevPose??pose,a.prevT??time,blend)
+     }
+     // 摆摊居民身旁实时生成 3D 流动小摊（遮阳伞 + 木桌 + 商品）
+     if(p.action&&p.action.includes('摆摊')&&p.inside==null){
+      pen.box(a.x+14,y+2,4.5,14,9,9,'#9f6a3c')
+      pen.rod(a.x+14,y+2,0.5,a.x+14,y+2,22,0.7,'#6e492e')
+      pen.ball(a.x+14,y+2,22,11,9,2.8,p.id%2?'#d95c41':'#4c8f6e')
+      pen.box(a.x+12,y+2,9.8,4,3,1.6,'#f7d06b')
+      pen.box(a.x+17,y+2,9.8,4,3,1.6,'#e36c4f')
      }
      a.shownT=time
     }
