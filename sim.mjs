@@ -1073,9 +1073,9 @@ function leisure(p,m){
   if(p.age>=16&&m>=540&&m<=1260)offer(45,'在咖啡馆喝手冲','想找个安静角落喝杯咖啡','美食',6.5,12)
   if(p.age>=16&&!tired&&p.health>60)offer(46,'在健身房锻炼','想保持好身材和体能','运动',6,10)
   if(p.age>=12)offer(44,'在图书馆看书','想充充电看看新书','阅读',5.5,0)
-  // 360行新开店铺动态权重系统：严格过滤停业空铺与纯工业厂（煤矿/钢铁/建材/木器），
-  // 按【客群画像匹配 × 口碑 × 新店开业48h冷启动加成 × 促销/网红热度 × 价格弹性】择优 Top 5 入池，既精准又不稀释公园/酒吧等活动！
-  if(p.age>=12&&m>=540&&m<=1320){
+  // 360行新开店铺动态权重系统（雨露均沾 + 冷启动扶持）：
+  // 不再死板只取全局 Top 5（否则第 6~40 家新店永远零客流），而是按【客群匹配 × 口碑 × 新店72h加成 × 低客流扶持 × 促销/热度】加权随机抽取 6 家入池，让每家新店都有真实进店客流！
+  if(p.age>=12&&m>=510&&m<=1350){
    const shopCands=[]
    for(const pl of w.plots||[]){
     if(!pl.open||pl.closed||pl.kind<3)continue
@@ -1083,23 +1083,32 @@ function leisure(p,m){
     const ind=getIndustry(ik)
     if(ind.mode==='factory'&&!['bakery','dried_fruit'].includes(ik))continue // 煤矿/钢铁/建材/木器/饲料厂不作为逛街消费场所
     const fit=scoreCustomerFit(p,ik,w)
-    if(fit<0.35)continue
+    if(fit<0.25)continue
     const sh=S[pl.id]||{}
     const fee=Math.max(6,Math.round((sh.price||ind.defaultPrice)*0.85))
     if(p.cash<fee)continue
-    const ratingMul=0.35+((pl.rating??76)/100)*0.95
-    const isNewShop=(w.t-(pl.ready||0))>=0&&(w.t-(pl.ready||0))<2880
-    const newBonus=isNewShop?1.85:1.0
-    const promoBonus=sh.promo&&sh.promo.until>w.t?1.6:1.0
-    const buzzBonus=1+Math.min(0.6,(pl.hotBuzz||0)*0.12)
+    const ratingMul=0.45+((pl.rating??76)/100)*0.85
+    const isNewShop=(w.t-(pl.ready||0))>=0&&(w.t-(pl.ready||0))<4320
+    const newBonus=isNewShop?2.1:1.0
+    const coldBonus=(pl.visitorsToday||0)===0?2.4:(pl.visitorsToday||0)<3?1.5:1.0
+    const promoBonus=sh.promo&&sh.promo.until>w.t?1.5:1.0
+    const buzzBonus=1+Math.min(0.45,(pl.hotBuzz||0)*0.08)
     const priceRatio=(sh.price||ind.defaultPrice)/Math.max(1,ind.defaultPrice)
-    const priceMul=priceRatio>1.25?0.65:priceRatio<0.88?1.25:1.0
-    const score=fit*ratingMul*newBonus*promoBonus*buzzBonus*priceMul*(isWeekend(w.t)?1.2:1.0)
+    const priceMul=priceRatio>1.25?0.7:priceRatio<0.88?1.25:1.0
+    const score=fit*ratingMul*newBonus*coldBonus*promoBonus*buzzBonus*priceMul*(isWeekend(w.t)?1.2:1.0)
     shopCands.push({pl,ind,fee,isNewShop,score})
    }
-   shopCands.sort((a,b)=>b.score-a.score)
-   for(const c of shopCands.slice(0,5)){
-    const wt=Math.min(9.5,Math.max(2.2,c.score*2.4))
+   // 按权重不放回抽样 6 家店入池，确保冷门新店与热门店雨露均沾
+   const pickedShops=[]
+   const pool=shopCands.slice()
+   while(pickedShops.length<6&&pool.length){
+    const sum=pool.reduce((a,b)=>a+b.score,0)
+    let r=Math.random()*sum,idx=0
+    for(let i=0;i<pool.length;i++){r-=pool[i].score;if(r<=0){idx=i;break}}
+    pickedShops.push(pool.splice(idx,1)[0])
+   }
+   for(const c of pickedShops){
+    const wt=Math.min(11,Math.max(3.6,c.score*2.6))
     const why=c.isNewShop?`听说新开了「${c.pl.name}」，过去尝鲜看看`:`去「${c.pl.name}」体验${c.ind.services?.[0]||'特色服务'}`
     offer(c.pl.id,(c.isNewShop?'探新店 · ':'逛')+c.pl.name,why,'社交',wt,c.fee)
    }
@@ -1126,7 +1135,8 @@ function leisure(p,m){
  function arrive(p){
   let o=p.plan;delete p.plan
   if(escortArrive(p))return
-  if(!o||p.at!==o.id||o.cost&&!affordable(p,o.cost))return
+  const isNewPlotShop=o&&o.id>=baseCount
+  if(!o||p.at!==o.id||(o.cost&&(isNewPlotShop?p.cash<o.cost:!affordable(p,o.cost))))return
   if(o.type)return recreation.arrive(p,o)
   if(o.wash){p.hygiene=100;p.mood=clamp(p.mood+2);log('日常',p.name+' 洗了澡，换上干净衣服',p)}
   if(o.clothes){
@@ -1181,7 +1191,19 @@ function leisure(p,m){
    const snack=['面包','果干'].find(a=>shop.stock[a]>0)
    if(snack){shop.stock[snack]--;o.cost+=10;p.food=clamp(p.food+20);o.action+='、吃'+snack}
   }
-  if(o.cost){p.cash-=o.cost;shop.cash+=o.cost;log('交易',p.name+' 在'+B[o.id].name+'消费'+o.cost+'元',p)}
+  if(o.cost){
+   p.cash-=o.cost
+   if(shop)shop.cash=(shop.cash||0)+o.cost
+   if(o.id>=baseCount){
+    const lot=w.plots?.[o.id-baseCount]
+    if(lot){
+     lot.visitorsToday=(lot.visitorsToday||0)+1
+     lot.revenueToday=(lot.revenueToday||0)+o.cost
+     lot.profit=(lot.profit||0)+o.cost
+    }
+   }
+   log('交易',p.name+' 在'+B[o.id].name+'消费'+o.cost+'元',p,null,o.id)
+  }
   if(o.action==='晨跑'||o.id===46)p.energy=clamp(p.energy-9)
   if(o.id===p.home)p.energy=clamp(p.energy+10)
   if(o.interest)p.interests[o.interest]=Math.max(0,Math.min(10,p.interests[o.interest]+rand(3)-1))
