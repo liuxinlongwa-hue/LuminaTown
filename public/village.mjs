@@ -3,7 +3,7 @@ const palette = {
   trim: '#eee0c7', wood: '#785943', soil: '#765747',
   glass: '#77939a', lit: '#ffc77f', leaf: '#627e4c', tip: '#8a9f62',
 };
-const skipped = new Set([4, 5, 7, 10, 11, 43, 48]);
+const skipped = new Set([7]);
 const home = ['home', '#e6c5a4', '#a95d46'];
 const flats = ['flats', '#dcc5a9', '#7b7569'];
 const factory = ['factory', '#a59e8d', '#666e68'];
@@ -23,18 +23,89 @@ export function village(pen, B, night) {
   for (const b of B) {
     if (skipped.has(b.id) || b.kind === -1) continue;
     const { x, y, id, kind } = b;
-    const type = kind >= 3 ? factory : landmarks[id] ?? ((id >= 12 && id <= 41) || (kind >= 0 && kind <= 2) ? home : undefined);
-    if (!type) continue;
-    const [style, wall, accent] = type === home && /桂花/.test(`${b.district ?? ''} ${b.name ?? ''}`) ? flats : type;
-    const glass = night ? palette.lit : palette.glass;
     const box = (u, v, z, w, d, h, color) => pen.box(x + u, y + v, z, w, d, h, color);
     const ball = (u, v, z, rx, ry, rz, color) => pen.ball(x + u, y + v, z, rx, ry, rz, color);
     const rod = (a, c, r, color) => pen.rod(x + a[0], y + a[1], a[2], x + c[0], y + c[1], c[2], r, color);
     const tri = (a, c, d, color) => pen.tri(...[a, c, d].map(([u, v, z]) => [x + u, y + v, z]), color);
-    const quad = (a, c, d, e, color) => {
-      tri(a, c, d, color);
-      tri(a, d, e, color);
+    const quad = (a, c, d, e, color) => { tri(a, c, d, color); tri(a, d, e, color); };
+    const tree3D = (u, v, s = 1, pine = false) => {
+      if (pine) {
+        rod([u, v, 0.2], [u, v, 10 * s], 1.3 * s, '#6c4d35');
+        for (let j = 0; j < 3; j++) {
+          const z0 = (8 + j * 8.5) * s, r = (10 - j * 2.2) * s;
+          ball(u, v, z0 + 3 * s, r, r, 4.2 * s, j === 2 ? '#4d8a55' : j === 1 ? '#367149' : '#26573f');
+        }
+      } else {
+        rod([u, v, 0.2], [u, v, 11 * s], 1.25 * s, palette.wood);
+        ball(u, v, 15 * s, 7.2 * s, 6.8 * s, 7.2 * s, '#456f3b');
+        ball(u - 3 * s, v + 2 * s, 18.5 * s, 4.8 * s, 4.4 * s, 4.8 * s, '#6b944f');
+        ball(u + 3 * s, v - 2 * s, 19.5 * s, 4.2 * s, 3.9 * s, 4.2 * s, palette.tip);
+      }
     };
+    if (id === 11) {
+      // 3D 广场石砖、喷泉底座与四周木长椅（动态水柱在 map.mjs 逐帧渲染）
+      ball(0, 0, 0.2, 62, 46, 0.2, '#e8d09a');
+      ball(0, 0, 0.9, 28, 22, 1.4, '#d9d3c3');
+      ball(0, 0, 2.0, 24, 18.5, 1.2, '#4ab9cc');
+      rod([0, 0, 2.0], [0, 0, 14], 2.8, '#c7c2b3');
+      ball(0, 0, 14, 11, 10, 1.8, '#e3dfd3');
+      ball(0, 0, 15.2, 8.8, 7.8, 0.9, '#57c8d6');
+      for (const s of [-1, 1]) {
+        box(s * 44, 14, 3.2, 18, 5, 1.2, '#9a643b');
+        box(s * 44, 16, 6.5, 18, 1.2, 5.2, '#7d4f2c');
+        for (const k of [-6, 6]) box(s * 44 + k, 14, 1.6, 1.6, 4.4, 3.2, '#4a3d33');
+      }
+      continue;
+    }
+    if (id === 43) {
+      // 3D 森林：多层立体松树与阔叶树 + 指示牌
+      ball(0, 0, 0.15, 78, 54, 0.2, '#739a50');
+      const spots = [[-52,-32,1.1,true],[-28,-38,.95,false],[4,-34,1.05,true],[36,-32,.9,false],[56,-14,1.1,true],[-54,-4,1.0,false],[-24,-10,1.08,true],[26,-8,1.0,true],[52,18,.95,false],[-46,24,1.0,true],[-14,26,.85,false],[22,26,.9,true]];
+      for (const [u, v, s, p] of spots) tree3D(u, v, s, p);
+      box(-4, 16, 6, 2.2, 2.2, 12, '#70492e');
+      box(-4, 16, 11.5, 18, 2.4, 6.5, '#9d683b');
+      continue;
+    }
+    if (id === 10) {
+      // 3D 墓园：石墙、铁艺门柱与四周立体柏树
+      box(0, -4, 0.2, 138, 82, 0.3, '#889c5f');
+      box(0, -4, 0.45, 12, 74, 0.25, '#c7c197');
+      box(0, -4, 0.45, 108, 9, 0.25, '#c7c197');
+      for (const sx of [-1, 1]) {
+        box(sx * 16, 20, 10, 6.5, 6.5, 20, '#626b64');
+        box(sx * 16, 20, 21, 8.5, 8.5, 2.5, '#cfd0be');
+        tree3D(sx * 60, -24, 1.05, true);
+        tree3D(sx * 60, 16, 0.9, true);
+        box(sx * 38, 28, 4.5, 38, 1.4, 9, '#3e4742');
+      }
+      box(0, 20, 21, 36, 2.8, 3.2, '#4e5650');
+      continue;
+    }
+    if (id === 4 || id === 5) {
+      // 3D 农场：立体田垄、作物丛与木栅栏
+      box(0, 0, 0.3, 104, 58, 0.6, '#7a5233');
+      for (let j = -2; j <= 2; j++) {
+        box(0, j * 10, 1.2, 96, 6.5, 1.4, '#5a3a22');
+        for (let i = -4; i <= 4; i++) ball(i * 10, j * 10, 3.2, 3.2, 2.6, 2.4, id === 4 ? '#6da847' : '#e6bd4f');
+      }
+      for (const s of [-1, 1]) { box(s * 34, 29, 3.5, 34, 1.4, 7, '#a86e3c'); }
+      continue;
+    }
+    if (id === 48) {
+      // 3D 早市摊位群：遮阳棚、木台与果蔬筐
+      for (const u of [-34, 0, 34]) {
+        box(u, 4, 4.5, 26, 16, 9, '#9f6a3c');
+        for (const sx of [-11, 11]) rod([u + sx, -2, 0.5], [u + sx, -2, 21], 0.9, '#6e492e');
+        for (const sx of [-11, 11]) rod([u + sx, 11, 0.5], [u + sx, 11, 18], 0.9, '#6e492e');
+        box(u, 4.5, 19.5, 29, 19, 1.6, u < 0 ? '#d9693d' : u > 0 ? '#5c8f58' : '#e6ae44');
+        for (const fx of [-7, 0, 7]) ball(u + fx, 4, 10.6, 2.4, 2.4, 2.0, fx < 0 ? '#e35542' : fx > 0 ? '#6bb04a' : '#f7d24b');
+      }
+      continue;
+    }
+    const type = kind >= 3 ? factory : landmarks[id] ?? ((id >= 12 && id <= 41) || (kind >= 0 && kind <= 2) ? home : undefined);
+    if (!type) continue;
+    const [style, wall, accent] = type === home && /桂花/.test(`${b.district ?? ''} ${b.name ?? ''}`) ? flats : type;
+    const glass = night ? palette.lit : palette.glass;
     const window = (u, z, w, h, v = 24.16, rot = 0) => {
       if (rot === 0) {
         box(u, v, z, w + 2.2, 0.75, h + 2.2, palette.trim);

@@ -386,6 +386,7 @@ function ground(plots,night){
  }
  for(let x=-810;x<2010;x+=22)for(let y=-750;y<1670;y+=23){
   let tx=x+random(21),ty=y+random(19)
+  if(depth)continue // 3D 模式下不在地面烤 2D 贴图树，全部改用真实立体树
   if(Math.abs(tx-740)<54||B.some(b=>Math.abs(tx-b.x)<61&&ty>b.y-47&&ty<b.road.y+33))continue
   if(random(6)===0||random(10)<5&&(ty<south(0)||ty>south(890)||tx<east(5)||tx>east(1100)||tx>east(800)&&ty<south(210)))(random(3)?tree:pine)(tx,ty,.6+random(60)/100)
  }
@@ -417,7 +418,7 @@ function ground(plots,night){
   seed=78+b.id*359
   let lot=plots[b.id-baseCount]
   if(depth&&b.id===7)oval(0,0,79,46,'#89b864')
-  else if(!depth||outdoors.includes(b.id)||lot&&(!lot.open||lot.kind===-1))house(b,lot)
+  else if(!depth||lot&&(!lot.open||lot.kind===-1))house(b,lot)
   if(depth){c.restore();continue}
   if(![10,43].includes(b.id))for(let i of [-1,1]){
    let x=i*(b.id<12?54:48),y=6+random(19)
@@ -598,6 +599,24 @@ export function map(canvas,get,select){
    if(depth)gpu.bake(bg,pen=>{
     village(pen,B.filter(b=>b.id!==room&&(b.id<baseCount||w.plots[b.id-baseCount]?.open)),night)
     park(pen,B[7].x,B[7].y)
+    // 沿街与镇郊撒入真实 3D 树木，替代原本贴在地面上的 2D 平面贴图树。
+    let ts=131
+    const tr=n=>{ts=(ts*16807)%2147483647;return Math.floor(ts/2147483647*n)}
+    for(let x=-740;x<1900;x+=135)for(let y=-660;y<1560;y+=135){
+     const tx=x+tr(60)-30,ty=y+tr(60)-30
+     if(Math.abs(tx-740)<65||B.some(b=>Math.abs(tx-b.x)<78&&ty>b.y-62&&ty<b.road.y+45))continue
+     if(tr(3)===0)continue
+     const s=0.85+tr(45)/100
+     if(tr(3)===0){
+      pen.rod(tx,ty,0.2,tx,ty,10*s,1.3*s,'#6b4c34')
+      for(let j=0;j<3;j++)pen.ball(tx,ty,(10+j*7.5)*s,(10-j*2.1)*s,(10-j*2.1)*s,4.2*s,j===2?'#4f8e57':j===1?'#387249':'#25573e')
+     }else{
+      pen.rod(tx,ty,0.2,tx,ty,11*s,1.2*s,'#74533c')
+      pen.ball(tx,ty,15*s,7.4*s,7*s,7.2*s,'#436d3a')
+      pen.ball(tx-3*s,ty+2*s,19*s,4.8*s,4.4*s,4.8*s,'#6e9851')
+      pen.ball(tx+3*s,ty-2*s,20*s,4.2*s,3.8*s,4.2*s,'#8db264')
+     }
+    }
    })
   }
   let W=canvas.clientWidth,H=canvas.clientHeight,d=Math.min(2,devicePixelRatio)
@@ -820,6 +839,22 @@ export function map(canvas,get,select){
     const x=B[7].x-46,y=B[7].y-18
     for(let k of [-5,5])pen.rod(x+k,y,28,x+k,y+swing,4,.4,'#654f39')
     pen.box(x,y+swing,4,12,6,1,'#bf6d38')
+    // 广场喷泉实时 3D 动态水柱与扩散水波
+    const fx=B[11].x,fy=B[11].y
+    if(visible({x:fx,y:fy})){
+     const jetH=12+Math.sin(sec*4.2)*2.4
+     pen.rod(fx,fy,15,fx,fy,15+jetH,1.6,'#b5f5ff')
+     pen.ball(fx,fy,15+jetH,2.8,2.8,2.6,'#e8fcff')
+     for(let j=0;j<6;j++){
+      const ang=j*Math.PI/3+sec*.9
+      const drop=(sec*1.5+j/6)%1
+      const rx=Math.cos(ang)*(3+drop*16),ry=Math.sin(ang)*(2.4+drop*13)
+      const rz=15+jetH*(1-drop*drop)*.85-drop*11
+      if(rz>2.2)pen.ball(fx+rx,fy+ry,rz,1.25,1.25,1.25,'#c8f7ff')
+     }
+     const ring=(sec*.9)%1
+     pen.ball(fx,fy,2.3,4+ring*18,3+ring*14,0.2,'#d4fbff')
+    }
    })
    if([2,3,4].includes(w.weather))for(let i=0;i<165;i++)r(i*413%W,(clock*(w.weather===4?.04:.25)+i*87)%H,2,w.weather===4?3:10,'#ffffffbc')
   }else{

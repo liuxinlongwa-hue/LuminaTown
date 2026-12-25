@@ -620,7 +620,11 @@ function outdoorSpot(dest,b,P,self){
   const [x0,y0,w,h]=parkZones[rand(parkZones.length)]
   return [b.x+x0+rand(w),b.y+y0+rand(h)]
  }
- if(dest===11)return [b.x+rand(110)-55,b.y+rand(46)-16]
+ if(dest===11){
+  // 广场喷泉半径约 30px，所有到访居民绕喷泉外圈站立，绝不踩水穿模。
+  const ang=Math.random()*Math.PI*2,rad=36+rand(20)
+  return [b.x+Math.cos(ang)*rad*1.15,b.y+Math.sin(ang)*rad*.85]
+ }
  if(dest===43)return [b.x+rand(120)-60,b.y+rand(56)-24]
  return [b.x+rand(84)-42,b.y+rand(26)-6]
 }
@@ -1085,7 +1089,16 @@ function leisure(p,m){
      return next<17**2&&next<a*a+b*b
     }))
     if(p.wait)continue
-    p.x+=dx;p.y+=dy
+    // 轻量行人侧让避碰：避免迎面/同向行人重叠穿模，同时推离喷泉水面。
+    let sx=0,sy=0
+    for(const q of P){
+     if(q===p||q.dead||q.inside!=null)continue
+     const ox=p.x-q.x,oy=p.y-q.y,dist=Math.hypot(ox,oy)
+     if(dist>0.1&&dist<11){const push=(11-dist)*0.22;sx+=ox/dist*push;sy+=oy/dist*push}
+    }
+    const fpx=p.x+dx+sx-B[11].x,fpy=p.y+dy+sy-B[11].y,fd=Math.hypot(fpx,fpy)
+    if(fd<31&&fd>0.1){dx+=(fpx/fd)*(31-fd);dy+=(fpy/fd)*(31-fd)}
+    p.x+=dx+sx;p.y+=dy+sy
     if(d<=stride)p.path.shift()
     if(!p.path.length){
      p.wait=false;p.path=null;p.at=p.dest
