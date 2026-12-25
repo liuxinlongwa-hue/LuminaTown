@@ -515,10 +515,10 @@ export function engine(w,save,ask=()=>{},live=false){
   if(fx.jailHours)fxParts.push(`被天意直接收押进拾光监狱服刑 ${fx.jailHours} 小时`)
   else if(fx.release)fxParts.push('突然重获自由走出监狱')
   const effectSummary=fxParts.join('，')
-  p.reaction={t:w.t,kind,raw:str,effectSummary,text}
+  p.reaction={t:w.t,kind,raw:str,effectSummary,text:'（神谕入耳，正在深思…）',pending:true}
   p.memory??=[]
   p.memory.push({t:w.t,kind,msg:`收到${kind}「${str}」${effectSummary?'（'+effectSummary+'）':''}`})
-  // 真实 AI 模式下不秒弹写死模板，优先交由 DeepSeek 结合神谕原文与实际变化深度分析并自主决策行动（创业/买房/还贷/改命/去指定地点/发视频等）
+  // 真实 AI 模式下不秒弹写死模板，优先交由 DeepSeek 结合神谕原文与实际变化深度分析并自主决策行动（创业/买房/还贷/改命/犯罪/去指定地点/发视频等）
   const sentAi=ask(p,kind==='神谕'?'回应神谕':kind==='托梦'?'感受托梦':'梦醒回想',undefined,undefined,true)
   if(sentAi===true){
    delete p.oracleBeat
@@ -527,6 +527,7 @@ export function engine(w,save,ask=()=>{},live=false){
     p.action='停下脚步，若有所思';p.due=w.t+6
    }
   }else{
+   p.reaction={t:w.t,kind,raw:str,effectSummary,text}
    if(followUp)p.oracleBeat={at:w.t+(followUp.delay||2),kind,action:followUp.action,text:followUp.text,moodDelta:followUp.moodDelta||0,go:followUp.go}
    else delete p.oracleBeat
    log('神谕',p.name+' · '+kind+'「'+str+'」 · '+text,p)

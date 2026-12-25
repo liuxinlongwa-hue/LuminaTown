@@ -69,6 +69,11 @@ const ai=brain(db,w,(p,o,target,task,d)=>{
   const inPrison=!!(p.prison&&p.prison.until>w.t&&!p.prison.escaped)
   const prisonEscorting=!!(p.prison&&p.prison.escort==='to_hospital')
   game.think(p,o.thought,'DeepSeek')
+  if(/^(回应神谕|感受托梦|梦醒回想)/.test(String(task||''))&&typeof o.thought==='string'&&o.thought.trim()){
+   const aiTxt=o.thought.trim().slice(0,72)
+   p.reaction={t:w.t,kind:p.reaction?.kind||'神谕',raw:p.reaction?.raw,effectSummary:p.reaction?.effectSummary,text:aiTxt}
+   game.log('神谕',`🤖 ${p.name} 回应${p.reaction.kind}：「${aiTxt}」`,p,null,p.inside??p.at)
+  }
   if(!inPrison&&typeof o.strategy==='string'&&o.strategy.trim()){
    const st=o.strategy.trim().slice(0,26)
    if(st!==p.survivalPlan){
