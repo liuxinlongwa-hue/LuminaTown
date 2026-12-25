@@ -88,6 +88,16 @@ const ai=brain(db,w,(p,o,target,task,d)=>{
     game.log('短视频',`🤖 ${p.name}（AI 自主创作${created.boostBudget?` · 投流 ¥${created.boostBudget}`:''}）发布了短视频《${created.title}》！`,p,null,p.inside??p.at)
    }
   }
+  if(!inPrison&&o.videoComment&&typeof o.videoComment==='object'&&typeof o.videoComment.text==='string'&&o.videoComment.text.trim()){
+   const targetVid=(w.videos||[]).find(v=>v.id===o.videoComment.videoId)||(w.videos||[]).find(v=>v.intent==='mystery')
+   if(targetVid&&!targetVid.comments.some(c=>c.name===p.name)){
+    const txt=o.videoComment.text.trim().slice(0,48)
+    targetVid.comments.push({name:p.name,id:p.id,job:p.job,city:'拾光城',text:txt,ai:true,t:w.t})
+    targetVid.hotScore=(targetVid.hotScore||0)+6
+    p.memory?.push({t:w.t,kind:'短视频',msg:`在《${targetVid.title.slice(0,14)}》下评论：「${txt}」`})
+    game.log('短视频',`💬 ${p.name}（AI 真实评论）在《${targetVid.title.slice(0,16)}》下留言：「${txt}」`,p,null,p.inside??p.at)
+   }
+  }
   if((!inPrison||prisonEscorting)&&o.actionTool&&typeof o.actionTool==='object'&&typeof o.actionTool.tool==='string'){
    game.runTool(p,o.actionTool)
   }

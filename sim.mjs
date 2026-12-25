@@ -294,7 +294,7 @@ export function engine(w,save,ask=()=>{},live=false){
  ensureWorldEngine(w)
  const we=worldEngine(w,log,{city})
  ensureVideos(w)
- const videos=videoSystem(w,log,{go,city,schedule})
+ const videos=videoSystem(w,log,{go,city,schedule,ask})
  ensureLifeState(w)
  const life=lifeEvents(w,log,{go,die,call120:road.call120,dispatch120:road.dispatch120})
  // 初始化道德值与坏人倾向（确保 150 人里有天生偏执/贪婪的少数派，也有受挫黑化的可能）

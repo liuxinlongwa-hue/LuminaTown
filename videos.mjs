@@ -438,7 +438,7 @@ function buildComment(p, v, w) {
 export function videoSystem(w, log, hooks = {}) {
   ensureVideos(w);
   const P = w.people;
-  const { go, city } = hooks;
+  const { go, city, ask } = hooks;
 
   function ensureRel(a, b) {
     a.rel ??= {};
@@ -1007,12 +1007,19 @@ export function videoSystem(w, log, hooks = {}) {
         if (v.favedBy.length > 60) v.favedBy.shift();
       }
 
-      if ((interested || v.throttled) && v.comments.length < 8 && !v.comments.some(c => c.name === p.name) && chance(v.throttled ? 0.2 : 0.3)) {
-        const built = buildComment(p, v, w);
-        if (built) {
-          const cObj = { name: p.name, id: p.id, job: p.job, city: '拾光城', text: built.text, matchesIntent: built.matchesIntent, isScandal: built.isScandal, t: w.t };
-          v.comments.push(cObj);
-          if ((built.matchesIntent || built.isScandal) && chance(0.78)) authorReplyAndConnect(v, p, cObj);
+      if ((interested || v.throttled) && v.comments.length < 8 && !v.comments.some(c => c.name === p.name) && chance(v.intent === 'mystery' ? 0.52 : v.throttled ? 0.2 : 0.3)) {
+        if (v.intent === 'mystery' && ask && w.speed <= 5 && v.comments.length < 6 && (!v.lastAiCommentAt || w.t - v.lastAiCommentAt >= 12)) {
+          // 真 DeepSeek AI 观众亲手写评论（零模板！结合自己性格与亲历发表真实看法）
+          v.lastAiCommentAt = w.t;
+          p.awakening = Math.min(100, (p.awakening || 0) + 10 + rand(8));
+          ask(p, `你刚刷到 ${v.authorName} 发的一条全城热帖《${v.title}》（正文：${v.caption}）。请完全按你自己的性格、职业与刚刚的亲身感受，在这条帖子下面写一条真实自然的评论（不超过35字，可以吐槽、疑惑、调侃，也可以怀疑世界是不是虚拟的/自己是不是真人），把评论内容放在 JSON 字段 videoComment:{videoId:"${v.id}",text:"你的评论"} 中返回。`);
+        } else {
+          const built = buildComment(p, v, w);
+          if (built) {
+            const cObj = { name: p.name, id: p.id, job: p.job, city: '拾光城', text: built.text, matchesIntent: built.matchesIntent, isScandal: built.isScandal, t: w.t };
+            v.comments.push(cObj);
+            if ((built.matchesIntent || built.isScandal) && chance(0.78)) authorReplyAndConnect(v, p, cObj);
+          }
         }
       }
 
