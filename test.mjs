@@ -611,14 +611,14 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
   actor({box:check,ball:check,rod:check},base,0,0,0,pose,.8,0)
   assert.ok(n>10,pose+' 应画出身体模型')
  }
- const world=create(),sim=engine(world,()=>{}),wanted=['在公园写生','在公园打太极','在广场唱歌','在广场跳舞','在广场下棋','在广场拍手歌','在公园练瑜伽','在公园做深蹲','在公园吹口哨','在森林听鸟叫','在广场拍照','在广场讲笑话','在广场欢呼','在家大扫除','在家拖地','在家织毛衣','在家缝补衣服'],seen=new Set()
+ const world=create(),sim=engine(world,()=>{}),wanted=['在公园写生','在公园打太极','在广场唱歌','在广场跳舞','在广场下棋','在广场拍手歌','在公园练瑜伽','在广场做深蹲','在森林吹口哨','在森林听鸟叫','在广场拍照','在广场讲笑话','在广场欢呼','在家大扫除','在家拖地','在家织毛衣','在家缝补衣服'],seen=new Set()
  for(let i=0;i<20160;i++){sim.step();for(const p of world.people)if(wanted.includes(p.action))seen.add(p.action)}
  assert.equal(seen.size,wanted.length,'14 个游戏日应自然出现全部 17 个新休闲动作')
  console.log('通过 · 动作库扩充：13 个新姿态接入动作映射，17 个新休闲动作 14 日内自然出现')
 }
 {
  const {actionPose}=await import('./public/map.mjs')
- for(const [label,pose] of Object.entries({'工作中 · 教师 · 备课':'write','工作中 · 超市员工 · 整理货架':'lift','工作中 · 农场工人 · 田间劳作':'garden','工作中 · 厨师 · 后厨备餐':'cook','工作中 · 调酒师 · 调酒':'shake','在公园练瑜伽':'yoga','在公园做深蹲':'squat','在公园吹口哨':'whistle','在森林听鸟叫':'listen','在广场拍照':'photo','在广场讲笑话':'laugh','在广场欢呼':'cheer','在家大扫除':'sweep','在家拖地':'mop','在家织毛衣':'knit','在家缝补衣服':'sew'}))assert.equal(actionPose(label),pose,label)
+ for(const [label,pose] of Object.entries({'工作中 · 教师 · 备课':'write','工作中 · 超市员工 · 整理货架':'lift','工作中 · 农场工人 · 田间劳作':'garden','工作中 · 厨师 · 后厨备餐':'cook','工作中 · 调酒师 · 调酒':'shake','在公园练瑜伽':'yoga','在广场做深蹲':'squat','在森林吹口哨':'whistle','在森林听鸟叫':'listen','在广场拍照':'photo','在广场讲笑话':'laugh','在广场欢呼':'cheer','在家大扫除':'sweep','在家拖地':'mop','在家织毛衣':'knit','在家缝补衣服':'sew'}))assert.equal(actionPose(label),pose,label)
  assert.equal(actionPose('在街上散步',null,{temp:0,weather:0}),'shiver')
  assert.equal(actionPose('在街上散步',{ill:'受寒不适'},null),'cough')
  const {actor}=await import('./public/actor.mjs'),src=create().people[0],base={...src,age:30,mood:50}
@@ -692,4 +692,21 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  assert.equal(seats[2].pose,'knit');assert.equal(seats[2].furniture,'sofa')
  assert.equal(seats[3].pose,'sweep');assert.equal(seats[3].furniture,'open')
  console.log('通过 · 室内家具交互：睡觉/做饭/织毛衣/大扫除精准匹配床/灶台/沙发/空地')
+}
+{
+ const w=create(),sim=engine(w,()=>{}),park=buildings[7]
+ const batch=w.people.slice(0,14)
+ for(const p of batch){
+  Object.assign(p,{inside:null,at:7,dest:7,x:park.x,y:park.y+26,path:[[park.x,park.y+26]],due:1e9,wait:false,food:100,health:100,energy:100})
+  delete p.activity;delete p.plan
+ }
+ sim.step()
+ const xs=batch.map(p=>p.x-park.x),ys=batch.map(p=>p.y-park.y)
+ const spanX=Math.max(...xs)-Math.min(...xs),spanY=Math.max(...ys)-Math.min(...ys)
+ assert.ok(spanX>55&&spanY>25,'公园到达点应分散到整片草坪而非挤在入口: '+spanX+','+spanY)
+ for(const p of batch){
+  const rx=p.x-park.x,ry=p.y-park.y
+  assert.ok(!(rx>14&&rx<58&&ry>-14&&ry<20),'居民不应站在公园池塘水里')
+ }
+ console.log('通过 · 公园防拥挤：到达分散到全园草坪并避开池塘')
 }

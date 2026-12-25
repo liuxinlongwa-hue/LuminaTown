@@ -480,7 +480,30 @@ export function engine(w,save,ask=()=>{},live=false){
   }
   save({t:w.t,kind:'私密',msg:p.name+' 与 '+q.name+' 在'+B[p.inside].name+'双方自愿发生了性关系（'+kind+'）。',a:p.id,b:q.id,place:p.inside})
  }
- function leisure(p,m){
+ const parkZones=[
+ [-62,-32,18,16], // 西北草坪
+ [-44,-2,28,22],  // 中西大草坪
+ [-60,18,30,12],  // 西南草坪
+ [-8,-34,62,14],  // 北侧林荫道
+ [60,-28,14,14],  // 东北树林旁
+ [-10,20,20,12],  // 南侧池塘边
+]
+function outdoorSpot(dest,b,P,self){
+ if(dest===7){
+  for(let k=0;k<18;k++){
+   const [x0,y0,w,h]=parkZones[rand(parkZones.length)]
+   const x=b.x+x0+rand(w),y=b.y+y0+rand(h)
+   const crowded=P.some(q=>q!==self&&!q.dead&&q.inside==null&&q.at===7&&Math.hypot(q.x-x,q.y-y)<13)
+   if(!crowded)return [x,y]
+  }
+  const [x0,y0,w,h]=parkZones[rand(parkZones.length)]
+  return [b.x+x0+rand(w),b.y+y0+rand(h)]
+ }
+ if(dest===11)return [b.x+rand(110)-55,b.y+rand(46)-16]
+ if(dest===43)return [b.x+rand(120)-60,b.y+rand(56)-24]
+ return [b.x+rand(84)-42,b.y+rand(26)-6]
+}
+function leisure(p,m){
   let options=[],rain=[2,3,4].includes(w.weather),tired=p.energy<35
   function offer(id,action,why,interest,base,cost=0,run=false,friend){
    if(cost&&!affordable(p,cost)||base<=0)return
@@ -504,18 +527,18 @@ export function engine(w,save,ask=()=>{},live=false){
    if(p.age>=12&&affordable(p,p.bag.鱼竿?5:35))options.push({id:7,type:'fish',score:p.interests.钓鱼*.85})
   }
   if(p.bag.鲜鱼&&S[3].cash>=12)options.push({id:3,type:'sell',score:25})
-  offer(7,'在公园慢走','想出门透透气','自然',3)
-  offer(43,'在森林观鸟','想去林子里听鸟鸣','自然',m<1040?2:0)
-  offer(11,'在广场拉琴','想给过路的人演奏','音乐',2)
-  if(p.age>=18&&m<660)offer(7,'在公园打太极','想舒活筋骨，静一静心','运动',2)
-  if(p.age>=12)offer(7,'在公园写生','想把眼前的景色画下来','自然',m<1100?3:0)
+  offer(7,'在公园慢走','想出门透透气','自然',2)
+  offer(43,'在森林观鸟','想去林子里听鸟鸣','自然',m<1040?2.5:0)
+  offer(11,'在广场拉琴','想给过路的人演奏','音乐',2.5)
+  if(p.age>=18&&m<660)offer(7,'在公园打太极','想舒活筋骨，静一静心','运动',1.4)
+  if(p.age>=12)offer(7,'在公园写生','想把眼前的景色画下来','自然',m<1100?1.8:0)
   if(p.age>=15&&m>=600&&m<1000)offer(11,'在广场唱歌','想给路过的人唱两句','音乐',2)
   if(p.age>=15&&m>=1080)offer(11,'在广场跳舞','想跟着节奏跳一会儿','音乐',2)
   if(p.age>=12&&m<1150)offer(11,'在广场下棋','想找人摆一盘棋','社交',2)
-  if(p.age<18&&!rain&&!tired&&m<1170)offer(11,'在广场拍手歌','想和伙伴玩拍手歌','音乐',1)
-  if(p.age>=16&&!rain&&m<700)offer(7,'在公园练瑜伽','想拉伸身体，静一静心','运动',2)
-  if(!rain)offer(7,'在公园做深蹲','想练一练腿脚','运动',1)
-  if(!rain)offer(7,'在公园吹口哨','想哼一首随身的小调','音乐',1)
+  if(p.age<18&&!rain&&!tired&&m<1170)offer(11,'在广场拍手歌','想和伙伴玩拍手歌','音乐',1.5)
+  if(p.age>=16&&!rain&&m<700)offer(7,'在公园练瑜伽','想拉伸身体，静一静心','运动',1.3)
+  if(!rain)offer(11,'在广场做深蹲','想练一练腿脚','运动',1)
+  if(!rain)offer(43,'在森林吹口哨','想哼一首随身的小调','音乐',1.2)
   if(p.age>=12)offer(43,'在森林听鸟叫','想闭眼听听林子里的声音','自然',2)
   if(m>=600&&m<1100)offer(11,'在广场拍照','想把今天的光景拍下来','社交',1.5)
   if(p.age>=12&&m>=600)offer(11,'在广场讲笑话','想说个笑话逗大家','社交',1.5)
@@ -532,7 +555,7 @@ export function engine(w,save,ask=()=>{},live=false){
   offer(3,'在餐厅聚餐','想尝尝新菜','美食',S[3].stock.便当>0?2:0,14)
   if(m<670)offer(48,'逛早市','想买新鲜水果','美食',S[0].stock.水果?4:0,5)
   if(m<640&&(p.cash<100||p.aim?.kind==='save')&&p.age>=18)offer(48,'摆摊卖水果','手头紧，想赚点生活费','经营',S[0].stock.水果?12:0)
-  if(m<635&&!rain&&!tired&&p.health>70)offer(7,'晨跑',p.mood<50?'想跑跑步散心':'趁早晨凉快锻炼','运动',8,0,true)
+  if(m<635&&!rain&&!tired&&p.health>70)offer(7,'晨跑',p.mood<50?'想跑跑步散心':'趁早晨凉快锻炼','运动',4.5,0,true)
   if(p.age>=18&&m>1050)offer(42,'在酒吧听音乐','想听现场演奏','音乐',3)
   for(let [i,r] of Object.entries(p.rel)){
    let q=P[i]
@@ -915,7 +938,10 @@ export function engine(w,save,ask=()=>{},live=false){
     if(d<=stride)p.path.shift()
     if(!p.path.length){
      p.wait=false;p.path=null;p.at=p.dest
-     if(outdoors.includes(p.dest)){p.x+=rand(54)-27;p.y+=rand(10)}
+     if(outdoors.includes(p.dest)){
+      const [sx,sy]=outdoorSpot(p.dest,B[p.dest],P,p)
+      p.x=sx;p.y=sy
+     }
      else if((p.at>=baseCount&&!w.plots[p.at-baseCount]?.open)||!city.entry(p)){
       delete p.plan;p.hold=0;p.due=t+4;p.action='在门外等候';continue
      }else p.inside=p.dest
