@@ -58,6 +58,7 @@ export function ensureCityOS(w) {
   w.tenders ??= [];
   w.marketStalls ??= [];
   w.marketBoss ??= null;
+  w.parcels ??= [];
   w.tokenSaved ??= 0;
   w.repairs ??= [];
   return w;
@@ -281,6 +282,7 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
       // 偶发街面垃圾
       const walker = P.find(p => !p.dead && p.inside == null && p.age >= 6 && Math.random() < 0.06);
       if (walker) disposeTrash(walker, pick(['包装袋', '饮料杯', '果皮', '纸屑']));
+      tickParcels();
 
       // 清洁工小车清扫街面 → 垃圾车 → 垃圾站
       const s = w.sanitation;
@@ -384,5 +386,69 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
     }
   }
 
-  return { tick, callHotline, disposeTrash, tickConstruction, dailyTender, marketTender };
+  // 网购平台与快递驿站闭环：下单扣款 → 运输中 → 抵达快递站 → 居民取件并启用（轮椅/自行车/雨伞/生活用品）
+  const ONLINE_CATALOG = [
+    { item: '折叠雨伞', price: 18, effect: 'umbrella' },
+    { item: '通勤自行车', price: 120, effect: 'bike' },
+    { item: '电动轮椅', price: 180, effect: 'wheelchair' },
+    { item: '蓝牙耳机', price: 65, effect: 'mood' },
+    { item: '保暖外套', price: 88, effect: 'mood' },
+    { item: '营养礼盒', price: 42, effect: 'health' },
+  ];
+  function orderOnline(p, itemName) {
+    if (!p || p.dead) return null;
+    const spec = ONLINE_CATALOG.find(x => x.item === itemName) || pick(ONLINE_CATALOG);
+    if (p.cash < spec.price) return null;
+    p.cash -= spec.price;
+    const parcel = {
+      id: 'pk-' + Date.now().toString(36) + '-' + (w.parcels.length + 1),
+      ownerId: p.id,
+      ownerName: p.name,
+      item: spec.item,
+      price: spec.price,
+      effect: spec.effect,
+      orderedAt: w.t,
+      arriveAt: w.t + 120 + rand(120),
+      status: '运输中',
+    };
+    w.parcels.push(parcel);
+    if (w.parcels.length > 40) w.parcels.splice(0, w.parcels.length - 40);
+    w.tokenSaved += 1;
+    log('网购', `${p.name} 在线上商城花 ¥${spec.price} 购买了「${spec.item}」，预计送达快递驿站。`, p, null, 0);
+    return parcel;
+  }
+
+  function tickParcels() {
+    for (const pk of w.parcels) {
+      if (pk.status === '运输中' && w.t >= pk.arriveAt) {
+        pk.status = '待取件';
+        const owner = P[pk.ownerId];
+        if (owner && !owner.dead) log('快递', `${owner.name} 的「${pk.item}」已到达快递驿站，等待取件。`, owner, null, 0);
+      }
+      if (pk.status === '待取件' && w.t >= pk.arriveAt + 30) {
+        const owner = P[pk.ownerId];
+        pk.status = '已签收';
+        if (!owner || owner.dead) continue;
+        if (pk.effect === 'umbrella') owner.hasUmbrella = true;
+        else if (pk.effect === 'bike') owner.mobility = 'bike';
+        else if (pk.effect === 'wheelchair') owner.mobility = 'wheelchair';
+        else if (pk.effect === 'health') owner.health = clamp((owner.health ?? 80) + 12);
+        else owner.mood = clamp((owner.mood ?? 60) + 8);
+        owner.action = `取回并启用「${pk.item}」`;
+        log('快递', `${owner.name} 从快递驿站取回了「${pk.item}」（实付 ¥${pk.price}），已开始使用。`, owner, null, 0);
+      }
+    }
+    // 自然触发：受伤/行动不便的老人优先网购轮椅，通勤族买自行车，其余随机购伞/生活品
+    if (w.t % 180 === 0) {
+      const needWheel = P.find(p => !p.dead && !p.mobility && (p.ill === '骨折' || p.ill === '重伤' || (p.age >= 74 && (p.energy ?? 80) < 55)) && p.cash >= 180);
+      if (needWheel && !w.parcels.some(x => x.ownerId === needWheel.id && x.status !== '已签收')) {
+        orderOnline(needWheel, '电动轮椅');
+      } else {
+        const buyer = P.find(p => !p.dead && p.age >= 18 && p.cash >= 130 && !p.mobility && !w.parcels.some(x => x.ownerId === p.id && x.status !== '已签收'));
+        if (buyer && Math.random() < 0.35) orderOnline(buyer, Math.random() < 0.45 ? '通勤自行车' : '折叠雨伞');
+      }
+    }
+  }
+
+  return { tick, callHotline, disposeTrash, tickConstruction, dailyTender, marketTender, orderOnline, tickParcels };
 }

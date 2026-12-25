@@ -561,6 +561,14 @@ export function map(canvas,get,select){
    if(aid!=null)return ['person',aid]
    cx=van.x;cy=van.y;return null
   }
+  for(const rt of get().routes||[])for(const st of rt.stops||[]){
+   if(Math.hypot(st.x-x,st.y-y)<(rt.kind==='air'?90:36)){
+    const names=st.passengers?.length?st.passengers.join('、'):'暂无候车'
+    const tt=(rt.timetable||[]).map(t=>`${t.code} ${t.dep}${t.arr?'→'+t.arr:''}`).join(' | ')
+    selectedVehicle={key:'st-'+st.id,label:`${st.name}（${st.waiting||0}人）· 候车：${names}`+(tt?` · 时刻表：${tt}`:''),x:st.x,y:st.y,until:performance.now()+6500}
+    cx=st.x;cy=st.y;return null
+   }
+  }
   let car=vehicles.get('car')
   if(car&&Math.abs(car.x-x)<24&&Math.abs(car.y-y-6)<16){
    const oid=get().car?.officer
@@ -698,6 +706,13 @@ export function map(canvas,get,select){
     pen.box(dx,dy-10,12,64,24,24,'#60876d')
     pen.box(dx,dy-10,25.2,68,28,2.4,'#3e5c48')
     for(const u of [-18,0,18])pen.box(dx+u,dy+10,4,13,12,8,u<0?'#568265':u>0?'#5f7f9e':'#b88848')
+    // 快递驿站 3D 货柜亭（位于超市东侧草坪）
+    if(B[0]){
+     const ex=B[0].x+62,ey=B[0].y+10
+     pen.box(ex,ey,7,20,14,14,'#f0ede4')
+     pen.box(ex,ey,14.8,23,17,1.8,'#d4742c')
+     for(const px of [-5,0,5])pen.box(ex+px,ey+7.4,5.5,4,0.8,8,'#e5a23e')
+    }
     // 公园内草地步行小径与木质四角凉亭（连接入口、秋千、长椅与西侧钓鱼栈桥）
     if(B[7]){
      const pk=B[7]
@@ -1132,6 +1147,18 @@ export function map(canvas,get,select){
       }
      }
     }
+    // 夜间动态窗灯：根据屋内真实居民是否清醒（加班/打游戏/吃饭=亮灯；全员睡觉=熄灯！）
+    if(night){
+     for(const b of B){
+      if(outdoors.includes(b.id)||b.kind===-1||!visible(b))continue
+      const insideFolks=w.people.filter(p=>!p.dead&&p.inside===b.id)
+      const awake=insideFolks.some(p=>!['睡觉','午睡'].includes(p.action))
+      const gaming=insideFolks.some(p=>/游戏|上网|夜宵|加班/.test(p.action||''))
+      if(!awake)continue
+      const glow=gaming?'#9ad8ff':'#ffe28a'
+      for(const u of [-14,14])pen.box(b.x+u,b.y+25.4,13,7.2,0.5,6.8,glow)
+     }
+    }
     // 警车/救护车到达现场后，渲染下车执勤/施救人员
     if(w.car?.state==='现场调查'&&visible(w.car)){
      actor(pen,{age:30,sex:'男',mood:55,wear:'制服',job:'警察',look:{top:'#2b4d78',pants:'#1e324a',shoes:'#222',hair:'#2b221e',skin:'#ecc09d',style:1,accessory:6,shape:2}},w.car.x+16,w.car.y+8,Math.PI,'work',sec,w.weather)
@@ -1241,8 +1268,20 @@ export function map(canvas,get,select){
       // 刚换姿势的 0.44 秒内，从上一姿势的地面状态缓到新姿势，落座/起身/收竿不再瞬移。
       const blend=a.prevPose?Math.min(1,(sec-a.since)/.44):1
       actor(pen,outfit(p,w.t,w.weather),a.x,y,yaw,pose,time,w.weather,0,a.prevPose??pose,a.prevT??time,blend,a.phase)
-      // 下雨天（小雨/暴雨）：户外行走居民自动撑开彩色 3D 雨伞！
-      if((w.weather===2||w.weather===3)&&p.age>=6){
+      // 交通工具多样性：轮椅（网购自备/伤病老人）与通勤自行车
+      if(p.mobility==='wheelchair'){
+       const cw=Math.cos(yaw),sw=Math.sin(yaw)
+       pen.box(a.x,y,4.8,10,9,5.5,'#4f5b66',yaw)
+       for(const side of [-5.2,5.2])pen.rod(a.x-sw*side,y+cw*side-0.6,4.2,a.x-sw*side,y+cw*side+0.6,4.2,4.2,'#262b30')
+      }else if(p.mobility==='bike'){
+       const cw=Math.cos(yaw),sw=Math.sin(yaw)
+       pen.rod(a.x-cw*7,y-sw*7,3.8,a.x+cw*7,y+sw*7,6.2,0.75,'#3c7ea6')
+       for(const end of [-7.5,7.5])pen.ball(a.x+cw*end,y+sw*end,3.6,3.4,1.2,3.4,'#22262b')
+      }
+      // 拟真雨伞：不是人人带伞！已购伞或当日有带伞（约60%，按人与天数固定避免闪烁）才撑开
+      const dayNum=Math.floor(w.t/1440)
+      const carriesUmbrella=p.hasUmbrella||((p.id*17+dayNum*31)%10)<6
+      if((w.weather===2||w.weather===3)&&p.age>=6&&carriesUmbrella){
        const uc=['#c44d4d','#3f789e','#d4a23a','#5d8e6b'][p.id%4]
        pen.rod(a.x+2.5,y,14,a.x+2.5,y,26.5,0.45,'#3d352e')
        pen.ball(a.x+2.5,y,26.8,9.5,9.5,3.8,uc)
@@ -1447,9 +1486,10 @@ export function map(canvas,get,select){
    card(b,-(depth?76:61)*scale,b.id===10&&plot?'墓园 · '+(plot+1)+'区':b.name,'','#253e3bd9')
   }
   if(labels&&povBlend<=.55){
-   card({x:east(110),y:south(244)},-(depth?52:40)*scale,'桂花小区','','#366457e6')
-   card({x:east(327),y:south(735)},-(depth?52:40)*scale,'南岸里','','#704a32e6')
+   card({x:east(110),y:south(244)},-(depth?52:40)*scale,'桂花小区 · 居民楼','','#366457e6')
+   card({x:east(327),y:south(735)},-(depth?52:40)*scale,'南岸里 · 老街区','','#704a32e6')
    card({x:east(1050),y:south(120)},-(depth?46:35)*scale,'垃圾站','','#3d664ae6')
+   card({x:B[0].x+62,y:B[0].y+10},-(depth?40:30)*scale,'快递驿站'+(w.parcels?.filter(x=>x.status==='待取件').length?' · '+w.parcels.filter(x=>x.status==='待取件').length+'件待取':''),'','#d4742ce6')
    for(const rt of w.routes||[])for(const st of rt.stops||[]){
     const col=rt.kind==='air'?'#2d5c85e6':rt.kind==='hsr'?'#2c567ce6':'#236b52e6'
     const names=st.passengers?.length?' ('+st.passengers.slice(0,2).join('、')+')':''
