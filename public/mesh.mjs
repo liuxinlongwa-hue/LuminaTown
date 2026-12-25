@@ -571,21 +571,21 @@ export function renderer(canvas) {
       const dayFactor = Math.max(0, Math.min(1, (L - 0.54) / 0.42));
       const duskFactor = Math.sin(dayFactor * Math.PI);
 
-      // 真实昼夜动态光照：天黑后自动压暗摄影棚 IBL 与曝光，切入深蓝月光 + 璀璨暖窗/霓虹夜景！
-      scene.environmentIntensity = 0.06 + dayFactor * 0.86;
-      webglRenderer.toneMappingExposure = 0.46 + dayFactor * 0.28;
-      sunLight.intensity = 0.12 + dayFactor * 1.18;
+      // 真实昼夜动态光照：夜晚呈现清晰柔和的「电影蓝调月光夜景」（既看清全城建筑道路，又突出暖窗与路灯光晕！）
+      scene.environmentIntensity = 0.22 + dayFactor * 0.70;
+      webglRenderer.toneMappingExposure = 0.62 + dayFactor * 0.14;
+      sunLight.intensity = 0.36 + dayFactor * 0.94;
       sunLight.color.setRGB(
-        0.34 + dayFactor * 0.66 + duskFactor * 0.10,
-        0.44 + dayFactor * 0.46 - duskFactor * 0.06,
-        0.82 - dayFactor * 0.08 - duskFactor * 0.24
+        0.52 + dayFactor * 0.48 + duskFactor * 0.10,
+        0.64 + dayFactor * 0.26 - duskFactor * 0.06,
+        0.92 - dayFactor * 0.16 - duskFactor * 0.22
       );
-      hemiLight.intensity = 0.06 + dayFactor * 0.27;
-      hemiLight.color.setRGB(0.10 + dayFactor * 0.50, 0.15 + dayFactor * 0.61, 0.30 + dayFactor * 0.62);
-      hemiLight.groundColor.setRGB(0.06 + dayFactor * 0.24, 0.09 + dayFactor * 0.31, 0.14 + dayFactor * 0.09);
-      rimLight.intensity = 0.03 + dayFactor * 0.08;
-      bloomPass.strength = 0.14 + (1 - dayFactor) * 0.44;
-      bloomPass.threshold = 0.72 + dayFactor * 0.22;
+      hemiLight.intensity = 0.18 + dayFactor * 0.18;
+      hemiLight.color.setRGB(0.24 + dayFactor * 0.36, 0.36 + dayFactor * 0.40, 0.58 + dayFactor * 0.34);
+      hemiLight.groundColor.setRGB(0.14 + dayFactor * 0.16, 0.19 + dayFactor * 0.21, 0.27 + dayFactor * 0.02);
+      rimLight.intensity = 0.08 + dayFactor * 0.06;
+      bloomPass.strength = 0.14 + (1 - dayFactor) * 0.34;
+      bloomPass.threshold = 0.76 + dayFactor * 0.18;
 
       // 太阳阴影视锥动态贴合镜头中心（支持拉远全景阴影不截断）
       const sunRange = Math.max(460, Math.min(3600, Math.max(width, height) / Math.max(0.18, scale) * 0.75));

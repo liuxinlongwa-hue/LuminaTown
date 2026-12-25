@@ -537,7 +537,10 @@ export function engine(w,save,ask=()=>{},live=false){
   // 主动补满真 DeepSeek AI 并发对话池（严格遵守冷却 nextTalk、3小时不重聊、不打断生病就医/赶路，随机抽人且不再强塞爆款视频话题！）
   const maxConc=Math.max(1,Math.min(10,Number(w.aiConcurrency??6)||6))
   if(live&&!w._aiPaused&&w.speed<=5&&dialogues.length<maxConc){
-   const free=P.filter(x=>!x.dead&&x.age>=12&&!x.prison&&!x.ill&&!x.forced&&!x.path&&!x.duty&&!x.emergency&&!x.mourning&&!x.chatWith&&!(x.hold>w.t)&&!(x.nextTalk>w.t)&&!['睡觉','午睡'].includes(x.action))
+   // 深夜 23:00-05:30 街头不再随手拦路人聊天，让准备归家的居民安心回家睡觉
+  const mDayTalk=w.t%1440
+  const lateNight=mDayTalk>=1380||mDayTalk<330
+  const free=P.filter(x=>!x.dead&&x.age>=12&&!x.prison&&!x.ill&&!x.forced&&!x.path&&!x.duty&&!x.emergency&&!x.mourning&&!x.chatWith&&!(x.hold>w.t)&&!(x.nextTalk>w.t)&&!['睡觉','午睡'].includes(x.action)&&(!lateNight||x.inside===42||x.inside===47))
    // 随机打乱顺序，避免永远只抓数组最前面的同几个人反复聊！
    for(let i=free.length-1;i>0;i--){const j=rand(i+1);[free[i],free[j]]=[free[j],free[i]]}
    for(const a of free){
@@ -1135,10 +1138,15 @@ function leisure(p,m){
    p.action='起床';wakeDream(p);return
   }
   if(p.forced!=null){
-   let id=p.forced;delete p.forced
-   if(p.idea&&p.idea.id===id){p.plan=p.idea;p.reason=p.idea.why;delete p.idea}
-   if(p.inside===id&&p.plan)return arrive(p)
-   go(p,id,t);return
+   // 深夜 23:30-05:00 非急救/非值班不再被闲逛指令拖在街上，优先回家睡觉
+   if((m>=1410||m<300)&&!p.duty&&!p.emergency&&p.forced!==1&&p.forced!==47&&p.forced!==h){
+    delete p.forced;delete p.idea
+   }else{
+    let id=p.forced;delete p.forced
+    if(p.idea&&p.idea.id===id){p.plan=p.idea;p.reason=p.idea.why;delete p.idea}
+    if(p.inside===id&&p.plan)return arrive(p)
+    go(p,id,t);return
+   }
   }
   if(p.age<6&&m>=p.wake&&m<p.bed){
    if(!here(p,h))return go(p,h,t)
@@ -1170,7 +1178,7 @@ function leisure(p,m){
     const planTxt=p.survivalPlan?`，原打算「${p.survivalPlan}」`:''
     ask(p,`清晨醒来做生存复盘：昨日现金${deltaTxt}（当前余额 ¥${Math.round(p.cash)}，职业：${p.job}${planTxt}）。结合现状想想今天怎么活下去、怎么赚钱或改善生活，可用 strategy 更新一句个人计划，并按需调用 actionTool。`)
    }else ask(p,'醒来了，安排今天')
-   p.bed=1260+rand(150);p.wake=360+rand(110)
+   p.bed=1260+rand(95);p.wake=360+rand(100)
   }
   if(p.order){let a=p.order;delete p.order;if(buy(p,a))return}
   if(p.energy<12&&p.age>2&&p.food>=15){
