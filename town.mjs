@@ -201,8 +201,11 @@ export function town(w,log,say,go,trade,relation){
   return true
  }
  function police(){
+  const homeX=B[9].x+28,homeY=B[9].road.y-12
   const job=w.cases[0]
   if(car.state==='待命'){
+   // 防止旧存档或漂移导致警车停在水池/草地/建筑里，待命时始终归位警局门前路边。
+   if(Math.hypot(car.x-homeX,car.y-homeY)>18){car.x=homeX;car.y=homeY;delete car.path}
    if(!job)return
    let officer=P.find(x=>!x.dead&&x.job==='警察'&&!x.duty&&!x.emergency&&!x.mourning&&x.action!=='睡觉'&&!(x.hold>w.t))
    if(!officer)return
@@ -212,10 +215,11 @@ export function town(w,log,say,go,trade,relation){
   let officer=P[car.officer]
   if(!officer||officer.dead||!officer.duty){
    if(officer)delete officer.duty
-   w.car.x=B[9].x+28;w.car.y=B[9].y+31;car.state='待命';delete car.officer;delete car.path;return
+   car.x=homeX;car.y=homeY;car.state='待命';delete car.officer;delete car.path;return
   }
   if(car.state==='返回警局取车'){
    if(officer.inside!==9)return
+   if(!job){delete officer.duty;delete car.officer;car.state='待命';car.x=homeX;car.y=homeY;return}
    car.path=route(car,B[job.site]);car.path.pop();car.state='出警中';officer.action='驾车出警';officer.inside=null
    log('出警',officer.name+' 驾驶警车前往'+B[job.site],officer,null,9)
   }
@@ -226,8 +230,10 @@ export function town(w,log,say,go,trade,relation){
    return
   }
   if(car.state==='出警中'){
-   // 警车停在路的南侧，警员下车到门口调查。
-   car.y+=21;officer.x=B[job.site].x;officer.y=B[job.site].y+26
+   // 精确停靠在目标建筑前的马路边（禁止驶入公园池塘或院落）
+   const site=B[job.site]
+   car.x=site.road.x;car.y=site.road.y+12
+   officer.x=site.x;officer.y=site.y+26
    car.state='现场调查';car.until=w.t+22;officer.at=job.site;officer.action='询问当事人'
    log('出警',officer.name+' 抵达现场调查'+job.kind,officer,null,job.site)
   }else if(car.state==='现场调查'&&w.t>=car.until){
@@ -240,7 +246,7 @@ export function town(w,log,say,go,trade,relation){
    car.state='返程';car.path=route(car,B[9]);officer.action='返回警局';w.cases.shift()
   }else if(car.state==='返程'){
    officer.at=officer.inside=9;officer.due=w.t;delete officer.duty;delete car.officer
-   car.state='待命';car.x+=28;car.y+=5
+   car.state='待命';car.x=homeX;car.y=homeY;delete car.path
   }
  }
  function animalLife(){

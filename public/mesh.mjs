@@ -57,14 +57,16 @@ void main() {
   vec4 base = uGround ? texture(uTexture, vUV) : vec4(vColor, 1.);
   vec3 col = base.rgb;
   if (uGround) {
-    // 无限分辨率程序化地表纹理：消除近景马赛克，区分草地叶片肌理与沥青颗粒！
+    // 多尺度程序化地表 PBR 肌理：大尺度草甸明暗斑块 + 近景草叶/沥青砂粒细节
+    float n0 = vnoise(vWorld * 0.008);
     float n1 = vnoise(vWorld * 0.12);
     float n2 = vnoise(vWorld * 0.45);
     float n3 = hash21(floor(vWorld * 1.6));
     bool isGrass = col.g > col.r + 0.04 && col.g > col.b + 0.06;
     if (isGrass) {
-      float detail = (n1 - 0.5) * 0.10 + (n2 - 0.5) * 0.09 + (n3 - 0.5) * 0.05;
-      col += vec3(detail * 0.65, detail * 1.15, detail * 0.45);
+      float patchTint = (n0 - 0.5) * 0.085;
+      float detail = (n1 - 0.5) * 0.095 + (n2 - 0.5) * 0.085 + (n3 - 0.5) * 0.045;
+      col += vec3(patchTint * 0.8 + detail * 0.65, patchTint * 0.95 + detail * 1.15, patchTint * 0.35 + detail * 0.45);
     } else {
       float grit = (n2 - 0.5) * 0.055 + (n3 - 0.5) * 0.04;
       col += vec3(grit);
@@ -147,8 +149,13 @@ export function renderer(canvas) {
     const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
-    const shade = (.70 + .30 * Math.max(0, (-.36 * nx - .40 * ny + .84 * nz) / len)) / 255;
-    const red = (color >> 16) * shade, green = ((color >> 8) & 255) * shade, blue = (color & 255) * shade;
+    // 半球环境光 + 主太阳光方向：暖色受光面与偏冷背光面，立体感显著增强
+    const sunDot = Math.max(0, (-.38 * nx - .42 * ny + .82 * nz) / len);
+    const skyHemi = 0.5 + 0.5 * (nz / len);
+    const shadeR = (0.58 + 0.34 * sunDot + 0.08 * skyHemi) / 255;
+    const shadeG = (0.60 + 0.32 * sunDot + 0.09 * skyHemi) / 255;
+    const shadeB = (0.66 + 0.25 * sunDot + 0.11 * skyHemi) / 255;
+    const red = (color >> 16) * shadeR, green = ((color >> 8) & 255) * shadeG, blue = (color & 255) * shadeB;
     vertex(a, red, green, blue); vertex(b, red, green, blue); vertex(c, red, green, blue);
     if (d) { vertex(a, red, green, blue); vertex(c, red, green, blue); vertex(d, red, green, blue); }
   }

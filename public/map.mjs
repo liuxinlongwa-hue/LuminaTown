@@ -552,9 +552,18 @@ export function map(canvas,get,select){
   let grave=stones.find(v=>over(v,10,19))
   if(grave)return ['person',grave.p.id]
   let van=vehicles.get('ambulance')
-  if(van&&Math.hypot(van.x-x,van.y-y)<18)return ['room',1]
+  if(van&&Math.hypot(van.x-x,van.y-y)<20){
+   const aid=get().rescue?.job?.id
+   if(aid!=null)return ['person',aid]
+   cx=van.x;cy=van.y;return null
+  }
   let car=vehicles.get('car')
-  if(car&&Math.abs(car.x-x)<24&&Math.abs(car.y-y-10)<15)return ['room',9]
+  if(car&&Math.abs(car.x-x)<24&&Math.abs(car.y-y-6)<16){
+   const oid=get().car?.officer
+   if(oid!=null)return ['person',oid]
+   // 待命警车点击时平滑居中观察车辆本身，不再强制跳转到警局建筑
+   cx=car.x;cy=car.y;return null
+  }
   for(let pet of get().animals){
    let pt=vehicles.get(pet.name)
    if(pt&&!pet.store&&get().people[pet.owner]?.inside==null&&Math.abs(pt.x+(pet.owner==null?0:13)-x)<11&&Math.abs(pt.y-y-6)<10)return pet.owner==null?['room',49]:['person',pet.owner]
@@ -753,19 +762,71 @@ export function map(canvas,get,select){
     }
     let ts=131
     const tr=n=>{ts=(ts*16807)%2147483647;return Math.floor(ts/2147483647*n)}
-    for(let x=-2200;x<3400;x+=130)for(let y=-1400;y<2600;y+=130){
-     const tx=x+tr(50)-25,ty=y+tr(50)-25
-     if(Math.abs(tx-740)<62||nearRoad(tx,ty)||nearInfra(tx,ty)||B.some(b=>Math.abs(tx-b.x)<72&&ty>b.y-58&&ty<b.road.y+42))continue
-     if(tr(4)===0)continue
-     const s=0.8+tr(55)/100
-     if(tr(3)===0){
-      pen.rod(tx,ty,0.2,tx,ty,10*s,1.3*s,'#6b4c34')
-      for(let j=0;j<3;j++)pen.ball(tx,ty,(10+j*7.5)*s,(10-j*2.1)*s,(10-j*2.1)*s,4.2*s,pinePal[j])
+    // 1) 农场木栅栏与公共建筑门前石板花箱（打破孤立感，增强地方感与街道层次）
+    for(const fid of [4,5]){
+     const fb=B[fid];if(!fb)continue
+     for(let u=-68;u<=68;u+=17)for(const v of [-48,48])pen.box(fb.x+u,fb.y+v,4,2.4,2.4,8,'#7b5838')
+     for(const v of [-48,48])pen.box(fb.x,fb.y+v,5.5,138,1.4,1.6,'#9b7148')
+     for(const u of [-68,68])pen.box(fb.x+u,fb.y,5.5,1.4,98,1.6,'#9b7148')
+    }
+    for(const sid of [0,1,2,3,8,9,42,44,45,46,47,53,54]){
+     const sb=B[sid];if(!sb)continue
+     // 门前微广场铺装 + 两侧矮花箱与灌木
+     pen.box(sb.x,sb.y+38,0.14,108,22,0.28,'#cfc7b4')
+     for(const sx of [-42,42]){
+      pen.box(sb.x+sx,sb.y+38,2.8,14,10,5.6,'#9b8f7e')
+      pen.ball(sb.x+sx,sb.y+38,6.8,5.8,4.2,3.4,leafPal[1])
+      if(sid%2===0)pen.ball(sb.x+sx+2.2,sb.y+37,8.8,1.7,1.7,1.5,'#e88b9c')
+     }
+    }
+    // 2) 街区路边公交候车亭与长椅（沿主干道节奏布设）
+    for(const rd of roads)for(let i=1;i<rd.length;i++){
+     const ax=rd[i-1].x,ay=rd[i-1].y,bx=rd[i].x,by=rd[i].y
+     const len=Math.hypot(bx-ax,by-ay)
+     if(len<240)continue
+     const mx=(ax+bx)/2,my=(ay+by)/2,nx=-(by-ay)/len,ny=(bx-ax)/len
+     const sx=mx+nx*34,sy=my+ny*34
+     if(Math.abs(sx-740)<70||nearInfra(sx,sy)||B.some(b=>Math.abs(sx-b.x)<82&&sy>b.y-68&&sy<b.road.y+46))continue
+     const yaw=Math.atan2(by-ay,bx-ax)
+     if((i+Math.floor(len))%3===0){
+      pen.box(sx,sy,1.5,24,8,3,'#9e7348',yaw)
+      pen.box(sx,sy,14,28,10,1.6,'#3c6e5b',yaw)
+      pen.rod(sx-Math.cos(yaw)*10,sy-Math.sin(yaw)*10,0.4,sx-Math.cos(yaw)*10,sy-Math.sin(yaw)*10,14,0.8,'#4f5a5c')
+      pen.rod(sx+Math.cos(yaw)*10,sy+Math.sin(yaw)*10,0.4,sx+Math.cos(yaw)*10,sy+Math.sin(yaw)*10,14,0.8,'#4f5a5c')
      }else{
-      pen.rod(tx,ty,0.2,tx,ty,11*s,1.2*s,'#74533c')
-      pen.ball(tx,ty,15*s,7.4*s,7*s,7.2*s,leafPal[0])
-      pen.ball(tx-3*s,ty+2*s,19*s,4.8*s,4.4*s,4.8*s,leafPal[1])
-      pen.ball(tx+3*s,ty-2*s,20*s,4.2*s,3.8*s,4.2*s,tr(4)===0?leafPal[2]:leafPal[1])
+      // 绿化花坛灌木带
+      pen.ball(sx,sy,3.2,8.5,5.5,4.0,leafPal[0])
+      pen.ball(sx+Math.cos(yaw)*9,sy+Math.sin(yaw)*9,2.8,6.2,4.8,3.4,leafPal[1])
+      if((i+Math.floor(sx))%2===0)pen.ball(sx-Math.cos(yaw)*6,sy-Math.sin(yaw)*6,4.2,2.1,2.1,1.7,'#f0b35e')
+     }
+    }
+    // 3) 有疏密节奏的成片林丛（乔木+伴生灌木+石块），告别均匀撒点的稀疏荒原
+    for(let x=-2200;x<3400;x+=135)for(let y=-1400;y<2600;y+=135){
+     const tx=x+tr(64)-32,ty=y+tr(64)-32
+     if(Math.abs(tx-740)<62||nearRoad(tx,ty)||nearInfra(tx,ty)||B.some(b=>Math.abs(tx-b.x)<74&&ty>b.y-60&&ty<b.road.y+42))continue
+     const cluster=tr(5)
+     if(cluster===0){
+      // 偶发草坡石块 + 矮灌木
+      pen.ball(tx,ty,2.6,6.5,5.2,3.4,'#8f928d')
+      pen.ball(tx+7,ty+4,2.8,4.6,4.1,3.1,leafPal[0])
+      continue
+     }
+     const s=0.88+tr(65)/100
+     const count=cluster>=3?2:1
+     for(let c=0;c<count;c++){
+      const gx=tx+(c?tr(34)-17:0),gy=ty+(c?tr(34)-17:0)
+      if(Math.abs(gx-740)<62||nearRoad(gx,gy)||nearInfra(gx,gy)||B.some(b=>Math.abs(gx-b.x)<74&&gy>b.y-60&&gy<b.road.y+42))continue
+      const sc=c?s*0.72:s
+      if(tr(3)===0){
+       pen.rod(gx,gy,0.2,gx,gy,10*sc,1.35*sc,'#6b4c34')
+       for(let j=0;j<3;j++)pen.ball(gx,gy,(10+j*7.5)*sc,(10.5-j*2.1)*sc,(10.5-j*2.1)*sc,4.4*sc,pinePal[j])
+      }else{
+       pen.rod(gx,gy,0.2,gx,gy,11*sc,1.25*sc,'#74533c')
+       pen.ball(gx,gy,15*sc,7.8*sc,7.4*sc,7.5*sc,leafPal[0])
+       pen.ball(gx-3.2*sc,gy+2.2*sc,19*sc,5.0*sc,4.6*sc,5.0*sc,leafPal[1])
+       pen.ball(gx+3.2*sc,gy-2.2*sc,20*sc,4.4*sc,4.0*sc,4.4*sc,tr(4)===0?leafPal[2]:leafPal[1])
+      }
+      if(!c&&tr(2)===0)pen.ball(gx+7*sc,gy+5*sc,2.6*sc,4.5*sc,4.0*sc,2.8*sc,leafPal[0])
      }
     }
    })
