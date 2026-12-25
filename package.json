@@ -1,0 +1,25 @@
+{
+  "name": "lumina-town",
+  "version": "1.0.0",
+  "description": "LuminaTown (拾光城) — A zero-dependency 3D AI civilization sandbox where 180 autonomous LLM residents build an economy, short-video culture, romance, justice, and life from ¥0.",
+  "type": "module",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs",
+    "offline": "TOWN_OFFLINE=1 node server.mjs"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "keywords": [
+    "ai-agents",
+    "generative-agents",
+    "city-simulation",
+    "webgl",
+    "zero-dependency",
+    "deepseek",
+    "emergent-behavior",
+    "short-video-ecosystem"
+  ],
+  "license": "MIT"
+}

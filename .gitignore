@@ -1,0 +1,17 @@
+# Local databases & runtime saves
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite.bak*
+*.db
+
+# Secrets & environment
+.env
+.env.*
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+__pycache__/
+*.log
+node_modules/

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>拾光镇 · 连接 DeepSeek</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+body{overflow:auto;background:linear-gradient(#e1efdc,#faf4de);display:grid;place-items:center;min-height:100dvh;padding:20px}
+article{width:min(446px,100%);background:var(--paper);border:1px solid #d2d6b9;border-radius:22px;padding:clamp(22px,5vw,36px);box-shadow:0 8px 0 #44664114,0 20px 60px #44664115}
+.brand{color:var(--green);font-size:18px}h1{font-size:25px;margin:24px 0 8px}p{color:#697359}label{font-weight:700;display:block;margin:28px 0 10px}input,button{width:100%;padding:13px}button{margin:14px 0}small{line-height:1.8;display:block}#notice{font-weight:600;font-size:13px}button:disabled{opacity:.62;cursor:wait}svg{width:44px}a{color:var(--green)}
+</style>
+</head>
+<body><article>
+<div class="brand"><svg viewBox="0 0 22 21" shape-rendering="crispEdges"><path fill="#375a43" d="M1 18h20v2H1zM3 9h16v10H3z"/><path fill="#ffe4a6" d="M5 8h12v10H5z"/><path fill="#d66538" d="M1 9h2V7h2V5h3V3h2V1h2v2h2v2h2v2h3v2h2v2H1z"/><path fill="#477368" d="M7 12h3v3H7zm5 0h3v6h-3z"/></svg>拾光镇</div>
+<h1>连接 DeepSeek Flash</h1>
+<p id="summary">正在读取本机状态…</p>
+<form autocomplete="off">
+<label for="key">DeepSeek API Key</label>
+<input type="password" id="key" placeholder="sk-…" autocomplete="new-password" maxlength="203" spellcheck="false">
+<button class="primary" disabled>验证连接</button>
+</form>
+<div role="status" id="notice"></div>
+<small id="budget"></small>
+<small>手动输入的密钥验证成功后自动保存到本机 macOS 登录钥匙串。更换密钥不会重置游戏进度和今日用量。验证只查询模型列表。</small>
+<p><a id="back" href="/" hidden>返回小镇</a></p>
+<p><a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">前往 DeepSeek 创建新密钥 ↗</a></p>
+</article><script type="module" src="/setup.mjs"></script></body></html>

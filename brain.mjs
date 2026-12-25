@@ -1,0 +1,102 @@
+import {circle,outlook,reserve,progress,stamp,buildings,weather,seasonOf,weekdayOf} from './public/world.mjs'
+import {getIndustry,inferIndustryKey,scoreCustomerFit} from './industries.mjs'
+const rules='你是拾光城中一个真实活着的普通人。只依据亲历、记忆与听闻做决定，不知道幕后原因。梦和传闻不是事实。用中文输出JSON，只有存在交往对象时才可输出speech，限自己的一句自然口语（不超过32字），不写姓名前缀或旁白，不代替对方回答。避免套话和反复问候。日常聊天优先围绕眼前的人、当下处境、工作、感情、家庭、天气与生活琐事自然交流，绝大多数时候不要动不动就提短视频、流量密码或自媒体（除非对方先聊起或你确实特别有表达欲）。不要把数值或标签说出口。只有当你特别想发声、吐槽、引流或记录奇事时，才可附postVideo对象{title,caption,tag,intent,boostBudget,boostTarget}（title不超过24字，平时省略）。你还可以根据生存处境自由调用城市工具，附actionTool对象{tool,amount,targetId,industryKey}（仅确有需要时填）：part_time(打零工赚快钱)、find_job(求职)、quit_job(辞职)、rent_home(租房)、bank_loan(申请贷款)、bank_repay(还贷)、open_shop(低价盘活法拍空铺或创业开店)、see_doctor(去医院看病)、lend_money(借钱给朋友需targetId与amount)、call_police(报警举报)、dark_act(仅当你极度绝望/贪婪/被背叛且道德低落时铤而走险)。结合刚刚听见的原话、两人经历、当下行动谈一件具体的事，接住对方的问题。可以不说话，聊完时finish为true。独处时省略speech。thought可填写一句不说出口的个人真实观点或推断（不写推理过程），dream仅做梦时填写，go仅需要行动时填地点编号。可以自由创造合理的个人活动，附activity短语及reason动机，如在树下画一幅画。不要假定交易成功或替他人作决定。熟人间可以邀请未来三天一起活动，speech须明确说出时间地点，并附invite对象，day为今天0明天1后天2，minute为从零点起算的分钟数，place可选7公园、11广场、43森林、44图书馆或下方特色场所中的任意地点编号。只有接受待确认邀约时才填accept:true。无关字段省略。基础地点：'+buildings.map(b=>b.id+b.name).join(' ')
+export function messages(p,w,history,task,target,dialogue){
+ const q=w.people[target],r=p.rel[target]
+ const other=q&&{姓名:dialogue?.reason?undefined:q.name,来意:dialogue?.reason,可见行动:q.action,关系:r&&{我的印象:outlook(p,q,w.t),信任:r.trust,好感:r.like,交谈次数:r.talks},刚听到的原话:dialogue?.last,共同经历:p.memory.filter(e=>e&&e.kind!=='心声'&&typeof e.msg==='string'&&e.msg.includes(q.name)&&e.msg.includes(p.name)).slice(-5)}
+ // 本轮只取少量与对方相关或最近的重要经历，控制长期运行的输入长度。
+ const important=p.memories||[]
+ const relevant=q?important.filter(e=>e.peer===q.id).slice(-2):[]
+ const recall=[...new Set([...relevant,...important.slice(-4).reverse()])].slice(0,4)
+ const plans=w.agenda?.filter(a=>a.ids.includes(p.id)).sort((a,b)=>a.time-b.time).slice(0,4).map(a=>[stamp(a.time),buildings[a.place].name,a.action,w.people[a.ids.find(id=>id!==p.id)]?.name])
+ const focus=p.aim&&{目标:p.aim.title,进展:progress(p,w.people,w.t),需要:p.aim.target,原因:p.aim.why}
+ const divine=['回应神谕','感受托梦','梦醒回想'].includes(task)
+ const activeEmo=p.emotions?Object.entries(p.emotions).filter(([,v])=>v>=20).map(([k,v])=>k+v).join('、'):''
+ const heardNews=(w.rumors||[]).filter(u=>u.knownBy.includes(p.id)).slice(0,2).map(u=>u.msg)
+ const inPrison=!!(p.prison&&p.prison.until>w.t)
+ const hotVideos=(w.videos||[]).filter(v=>v.isHot).slice(0,1).map(v=>`《${v.title}》(${v.authorName})`)
+ const sharedVid=!inPrison&&p.sharedVideo&&w.t-p.sharedVideo.t<360?`${p.sharedVideo.fromName}转发的《${p.sharedVideo.title}》`:undefined
+ const watchedVid=!inPrison&&p.lastVideo&&w.t-p.lastVideo.t<180?`《${p.lastVideo.title}》`:undefined
+ const vp=w.videoPlatform||{}
+ const isCreator=!inPrison&&((p.followers?.length||0)>=5||(p.creatorStats?.posts||0)>=2)
+ const showMediaCtx=!inPrison&&(isCreator||Math.random()<0.18)
+ const trendTags=(vp.trendingTopics||[]).filter(x=>!x.saturated).slice(0,2).map(x=>x.tag)
+ const myMedia=showMediaCtx?{人设:p.creatorPersona||'普通市民',粉丝:p.followers?.length||0,今日热词:vp.hotTopicOverride||trendTags.join('、')||undefined}:undefined
+ const featSpots=inPrison?undefined:(w.plots||[]).filter(l=>l.open&&!l.closed&&l.kind>=3).map(l=>{
+  const ik=l.industryKey||inferIndustryKey(l.name,l.kind)
+  const ind=getIndustry(ik)
+  return {id:l.id,name:l.name,label:ind.label,fit:scoreCustomerFit(p,ik,w)}
+ }).sort((a,b)=>b.fit-a.fit).slice(0,6).map(x=>`${x.id}${x.name}(${x.label})`).join(' ')
+ const closedCount=(w.plots||[]).filter(l=>l.closed&&l.open&&l.kind>=3).length
+ const loanBal=typeof p.loan==='object'&&p.loan?(p.loan.balance||0):(Number(p.loan)||0)
+ const recordTxt=p.criminalRecord?.length?`曾服刑 ${p.criminalRecord.length} 次（${p.criminalRecord.slice(-2).map(r=>r.crime).join('、')}，公职禁入且求职受阻）`:undefined
+ const prisonInfo=inPrison?{罪名:p.prison.crime,改造进度:(p.prison.reform||0)+'%',剩余小时:Math.max(1,Math.ceil((p.prison.until-w.t)/60))}:undefined
+ const financeStatus={人生轨迹:p.lifePath||'安稳平凡',银行贷款:loanBal,案底记录:recordTxt,失信黑名单:(w.blacklist||[]).includes(p.id)?'是（禁止贷款/投流）':undefined,城内可拍低价空铺:inPrison?undefined:(closedCount||undefined)}
+ const prisonTaskHint=inPrison?'【你在拾光监狱服刑中，失去人身自由且没有手机，严禁说自己在外面或刷短视频，也不要填 postVideo/go/invite/actionTool。请结合你的罪名与性格，真实表达狱中心境：如懊悔反思、盘算出狱后重新做人、思念家人，或心怀怨恨打算出狱报复/另作打算。】':''
+ let now={季节:seasonOf(w.t).name,星期:weekdayOf(w.t).name,兴趣:p.hobby||p.interests,服刑状态:prisonInfo,自媒体近况:myMedia,生存与财务:financeStatus,特色消费与约会场所:featSpots||undefined,听说的近事:inPrison?undefined:(heardNews.length?heardNews:undefined),全网热议:showMediaCtx&&hotVideos.length?hotVideos:undefined,朋友转发:sharedVid,刚刷到的视频:showMediaCtx?watchedVid:undefined,刚才的感受:divine?p.reaction:undefined,情绪状态:activeEmo||undefined,孕期:p.pregnancy?(p.pregnancy.checked?'怀孕中（已产检，预产期'+stamp(p.pregnancy.dueAt)+'）':'怀孕中（待产检，预产期'+stamp(p.pregnancy.dueAt)+'）'):undefined,生命剩余分钟:p.deathAt==null?undefined:p.deathAt-w.t,价值取向:p.values,近期目标:focus,希望留存的生活费:reserve(p),相熟的朋友:circle(p,w.people,w.t).slice(0,4).map(x=>x.name),近期变化:p.changes?.[0]?.msg,待确认邀约:inPrison?undefined:(dialogue?.offer&&[stamp(dialogue.offer.time),buildings[dialogue.offer.place].name]),日程:inPrison?undefined:plans,长期记忆:recall.map(e=>stamp(e.t)+e.msg),时间:stamp(w.t),地点:inPrison?'拾光监狱（在押监舍）':buildings[p.inside??p.at].name,行动:p.action,年龄:p.age,职业:inPrison?'在押服刑人员（原：'+p.job+'）':p.job,技能:p.skills,学段:p.level,住所:inPrison?'拾光监狱':(p.home==null?'无固定住所':buildings[p.home].name),身体情况:p.ill,体力:p.energy,动机:p.reason,目标:p.goal,余额:p.cash,心情:p.mood,饱腹:p.food,天气:p.inside==null&&!inPrison?weather[w.weather]:undefined,感觉异常:p.odd,重要经历:p.key,近期:p.memory.slice(-5),交往对象:other,任务:divine?task+'。上面的经历仅作情境，结合性格补充一句新的内心感受 thought，不说话，不重复发放奖励或改变寿命，梦境不是事实。':(task+prisonTaskHint)}
+ return [{role:'system',content:rules},{role:'user',content:p.prompt},...history,{role:'user',content:JSON.stringify(now)}]
+}
+export function cost(hit,miss,out){return (hit*.04+miss*2+out*8)/1e6}
+export function brain(db,w,apply,token=process.env.DEEPSEEK_API_KEY,request=fetch){
+ db.exec('CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY,data TEXT); CREATE TABLE IF NOT EXISTS usage(day TEXT,person INTEGER,hit INTEGER,miss INTEGER,out INTEGER,fee REAL)')
+ const date=()=>new Date().toLocaleDateString('sv-SE')
+ let maxConc=Math.max(1,Math.min(10,Number(w.aiConcurrency??6)||6))
+ let inFlight=0,error='',last=0,retryAt=0,generation=0
+ function stats(){
+  return {enabled:!!token,busy:inFlight>0,inFlight,maxConcurrency:maxConc,error,paused:isPaused(),...db.prepare('SELECT count(*) calls,total(hit) hit,total(miss) miss,total(out) output,total(fee) fee FROM usage WHERE day=?').get(date())}
+ }
+ function isPaused(){return !token||w.speed>5||(!!error&&Date.now()<retryAt)}
+ function setConcurrency(next){
+  maxConc=Math.max(1,Math.min(10,Math.round(Number(next)||6)))
+  w.aiConcurrency=maxConc
+ }
+ function setBudget(){}
+ function available(){
+  if(!token||w.speed>5)return false
+  const now=Date.now()
+  if(retryAt>now)return false
+  // 402/错误重试阶段仅放行 1 个探针请求，成功后立刻恢复满并发
+  if(error&&inFlight>0)return false
+  return inFlight<maxConc&&now-last>=Math.max(350,Math.round(1400/maxConc))
+ }
+ async function ask(p,task,target,dialogue){
+  if(!available())return
+  const old=JSON.parse(db.prepare('SELECT data FROM sessions WHERE id=?').get(p.id)?.data||'[]')
+  let m=messages(p,w,old,task,target,dialogue)
+  if(Buffer.byteLength(JSON.stringify(m))>36000){
+   let highlights=db.prepare("SELECT msg FROM events WHERE (a=? OR b=?) AND kind IN ('家庭','生死','神谕','日记','异常') ORDER BY id DESC LIMIT 12").all(p.id,p.id).reverse()
+   m=messages(p,w,[{role:'user',content:'往事摘录'+JSON.stringify(highlights)},...old.slice(-4)],task,target,dialogue)
+  }
+  const max=cost(0,Buffer.byteLength(JSON.stringify(m))+2048,256)
+  const current=generation
+  inFlight++;last=Date.now()
+  const start=w.t,epoch=w.epoch,revision=p.revision,reaction=p.reaction,day=date()
+  const reserve=db.prepare('INSERT INTO usage VALUES(?,?,0,0,0,?)').run(day,p.id,max)
+  try{
+   let r=await request('https://api.deepseek.com/chat/completions',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({model:'deepseek-flash',messages:m,thinking:{type:'disabled'},response_format:{type:'json_object'},max_tokens:256})})
+   if(!r.ok){
+    db.prepare('DELETE FROM usage WHERE rowid=?').run(reserve.lastInsertRowid)
+    if(current!==generation)return false
+    if(r.status===402){error='DeepSeek 余额不足（HTTP 402），每 10 秒自动重试中…';retryAt=Date.now()+10000}
+    else{error='DeepSeek 返回 HTTP '+r.status+'，10 秒后自动重试…';retryAt=Date.now()+10000}
+    return
+   }
+   let data=await r.json(),u=data.usage,hit=u.prompt_cache_hit_tokens||0,miss=u.prompt_tokens-hit,out=u.completion_tokens
+   if(![hit,miss,out].every(n=>Number.isInteger(n)&&n>=0))throw Error()
+   db.prepare('UPDATE usage SET hit=?,miss=?,out=?,fee=? WHERE rowid=?').run(hit,miss,out,cost(hit,miss,out),reserve.lastInsertRowid)
+   if(current!==generation)return false
+   let content=data.choices[0].message.content,obj=JSON.parse(content)
+   if(!obj||typeof obj!=='object')throw Error()
+   error='';retryAt=0
+   if(p.dead||(!dialogue&&reaction!==p.reaction)||epoch!==w.epoch||revision!==p.revision||w.t-start>Math.max(30,16*w.speed))return false
+   const accepted=apply(p,obj,target,task,dialogue)
+   // 已离场或被打断的回复不能在下一次对话中变成既成事实。
+   if(accepted!==false)db.prepare('INSERT OR REPLACE INTO sessions VALUES(?,?)').run(p.id,JSON.stringify([...m.slice(2),{role:'assistant',content}]))
+   return accepted
+  }catch{if(current!==generation)return false;error='网络请求异常，10 秒后自动重试…';retryAt=Date.now()+10000}
+  finally{inFlight=Math.max(0,inFlight-1)}
+ }
+ // 旧请求仍须计费，但不应使新连接进入冷却或发出旧回复。
+ function replaceKey(next){token=next;generation++;error='';retryAt=0;last=0}
+ return {stats,ask,available,replaceKey,setBudget,setConcurrency,isPaused}
+}
