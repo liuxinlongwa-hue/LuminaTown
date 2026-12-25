@@ -118,7 +118,11 @@ function extra(p){
 function details(id){
  let s=w.shops[id],lot=w.plots[id-baseCount],out=''
  if(houseId(id))out+='<div class="row">房主 '+link('person',w.owners[id]??lot?.owner,w.people[w.owners[id]??lot?.owner]?.name??'待继承')+'</div>'
- if(lot&&lot.kind>=0)out+='<div class="box">'+(lot.closed?'停业':lot.open?'已竣工':lot.approval>w.t?'建设审批中':'施工中')+' · 总投资 ¥'+lot.cost+(!lot.open?'<br>预计落成 '+stamp(lot.ready):'')+(lot.kind>=3?'<br>原料 '+projects[lot.kind].inputs.join('、')+' → '+projects[lot.kind].product+'<br>供货 '+(lot.source||'待采购')+' · 销往 '+(lot.buyer||'待销售')+'<br>最近净现金流 ¥'+(lot.profit||0)+' · 累计 ¥'+(lot.total||0):'')+'</div>'
+ if(lot&&lot.kind>=0){
+  const nm=String(lot.name||'')
+  const commercial=/娱乐|影院|游乐|夜市|KTV|商业街|商城|大厦|公司|科技|电子|信息|中心|售楼|车行|4S/.test(nm)
+  out+='<div class="box">'+(lot.closed?'停业':lot.open?'已竣工':lot.approval>w.t?'建设审批中':'施工中')+' · 总投资 ¥'+lot.cost+(!lot.open?'<br>预计落成 '+stamp(lot.ready):'')+(commercial?'<br>业态：'+(/娱乐|影院|游乐|夜市/.test(nm)?'休闲娱乐综合体':/商业街|商城/.test(nm)?'商业零售街区':'科技写字楼 / 商务中心')+'<br>最近净现金流 ¥'+(lot.profit||0)+' · 累计 ¥'+(lot.total||0):lot.kind>=3?'<br>原料 '+projects[lot.kind].inputs.join('、')+' → '+projects[lot.kind].product+'<br>供货 '+(lot.source||'待采购')+' · 销往 '+(lot.buyer||'待销售')+'<br>最近净现金流 ¥'+(lot.profit||0)+' · 累计 ¥'+(lot.total||0):'')+'</div>'
+ }
  if(s.boss!=null&&!houseId(id))out+='<div class="row">经营者 '+link('person',s.boss,w.people[s.boss].name)+'</div>'
  if(lot?.kind>=3)out+='<h3>在职员工</h3><div class="row">'+(w.people.filter(p=>!p.dead&&p.site===id).map(p=>link('person',p.id,p.name)).join('')||'暂无雇员')+'</div>'
  if(id===1)out+='<div class="box">120 救护车 · '+w.rescue.state+'　等待 '+w.rescue.queue.length+' 人<br>'+(w.people[w.rescue.job?.id]?.name||'')+'</div>'

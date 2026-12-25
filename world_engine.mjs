@@ -384,15 +384,21 @@ export function worldEngine(w, log) {
       const maxPos = n - 1;
       if (r.pos >= maxPos) { r.pos = maxPos; r.dir = -1; r.dwell = 12; }
       else if (r.pos <= 0) { r.pos = 0; r.dir = 1; r.dwell = 12; }
-      // 到站检测与客流更新
+      // 到站检测与实名客流更新
       const nearIdx = Math.round(r.pos);
       if (Math.abs(r.pos - nearIdx) < r.speed * 0.6 && r.stopIdx !== nearIdx) {
         r.stopIdx = nearIdx;
         r.dwell = 10;
         const st = r.stops[nearIdx];
         st.waiting = Math.max(0, Math.min(8, st.waiting + Math.floor(Math.random() * 4) - 1));
+        const pool = (w.people || []).filter(p => !p.dead && p.age >= 12);
+        st.passengers = [];
+        for (let k = 0; k < Math.min(st.waiting, pool.length); k++) {
+          const p = pool[(nearIdx * 7 + k * 5 + Math.floor(w.t / 30)) % pool.length];
+          if (p && !st.passengers.includes(p.name)) st.passengers.push(p.name);
+        }
         if (w.t % 60 === 0 || r.kind === 'air') {
-          log('交通', `${r.name} 抵达「${st.name}」，候车/候机 ${st.waiting} 人。`, null, null, 53);
+          log('交通', `${r.name} 抵达「${st.name}」，候车/候机 ${st.waiting} 人${st.passengers.length ? '（' + st.passengers.slice(0, 3).join('、') + '）' : ''}。`, null, null, 53);
         }
       }
     }

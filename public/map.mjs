@@ -451,6 +451,10 @@ export function pickCinemaShot(w,lastId=null,recent=[]){
   else if(p.mourning){score+=85;reason='参加葬礼'}
   if(p.reaction&&w.t-p.reaction.t<10){score+=70;reason=p.reaction.kind+'反应'}
   if(p.until>w.t){score+=66;reason='对话中'}
+  if(/招标|竞标/.test(s)){score+=95;reason='重要 · 招标动态'}
+  else if(/开工|施工|开垦|建房|建楼/.test(s)){score+=82;reason='建设动态'}
+  else if(/招工|雇佣/.test(s)){score+=74;reason='招工动态'}
+  else if(/拉货|货车|搬运|加班|夜宵/.test(s)){score+=58;reason=s}
   if(act?.type==='fish'){score+=act.phase==='reel'||act.phase==='catch'?72:58;reason=s||'湖边钓鱼'}
   else if(act?.type==='visit'){score+=60;reason=s||'墓前祭拜'}
   else if(act?.playmate!=null){score+=62;reason=s||'结伴玩耍'}
@@ -482,7 +486,7 @@ export function map(canvas,get,select){
  const dy=(x,y)=>(cos()*y/tilt()-sin()*x)/scale
  let bg,layout,fog,vehicles=new Map()
  const ctx=canvas.getContext('2d'),pos=new Map()
- let cx=east(520),cy=south(333),z=.92,scale=1,ox,oy,start,labels=true,follow=null,hover=null
+ let cx=east(520),cy=south(333),z=.92,scale=1,ox,oy,start,labels=true,follow=null,hover=null,selectedVehicle=null
  function zoom(f,x=canvas.clientWidth/2,y=canvas.clientHeight/2){
   let old=z;z=Math.max(.12,Math.min(7,z*f));cx+=dx(x-canvas.clientWidth/2,y-canvas.clientHeight/2)*(1-old/z);cy+=dy(x-canvas.clientWidth/2,y-canvas.clientHeight/2)*(1-old/z)
  }
@@ -561,8 +565,17 @@ export function map(canvas,get,select){
   if(car&&Math.abs(car.x-x)<24&&Math.abs(car.y-y-6)<16){
    const oid=get().car?.officer
    if(oid!=null)return ['person',oid]
-   // 待命警车点击时平滑居中观察车辆本身，不再强制跳转到警局建筑
+   selectedVehicle={key:'car',label:'警车 · '+(get().car?.state||'待命'),x:car.x,y:car.y,until:performance.now()+4200}
    cx=car.x;cy=car.y;return null
+  }
+  for(let i=0;i<(get().cars?.length||0);i++){
+   const ac=vehicles.get('auto'+i)
+   if(ac&&Math.abs(ac.x-x)<22&&Math.abs(ac.y-y)<16){
+    const obj=get().cars[i],dest=B[obj.dest]?.name||'镇内巡游'
+    const kind=i<2?'物流小货车 · 运输建材/农产品':'居民私家车 · '+(obj.wait?'礼让/等灯中':'行驶中')
+    selectedVehicle={key:'auto'+i,label:kind+' → '+dest,x:ac.x,y:ac.y,until:performance.now()+4200}
+    cx=ac.x;cy=ac.y;return null
+   }
   }
   for(let pet of get().animals){
    let pt=vehicles.get(pet.name)
@@ -685,7 +698,7 @@ export function map(canvas,get,select){
     pen.box(dx,dy-10,12,64,24,24,'#60876d')
     pen.box(dx,dy-10,25.2,68,28,2.4,'#3e5c48')
     for(const u of [-18,0,18])pen.box(dx+u,dy+10,4,13,12,8,u<0?'#568265':u>0?'#5f7f9e':'#b88848')
-    // 公园内草地步行小径（连接入口、秋千、长椅与西侧钓鱼栈桥，让行走更有真实归属感）
+    // 公园内草地步行小径与木质四角凉亭（连接入口、秋千、长椅与西侧钓鱼栈桥）
     if(B[7]){
      const pk=B[7]
      pen.box(pk.x-18,pk.y+36,0.16,12,56,0.32,'#c7b892')
@@ -693,6 +706,13 @@ export function map(canvas,get,select){
      pen.box(pk.x-44,pk.y-12,0.16,12,32,0.32,'#c7b892')
      pen.box(pk.x-12,pk.y-12,0.16,44,10,0.32,'#c7b892')
      pen.box(pk.x+2,pk.y+12,0.16,10,22,0.32,'#c7b892')
+     // 公园凉亭（红柱 + 灰瓦攒尖顶 + 底座）
+     const gx=pk.x-38,gy=pk.y+14
+     pen.box(gx,gy,0.8,22,22,1.6,'#cfc7b4')
+     for(const sx of [-8.5,8.5])for(const sy of [-8.5,8.5])pen.rod(gx+sx,gy+sy,1.2,gx+sx,gy+sy,18,1.1,'#9e4234')
+     pen.box(gx,gy,19,26,26,2.2,'#4f5b61')
+     pen.box(gx,gy,22,18,18,3.2,'#445056')
+     pen.ball(gx,gy,25.5,3.2,3.2,3.2,'#c99f42')
     }
     // 3D 多站点轨道交通与双进出站口（进站口 / 出站口 / 闸机 / 到站指示灯）
     for(const rt of w.routes||[]){
@@ -1221,6 +1241,12 @@ export function map(canvas,get,select){
       // 刚换姿势的 0.44 秒内，从上一姿势的地面状态缓到新姿势，落座/起身/收竿不再瞬移。
       const blend=a.prevPose?Math.min(1,(sec-a.since)/.44):1
       actor(pen,outfit(p,w.t,w.weather),a.x,y,yaw,pose,time,w.weather,0,a.prevPose??pose,a.prevT??time,blend,a.phase)
+      // 下雨天（小雨/暴雨）：户外行走居民自动撑开彩色 3D 雨伞！
+      if((w.weather===2||w.weather===3)&&p.age>=6){
+       const uc=['#c44d4d','#3f789e','#d4a23a','#5d8e6b'][p.id%4]
+       pen.rod(a.x+2.5,y,14,a.x+2.5,y,26.5,0.45,'#3d352e')
+       pen.ball(a.x+2.5,y,26.8,9.5,9.5,3.8,uc)
+      }
      }
      // 摆摊居民身旁实时生成 3D 流动小摊（遮阳伞 + 木桌 + 商品）
      if(p.action&&p.action.includes('摆摊')&&p.inside==null){
@@ -1407,9 +1433,13 @@ export function map(canvas,get,select){
     card(a,offset,(loc?loc.name+' · ':'')+p.name+' → '+q.name,p.bubble,'#176052')
   }
   for(let e of w.events){
-   if(!['交易','钓鱼'].includes(e.kind)||w.t-e.t>Math.max(5,5*w.speed))continue
+   if(!['交易','钓鱼','招标','建设','招工'].includes(e.kind)||w.t-e.t>Math.max(5,(['招标','建设','招工'].includes(e.kind)?10:5)*w.speed))continue
    let a=B[e.place]||w.people[e.a]
-   if(a)card(a,-35*scale,(e.kind==='钓鱼'?'鱼获 · ':'¥  ')+(a.name||'交易'),e.msg,'#9a5413')
+   if(a)card(a,-35*scale,(e.kind==='钓鱼'?'鱼获 · ':e.kind==='交易'?'¥  ':e.kind+' · ')+(a.name||'动态'),e.msg,e.kind==='招标'?'#a86416':e.kind==='建设'?'#2d6a87':e.kind==='招工'?'#2f7a53':'#9a5413')
+  }
+  if(selectedVehicle&&performance.now()<selectedVehicle.until){
+   const sv=vehicles.get(selectedVehicle.key)||selectedVehicle
+   card(sv,-28*scale,selectedVehicle.label,'','#245c7d')
   }
   for(let b of B){
    if(povBlend>.55)continue
@@ -1422,7 +1452,8 @@ export function map(canvas,get,select){
    card({x:east(1050),y:south(120)},-(depth?46:35)*scale,'垃圾站','','#3d664ae6')
    for(const rt of w.routes||[])for(const st of rt.stops||[]){
     const col=rt.kind==='air'?'#2d5c85e6':rt.kind==='hsr'?'#2c567ce6':'#236b52e6'
-    card(st,-(depth?46:34)*scale,st.name+(st.waiting?' · '+st.waiting+'人':''),'',col)
+    const names=st.passengers?.length?' ('+st.passengers.slice(0,2).join('、')+')':''
+    card(st,-(depth?46:34)*scale,st.name+(st.waiting?' · '+st.waiting+'人'+names:''),'',col)
     if(scale>1.25&&rt.kind!=='air'){
      card({x:st.x+(rt.kind==='hsr'?46:-15),y:st.y+(rt.kind==='hsr'?-18:0)},-(depth?28:22)*scale,'进站口','','#2e8b5fe6')
      card({x:st.x+(rt.kind==='hsr'?46:15),y:st.y+(rt.kind==='hsr'?18:0)},-(depth?28:22)*scale,'出站口','','#2b6296e6')

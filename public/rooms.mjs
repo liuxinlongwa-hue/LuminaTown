@@ -128,15 +128,33 @@ export function roomScene(pen, b, ps) {
     box(-58, 10, 10, 10, 30, 20, C.steel);
     slots = [S(-36, -34, 0, 'work'), S(-10, 2, 0, 'work'), S(-10, 30, PI, 'chair'), S(38, -24, PI, 'sit'), S(-40, 34, 0, 'open'), S(26, 34, 0, 'open')];
   } else if (T === 'factory') {
-    // 工厂/饲料厂内部：双传送带、原料货箱、控制台与成品堆垛
-    for (const sy of [-20, 14]) {
-      box(-10, sy, 5, 76, 12, 10, '#5a6369');
-      box(-10, sy, 10.6, 72, 10, 1.2, '#3d454a');
-      for (const bx0 of [-32, -8, 16]) box(bx0, sy, 13.5, 10, 8, 5, '#c49354');
+    const nm = String(b.name || '');
+    if (/娱乐|影院|游乐|夜市|KTV|商业街|商城/.test(nm)) {
+      // 休闲娱乐城内部：街机厅、台球桌与休闲沙发区（不再显示面包厂传送带）
+      for (let i = 0; i < 4; i++) {
+        box(-48 + i * 20, -34, 10, 12, 10, 20, i % 2 ? '#e05a6d' : '#4a88b8');
+        box(-48 + i * 20, -28.6, 13, 9, 0.8, 7, '#a8e6ff');
+      }
+      box(26, -6, 6.5, 34, 20, 13, '#3c7a56');
+      box(26, -6, 13.4, 30, 16, 1, '#58a877');
+      box(-22, 24, 5, 42, 14, 10, '#c77d56');
+      slots = [S(-48, -16, 0, 'work'), S(-28, -16, 0, 'work'), S(26, 12, PI, 'open'), S(-22, 20, 0, 'sit'), S(0, 24, 0, 'open')];
+    } else if (/大厦|公司|科技|电子|信息|中心|售楼|车行|4S/.test(nm)) {
+      // 写字楼/售楼部/展厅内部：工位、前台与沙盘
+      counter(-36, -24, 42, 12, 10, C.blue);
+      for (const sx of [-32, 8, 42]) { table(sx, 8, 22, 12, 11, C.white); chair(sx, 22, PI, C.steel); }
+      slots = [S(-36, -12, 0, 'work'), S(-32, 22, PI, 'chair'), S(8, 22, PI, 'chair'), S(42, 22, PI, 'chair'), S(0, 34, 0, 'open')];
+    } else {
+      // 工厂/饲料厂内部：双传送带、原料货箱、控制台与成品堆垛
+      for (const sy of [-20, 14]) {
+        box(-10, sy, 5, 76, 12, 10, '#5a6369');
+        box(-10, sy, 10.6, 72, 10, 1.2, '#3d454a');
+        for (const bx0 of [-32, -8, 16]) box(bx0, sy, 13.5, 10, 8, 5, '#c49354');
+      }
+      counter(48, -4, 18, 42, 11, C.steel); box(48, -14, 12.6, 9, 8, 2.4, C.blue);
+      for (let i = 0; i < 3; i++) box(-54, -20 + i * 16, 6, 12, 12, 12, i % 2 ? '#b88848' : '#7b9c6e');
+      slots = [S(32, -16, PI / 2, 'work'), S(32, 12, PI / 2, 'work'), S(-18, -4, 0, 'open'), S(10, -4, 0, 'open'), S(-28, 34, 0, 'open'), S(16, 34, 0, 'open')];
     }
-    counter(48, -4, 18, 42, 11, C.steel); box(48, -14, 12.6, 9, 8, 2.4, C.blue);
-    for (let i = 0; i < 3; i++) box(-54, -20 + i * 16, 6, 12, 12, 12, i % 2 ? '#b88848' : '#7b9c6e');
-    slots = [S(32, -16, PI / 2, 'work'), S(32, 12, PI / 2, 'work'), S(-18, -4, 0, 'open'), S(10, -4, 0, 'open'), S(-28, 34, 0, 'open'), S(16, 34, 0, 'open')];
   } else if (T === 'market') {
     for (const sy of [-26, -2, 22]) { box(-28, sy, 8, 44, 10, 16, C.steel); [-42, -28, -14].forEach((sx, j) => box(sx, sy, 17, 10, 8, 2, [C.cloth, C.gold, C.leaf][j])); }
     box(58, -10, 10, 14, 40, 20, C.white); box(50.4, -10, 10, 1.2, 32, 15, C.glass);
