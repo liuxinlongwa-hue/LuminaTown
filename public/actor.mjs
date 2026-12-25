@@ -4,9 +4,12 @@ const TAU = 2 * Math.PI;
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 const mix = (a, b, n) => a + (b - a) * n;
 
-export function actor(pen, p, x, y, yaw, pose, t, weather, base=0, prevPose=pose, prevTime=t, blend=1) {
+export function actor(pen, p, x, y, yaw, pose, t, weather, base=0, prevPose=pose, prevTime=t, blend=1, walkPhase=null) {
   const {age,child,elder,size,width,skin,hair,top,pants,shoes,style,accessory}=lookFrame(p);
   const little=clamp((12-age)/12,0,1), senior=clamp((age-60)/25,0,1), mood=clamp(p.mood??50,0,100);
+  const sad=clamp(((p.emotions?.悲痛||0)>=30?.8:(30-mood)/30),0,1);
+  const happy=clamp(((p.emotions?.欣喜||0)>=40?.7:(mood-70)/30),0,1);
+  const pregnant=!!p.pregnancy;
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
   const point = ([u, v, z]) => [x + size * (u * c - v * s), y + size * (u * s + v * c), base + z * size];
@@ -20,18 +23,24 @@ export function actor(pen, p, x, y, yaw, pose, t, weather, base=0, prevPose=pose
 
   // 每种姿势先只算出姿态量，换姿势时再和上一姿势做短暂缓动，避免硬跳。
   function poseState(name, at) {
-    const phase = at * (name === 'run' ? 13 : 8) * (1 + child * .25 - elder * .28);
+    const syncPhase = walkPhase != null && (name === 'walk' || name === 'run');
+    const phase = syncPhase ? walkPhase : at * (name === 'run' ? 13 : 8) * (1 + child * .25 - elder * .28);
     const stride = Math.sin(phase);
-    let hipZ = 11.2, pitch = elder * .14, lift = 0, hipY = 0;
+    let hipZ = 11.2, pitch = elder * .14 + sad * .12 - (pregnant ? .05 : 0), lift = 0, hipY = 0;
     let feet = [[0, 0], [0, 0]], knees = null;
     let hands = [[-3.35, .05, 11.7], [3.35, .05, 11.7]];
+    if (pregnant && (name === 'idle' || name === 'walk')) {
+      hands[0] = [-1.9, 2.2, 11.2]; hands[1] = [1.9, 2.2, 11.2];
+    }
     switch (name) {
       case 'walk': {
-        const span = 2.7 * (1 - senior * .28), kick = 1.3 + little * .8;
+        const span = 2.7 * (1 - senior * .28 - (pregnant ? .22 : 0) + happy * .12 - sad * .15), kick = 1.3 + little * .8 + happy * .35;
         feet = [[stride * span, Math.max(0, stride) * kick], [-stride * span, Math.max(0, -stride) * kick]];
-        hands[0][1] = -stride * 2 * (1 - senior * .5); hands[1][1] = stride * 2 * (1 - senior * .5);
-        hands[0][2] += little * 1.2; hands[1][2] += little * 1.2;
-        hipZ += (.25 + little * .32) * Math.abs(stride);
+        if (!pregnant) {
+          hands[0][1] = -stride * 2 * (1 - senior * .5 - sad * .35); hands[1][1] = stride * 2 * (1 - senior * .5 - sad * .35);
+          hands[0][2] += little * 1.2; hands[1][2] += little * 1.2;
+        }
+        hipZ += (.25 + little * .32 + happy * .18) * Math.abs(stride);
         hipY += little * Math.sin(phase) * .35;
         break;
       }

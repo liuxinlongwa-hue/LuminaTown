@@ -1136,6 +1136,9 @@ function leisure(p,m){
     }
     const fpx=p.x+dx+sx-B[11].x,fpy=p.y+dy+sy-B[11].y,fd=Math.hypot(fpx,fpy)
     if(fd<31&&fd>0.1){dx+=(fpx/fd)*(31-fd);dy+=(fpy/fd)*(31-fd)}
+    // 硬钳制：侧让推力不能把居民推入公园池塘水面。
+    const ppx=p.x+dx+sx-B[7].x,ppy=p.y+dy+sy-B[7].y
+    if(ppx>14&&ppx<58&&ppy>-14&&ppy<20){sx=0;sy=0}
     p.x+=dx+sx;p.y+=dy+sy
     if(d<=stride)p.path.shift()
     if(!p.path.length){

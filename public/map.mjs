@@ -4,7 +4,7 @@ import {actor} from './actor.mjs'
 import {outfit,lookFrame} from './resident.mjs'
 import {roomScene} from './rooms.mjs'
 import {car,pet as drawPet,park} from './street.mjs'
-import {buildings as B,roads,graves,gravePoint,outdoors,baseCount,lights,horizontalGreen,east,south} from './world.mjs'
+import {buildings as B,roads,graves,gravePoint,outdoors,baseCount,lights,horizontalGreen,east,south,seasonOf} from './world.mjs'
 let c,seed=78
 const random=n=>{seed=(seed*16807)%2147483647;return Math.floor(seed/2147483647*n)}
 function r(x,y,w,h,color){c.fillStyle=color;c.fillRect(Math.round(x),Math.round(y),w,h)}
@@ -592,7 +592,8 @@ export function map(canvas,get,select){
   layer.hidden=!depth
   canvas.classList.toggle('overlay',depth)
   let night=w.t%1440<345||w.t%1440>1140
-  const signature=depth+':'+night+':'+w.plots.map(l=>l.id+':'+!!l.open).join()
+  const season=seasonOf(w.t).index
+  const signature=depth+':'+night+':'+season+':'+w.plots.map(l=>l.id+':'+!!l.open).join()
   if(layout!==signature+'|'+room){
    const changed=layout?.split('|')[0]!==signature
    layout=signature+'|'+room
@@ -600,14 +601,16 @@ export function map(canvas,get,select){
    if(depth)gpu.bake(bg,pen=>{
     village(pen,B.filter(b=>b.id!==room&&(b.id<baseCount||w.plots[b.id-baseCount]?.open)),night)
     park(pen,B[7].x,B[7].y)
-    // 沿街与镇郊撒入更茂密的真实 3D 树木与 3D 小区牌楼。
+    // 沿街与镇郊撒入更茂密的四季 3D 树木与 3D 小区牌楼。
+    const leafPal=[['#588542','#88b863','#e8a7b8'],['#3e6d37','#6e9851','#8db264'],['#b56b32','#d98e3a','#e8be55'],['#5e6d68','#9aa8a4','#e8eef0']][season]
+    const pinePal=[['#2d6146','#4d8e5c','#67ad72'],['#25573e','#387249','#4f8e57'],['#395740','#5e7344','#8d8848'],['#3d524e','#708782','#eef4f6']][season]
     for(const [ax,ay,col] of [[east(110),south(244),'#3f7363'],[east(327),south(735),'#8a5a3a']]){
      for(const s of [-1,1]){
       pen.box(ax+s*22,ay,15,4.2,4.2,30,'#6e4d35')
       pen.box(ax+s*22,ay,1.6,6.4,6.4,3.2,'#c7bca6')
      }
      pen.box(ax,ay,28.5,56,5.2,9.5,col)
-     pen.box(ax,ay,34.4,62,8.5,2.6,'#324a42')
+     pen.box(ax,ay,34.4,62,8.5,2.6,season===3?'#e8eef0':'#324a42')
      pen.box(ax,ay+2.8,28.5,38,0.6,5.2,'#fff3d4')
     }
     let ts=131
@@ -619,12 +622,12 @@ export function map(canvas,get,select){
      const s=0.8+tr(55)/100
      if(tr(3)===0){
       pen.rod(tx,ty,0.2,tx,ty,10*s,1.3*s,'#6b4c34')
-      for(let j=0;j<3;j++)pen.ball(tx,ty,(10+j*7.5)*s,(10-j*2.1)*s,(10-j*2.1)*s,4.2*s,j===2?'#4f8e57':j===1?'#387249':'#25573e')
+      for(let j=0;j<3;j++)pen.ball(tx,ty,(10+j*7.5)*s,(10-j*2.1)*s,(10-j*2.1)*s,4.2*s,pinePal[j])
      }else{
       pen.rod(tx,ty,0.2,tx,ty,11*s,1.2*s,'#74533c')
-      pen.ball(tx,ty,15*s,7.4*s,7*s,7.2*s,'#436d3a')
-      pen.ball(tx-3*s,ty+2*s,19*s,4.8*s,4.4*s,4.8*s,'#6e9851')
-      pen.ball(tx+3*s,ty-2*s,20*s,4.2*s,3.8*s,4.2*s,'#8db264')
+      pen.ball(tx,ty,15*s,7.4*s,7*s,7.2*s,leafPal[0])
+      pen.ball(tx-3*s,ty+2*s,19*s,4.8*s,4.4*s,4.8*s,leafPal[1])
+      pen.ball(tx+3*s,ty-2*s,20*s,4.2*s,3.8*s,4.2*s,tr(4)===0?leafPal[2]:leafPal[1])
      }
     }
    })
@@ -680,9 +683,13 @@ export function map(canvas,get,select){
     y=a.sy+(a.ty-a.sy)*f
    }
    let step=Math.hypot(x-a.x,y-a.y)
-   if(step>.005)a.yaw=Math.atan2(a.x-x,y-a.y)
+   if(step>.005){
+    const tyaw=Math.atan2(a.x-x,y-a.y)
+    let diff=((tyaw-(a.yaw??tyaw)+Math.PI*3)%(Math.PI*2))-Math.PI
+    a.yaw=((a.yaw??tyaw)+diff*Math.min(1,dtFrame/140)+Math.PI*2)%(Math.PI*2)
+   }
    a.moving=w.speed&&(step>.008||(p.path&&!p.wait&&t-a.lastMoved<a.dur*1.45))
-   a.step=step;a.phase+=Math.min(.65,step*.53);a.x=x;a.y=y;pos.set(p.id,a)
+   a.step=step;a.phase+=Math.min(.65,step*.48);a.x=x;a.y=y;pos.set(p.id,a)
 
   }
   function anchor(p){
@@ -812,17 +819,28 @@ export function map(canvas,get,select){
      if(visible({x:lx,y:ly})){
       car(pen,lx,ly,yaw,type,obj.color??0,sec)
       // 第 0、1 辆日常车改为载货小货车外观，体现农场↔工坊↔超市的物流运输。
-      if(type==='auto'&&i<2){
-       const cYaw=Math.cos(yaw),sYaw=Math.sin(yaw)
-       pen.box(lx-cYaw*7,ly-sYaw*7,8.5,12,11,6.5,'#b88b55',yaw)
-      }
+      const cYaw=Math.cos(yaw),sYaw=Math.sin(yaw)
+      if(type==='auto'&&i<2)pen.box(lx-cYaw*7,ly-sYaw*7,8.5,12,11,6.5,'#b88b55',yaw)
+      // 夜晚前大灯暖光 + 等灯刹车尾灯
+      if(night)for(const s of [-4,4])pen.ball(lx+cYaw*16-sYaw*s,ly+sYaw*16+cYaw*s,4.2,2.2,2.2,1.6,'#fff4c2')
+      if(obj.wait)for(const s of [-4,4])pen.ball(lx-cYaw*15-sYaw*s,ly-sYaw*15+cYaw*s,4.2,1.6,1.6,1.2,'#ff3b30')
      }
+    }
+    // 夜晚路口暖黄路灯
+    for(let l of lights){
+     if(!visible(l))continue
+     const sx=l.x+24,sy=l.y+24
+     pen.rod(sx,sy,0.4,sx,sy,24,0.65,'#3c474a')
+     pen.ball(sx,sy,24.5,2.2,2.2,2.2,night?'#ffe28a':'#b6c2c4')
+     if(night)pen.ball(sx,sy,0.25,16,16,0.2,'#ffe9a8')
     }
     for(let pet of w.animals){
      let master=w.people[pet.owner]
      if(pet.store||master?.inside!=null)continue
-     let a=smooth(pet.name,master||pet,master?950:4200)
-     if(visible(a))drawPet(pen,a.x+(master?13:0),a.y,a.yaw||0,pet.type==='猫',sec)
+     // 宠物独立尾迹跟随：位于主人斜后方，避免拐角瞬移进墙。
+     const target=master?{x:master.x-Math.sin(master.yaw||0)*11,y:master.y+Math.cos(master.yaw||0)*11}:pet
+     let a=smooth(pet.name,target,master?1400:4200)
+     if(visible(a))drawPet(pen,a.x,a.y,a.yaw||0,pet.type==='猫',sec)
     }
     let swing=0
     for(let [id,a] of pos){
@@ -849,7 +867,7 @@ export function map(canvas,get,select){
      }else {
       // 刚换姿势的 0.44 秒内，从上一姿势的地面状态缓到新姿势，落座/起身/收竿不再瞬移。
       const blend=a.prevPose?Math.min(1,(sec-a.since)/.44):1
-      actor(pen,outfit(p,w.t,w.weather),a.x,y,yaw,pose,time,w.weather,0,a.prevPose??pose,a.prevT??time,blend)
+      actor(pen,outfit(p,w.t,w.weather),a.x,y,yaw,pose,time,w.weather,0,a.prevPose??pose,a.prevT??time,blend,a.phase)
      }
      // 摆摊居民身旁实时生成 3D 流动小摊（遮阳伞 + 木桌 + 商品）
      if(p.action&&p.action.includes('摆摊')&&p.inside==null){
@@ -879,6 +897,15 @@ export function map(canvas,get,select){
      }
      const ring=(sec*.9)%1
      pen.ball(fx,fy,2.3,4+ring*18,3+ring*14,0.2,'#d4fbff')
+    }
+    // 公园池塘实时涟漪与生态跃鱼（健康度越高鱼影越活跃）
+    if(visible(B[7])){
+     const px=B[7].x+36,py=B[7].y+2,rip=(sec*.55)%1
+     pen.ball(px,py,0.28,3+rip*14,2.2+rip*10,0.16,'#d8faff')
+     if((w.lake?.health??85)>=40){
+      const leap=(sec*.45)%1
+      if(leap<.28){const u=leap/.28;pen.ball(px+Math.cos(sec*.5)*10,py+Math.sin(sec*.5)*7,0.5+Math.sin(u*Math.PI)*7,2.4,1.1,1.1,'#e8f4fa')}
+     }
     }
     // 政务大厅与监察厅动态飘扬旗帜
     for(const [bid,ox,h,col] of [[53,-28,41,'#d9382e'],[54,28,37,'#38598a']]){
