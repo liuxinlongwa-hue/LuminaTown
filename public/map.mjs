@@ -636,21 +636,38 @@ export function map(canvas,get,select){
     pen.box(dx,dy-10,12,64,24,24,'#60876d')
     pen.box(dx,dy-10,25.2,68,28,2.4,'#3e5c48')
     for(const u of [-18,0,18])pen.box(dx+u,dy+10,4,13,12,8,u<0?'#568265':u>0?'#5f7f9e':'#b88848')
-    // 3D 拾光机场跑道与航站楼（西北郊）
-    const ax=east(-260),ay=south(-140)
-    pen.box(ax,ay,0.25,220,38,0.5,'#4e565c')
-    for(let i=-80;i<=80;i+=32)pen.box(ax+i,ay,0.55,18,2.2,0.2,'#f7f3df')
-    pen.box(ax,ay-42,14,92,34,28,'#dce6ec')
-    pen.box(ax,ay-42,29,96,38,2.4,'#4f6e82')
-    pen.box(ax+52,ay-42,28,16,16,56,'#cfdbe2')
-    pen.box(ax+52,ay-42,58,20,20,8,'#78adc9')
-    // 3D 拾光高铁站与铁轨（南郊）
-    const hx=east(540),hy=south(980)
-    pen.box(hx,hy,0.25,360,26,0.5,'#5e5a54')
-    pen.box(hx,hy-12,0.6,360,2.2,0.5,'#a3abb0')
-    pen.box(hx,hy+12,0.6,360,2.2,0.5,'#a3abb0')
-    pen.box(hx,hy-28,14,120,28,28,'#e5eaee')
-    pen.box(hx,hy-28,29,128,34,3,'#3e6385')
+    // 3D 拾光高铁站与铁轨（数据驱动多站点：每站独立站台与连线轨道）
+    for(const rt of w.routes||[]){
+     const stops=rt.stops||[]
+     if(rt.kind==='hsr'){
+      for(let i=1;i<stops.length;i++){
+       const a=stops[i-1],b=stops[i]
+       pen.rod(a.x,a.y,0.4,b.x,b.y,0.4,3.2,'#6b7075')
+       pen.rod(a.x-4,a.y,0.8,b.x-4,b.y,0.8,0.8,'#aeb8be')
+       pen.rod(a.x+4,a.y,0.8,b.x+4,b.y,0.8,0.8,'#aeb8be')
+      }
+      for(const st of stops){
+       pen.box(st.x+24,st.y,11,36,68,22,'#e5eaee')
+       pen.box(st.x+24,st.y,23,40,74,2.6,'#2c679c')
+      }
+     }else if(rt.kind==='metro'){
+      for(const st of stops){
+       pen.box(st.x,st.y,7,20,14,14,'#d9ece5')
+       pen.box(st.x,st.y,14.8,24,18,2,'#2e8b6a')
+       pen.rod(st.x+12,st.y+8,0.2,st.x+12,st.y+8,20,0.8,'#2e8b6a')
+       pen.ball(st.x+12,st.y+8,21,3.2,3.2,3.2,'#34c78e')
+      }
+     }else if(rt.kind==='air'){
+      for(const st of stops){
+       pen.box(st.x,st.y,0.25,220,38,0.5,'#4e565c')
+       for(let i=-80;i<=80;i+=32)pen.box(st.x+i,st.y,0.55,18,2.2,0.2,'#f7f3df')
+       pen.box(st.x,st.y-42,14,92,34,28,'#dce6ec')
+       pen.box(st.x,st.y-42,29,96,38,2.4,'#4f6e82')
+       pen.box(st.x+52,st.y-42,28,16,16,56,'#cfdbe2')
+       pen.box(st.x+52,st.y-42,58,20,20,8,'#78adc9')
+      }
+     }
+    }
     // 精确检测道路线段距离，彻底禁止任何 3D 树木长在马路、人行道或十字路口里。
     const nearRoad=(tx,ty)=>{
      for(const rd of roads)for(let i=1;i<rd.length;i++){
@@ -935,28 +952,24 @@ export function map(canvas,get,select){
       pen.ball(pb.x+Math.cos(sec*3)*14,pb.y+18,h+4+sp*6,1.6,1.6,1.6,'#ffda6b')
      }
     }
-    // 3D 实时起降飞机（机场）
-    const fl=w.transit?.flight
-    if(fl){
-     const ax=east(-260),ay=south(-140),fp=fl.progress||0
-     let px=ax,py=ay,pz=3.5
-     if(fl.status==='进场降落'){px=ax-190+fp*190;pz=45*(1-fp)+3.5}
-     else if(fl.status==='登机停靠'){px=ax;pz=3.5}
-     else if(fl.status==='滑行起飞'){px=ax+fp*210;pz=3.5+fp*55}
-     else{px=ax+((sec*18)%700)-350;py=ay-120;pz=110}
-     pen.box(px,py,pz,36,8,6,'#f2f6f8')
-     pen.box(px,py,pz+1,8,38,1.8,'#dce6ec')
-     pen.box(px-15,py,pz+6,6,2,9,'#3b6e9c')
-    }
-    // 3D 实时高铁列车（南郊高铁站）
-    const hsr=w.transit?.hsr
-    if(hsr){
-     const hx=east(540),hy=south(980),hp=hsr.progress||0
-     const tx=hsr.status==='进站停靠'?hx-260+hp*260:hsr.status==='上下客'?hx:hsr.status==='驶离车站'?hx+(1-hp)*280:hx+380
-     if(visible({x:tx,y:hy})){
+    // 3D 数据驱动线路实时车辆：飞机飞跃城镇上空连接双机场，高铁贯穿全部站点！
+    for(const rt of w.routes||[]){
+     const stops=rt.stops||[]
+     if(stops.length<2)continue
+     const idx=Math.max(0,Math.min(stops.length-2,Math.floor(rt.pos||0)))
+     const f=(rt.pos||0)-idx,aS=stops[idx],bS=stops[idx+1]
+     const tx=aS.x+(bS.x-aS.x)*f,ty=aS.y+(bS.y-aS.y)*f
+     const yaw=Math.atan2(bS.y-aS.y,bS.x-aS.x)+(rt.dir<0?Math.PI:0)
+     if(rt.kind==='air'){
+      const tz=6+Math.sin(f*Math.PI)*145
+      pen.box(tx,ty,tz,42,9,7,'#f2f6f8',yaw)
+      pen.box(tx,ty,tz+1,10,44,1.8,'#dce6ec',yaw)
+      pen.box(tx-Math.cos(yaw)*18,ty-Math.sin(yaw)*18,tz+6,7,2,10,'#3b6e9c',yaw)
+     }else if(rt.kind==='hsr'){
       for(let k=-1;k<=1;k++){
-       pen.box(tx+k*44,hy,6.5,40,11,9.5,'#f4f7f9')
-       pen.box(tx+k*44,hy,6.5,40,11.4,2.2,'#2c679c')
+       const ox=Math.cos(yaw)*k*42,oy=Math.sin(yaw)*k*42
+       pen.box(tx+ox,ty+oy,6.5,38,11,9.5,'#f4f7f9',yaw)
+       pen.box(tx+ox,ty+oy,6.5,38,11.4,2.2,'#2c679c',yaw)
       }
      }
     }
@@ -1197,8 +1210,10 @@ export function map(canvas,get,select){
    card({x:east(110),y:south(244)},-(depth?52:40)*scale,'桂花小区','','#366457e6')
    card({x:east(327),y:south(735)},-(depth?52:40)*scale,'南岸里','','#704a32e6')
    card({x:east(1050),y:south(120)},-(depth?46:35)*scale,'垃圾站','','#3d664ae6')
-   card({x:east(-260),y:south(-182)},-(depth?56:42)*scale,'拾光机场','','#2d5c85e6')
-   card({x:east(540),y:south(952)},-(depth?50:38)*scale,'拾光高铁站','','#2c567ce6')
+   for(const rt of w.routes||[])for(const st of rt.stops||[]){
+    const col=rt.kind==='air'?'#2d5c85e6':rt.kind==='hsr'?'#2c567ce6':'#236b52e6'
+    card(st,-(depth?44:34)*scale,st.name+(st.waiting?' · '+st.waiting+'人':''),'',col)
+   }
   }
 
  }

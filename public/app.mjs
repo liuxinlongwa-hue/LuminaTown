@@ -342,9 +342,11 @@ function cityPanel(){
  const td=(w.tenders||[]).slice(0,5).map(t=>`<div><span class="tag ${t.status==='已中标'?'':'交易'}">${esc(t.status)}</span> <b>${esc(t.title)}</b>${t.plotId!=null?' '+link('room',t.plotId,'定位工地'):''}<br><small>预算 ¥${t.budget} · 延伸：${esc(t.next)}${t.winnerName?' · 中标：'+esc(t.winnerName):''}</small></div>`).join('<hr>')||empty
  const tr=w.transit?`<h3>✈️ 综合交通枢纽（机场 / 高铁 / 地铁 / 打车）</h3><div class="box">✈ 航班 <b>${esc(w.transit.flight.code)}</b>：${esc(w.transit.flight.status)}${w.transit.flight.passengers?.length?' · 旅客：'+w.transit.flight.passengers.join('、'):''}<br>🚄 高铁 <b>${esc(w.transit.hsr.code)}</b>：${esc(w.transit.hsr.status)}${w.transit.hsr.passengers?.length?' · 乘客：'+w.transit.hsr.passengers.join('、'):''}<br>🚇 地铁 <b>${esc(w.transit.metro.line)}</b>：${esc(w.transit.metro.station)}（${esc(w.transit.metro.status)}）<br>🚕 打车：已完成 ${w.transit.taxis.completed} 单 · 在途 ${w.transit.taxis.active.length} 单</div>`:''
  const cy=w.cyber?`<h3>🛡 线上社交与网安监管</h3><div class="box">已巡检言论 ${w.cyber.scanned} 条 · 风险预警 ${w.cyber.alerts.length} 起 · 已移交警局 ${w.cyber.resolved} 起${(w.onlineChat||[]).slice(0,3).map(m=>`<div style="margin-top:4px"><small>${stamp(m.t)} · ${esc(m.name)}${m.flagged?' <span class="tag 生死">预警</span>':''}</small><br>${esc(m.text)}</div>`).join('')}</div>`:''
+ const rts=(w.routes||[]).map(rt=>`<div class="box"><b>${esc(rt.name)}</b><br><small>${rt.stops.map((st,i)=>(i===rt.stopIdx?'● ':'○ ')+esc(st.name)+'('+st.waiting+')').join(' → ')}</small></div>`).join('')
+ const rteCard=rts?`<h3>🗺 数据驱动线路引擎（多站点 / 双机场）</h3>${rts}<div class="row">${btn('招标开新地铁站','newstation','metro-1')+btn('招标开新高铁站','newstation','hsr-1')}</div>`:''
  return `<h3>⚡ 电网与分区供电</h3><div class="box">${zones}</div>
  <h3>🌐 网络与实时带宽</h3><div class="box">${w.network.outage?'<b style="color:#b2493b">短暂断网</b>':'畅通'} · ${w.network.used} / ${w.network.bandwidth}M · 在线打游戏/办公 ${w.network.onlineGamers} 人<meter value="${Math.min(w.network.bandwidth,w.network.used)}" max="${w.network.bandwidth}"></meter></div>
- ${tr}
+ ${tr}${rteCard}
  <h3>🧹 环卫清洁闭环</h3><div class="box">街面垃圾 ${w.sanitation.litter.length} · 清洁小车 ${w.sanitation.cartLoad} · 垃圾站库存 ${w.sanitation.stationStock} · 已回收 ${w.sanitation.recycled}</div>
  <h3>🔬 科研中心</h3><div class="box">研发中：<b>${esc(w.research.focus)}</b>（${w.research.progress[w.research.focus]||0}%）<meter value="${w.research.progress[w.research.focus]||0}" max="100"></meter><small>已解锁：${w.research.unlocked.join('、')||'暂无'}</small></div>
  <h3>🧱 建材库存与在建工地</h3><div class="stat">${mats}</div>${builds}
@@ -473,6 +475,12 @@ document.addEventListener('click',async e=>{
   let p=w.people[+v]
   if(p.inside!=null)return open('room',p.inside)
   town.locate(p.id);return
+ }
+ if(op==='newstation'){
+  const nm=prompt('请输入新站点名称（例如：西山站、城东站）','西山站')
+  if(!nm||!nm.trim())return
+  await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'newstation',v:nm.trim(),to:v})})
+  toast('已新增站点：'+nm.trim());await refresh(true);return
  }
  if(op==='stop'){povId=null;return town.stop()}
  if(op==='pov'){povId=id;town.enterPOV(id);renderPOV();return}

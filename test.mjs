@@ -856,3 +856,25 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  assert.equal(pl.state,'平整打地基')
  console.log('通过 · 综合交通与施工全链路：机场/高铁/地铁/打车、线上社交网安巡检与开垦砍树→打地基→施工')
 }
+{
+ const {WORKFLOWS,scoreTasks,createEntity,queryEntities,routePoint}=await import('./world_engine.mjs')
+ const w=create(),sim=engine(w,()=>{})
+ assert.ok(WORKFLOWS.commute&&WORKFLOWS.air_trip&&w.routes.length>=3)
+ assert.equal(w.routes.find(r=>r.kind==='air').stops.length,2,'应包含双机场跨城航线')
+ assert.equal(w.routes.find(r=>r.kind==='hsr').stops.length,3,'应包含 3 个高铁站')
+ assert.equal(w.routes.find(r=>r.kind==='metro').stops.length,5,'应包含 5 个地铁站')
+ const ent=createEntity(w,'custom_trade',{recipe:{wood:2},pos:{x:1,y:2}})
+ assert.equal(queryEntities(w,'recipe').length,1)
+ assert.ok(ent.id)
+ // Utility AI 评分
+ const p=w.people[0];p.ill='发热';p.health=40
+ assert.equal(scoreTasks(p,w)[0].id,'heal','生病时效用评分应优先看病')
+ // 动态招标开新站点（纯数据新增，无需改代码）
+ const before=w.routes.find(r=>r.id==='metro-1').stops.length
+ sim.control({op:'newstation',v:'西山站',to:'metro-1'})
+ assert.equal(w.routes.find(r=>r.id==='metro-1').stops.length,before+1)
+ // 跨城航班飞行高度曲线
+ const air=w.routes.find(r=>r.kind==='air');air.pos=0.5
+ assert.ok(routePoint(air).z>100,'航班巡航阶段应高空飞越城镇上空')
+ console.log('通过 · 数据驱动世界引擎：ECS 组件查询、Utility AI 效用调度、双机场/多站高铁地铁与动态开新站')
+}

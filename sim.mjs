@@ -5,6 +5,7 @@ import {buildings as B,items,jobs,work,roles,weather,walkRoute,sidewalk,walkX,wa
 import {reflect,support,ensureEmotions,feel,decayEmotions,topEmotion} from './life.mjs'
 import {cityOS,ensureCityOS} from './cityos.mjs'
 import {transitSystem,ensureTransit} from './transit.mjs'
+import {worldEngine,ensureWorldEngine} from './world_engine.mjs'
 import {calendar,remember,working} from './agenda.mjs'
 import {educate} from './civic.mjs'
 import {traffic} from './traffic.mjs'
@@ -187,6 +188,8 @@ export function engine(w,save,ask=()=>{},live=false){
  })
  ensureTransit(w)
  const transit=transitSystem(w,log,suspect=>{city.report('线上风险言论',suspect,suspect,9,0,true)})
+ ensureWorldEngine(w)
+ const we=worldEngine(w,log)
   function addRumor(kind,msg,subject,deltaTrust=0){
    const list=w.rumors??=[]
    if(list.some(r=>r.msg===msg&&w.t-r.t<720))return
@@ -1047,7 +1050,7 @@ function leisure(p,m){
    p.reaction={t,kind:'生死',text:'神谕预告的生命期限已到。'}
    die(p,'神谕期限已到，离世')
   }
-  city.tick();os.tick();transit.tick();road.tick();talkStep()
+  city.tick();os.tick();transit.tick();we.tick();road.tick();talkStep()
   if(t%1440===0)for(const p of P)reflect(p,P,t,log)
   schedule.tick()
   if(t%1440===360&&!(w.manualWeatherUntil>t)){
@@ -1182,6 +1185,12 @@ function leisure(p,m){
  function control({op,id,v,to}){
   let p=P[id],q=P[to],str=typeof v==='string'&&v.trim().slice(0,100)
   if(op==='speed'&&[0,1,2,5,10,20,50,100].includes(v))w.speed=v
+  else if(op==='newstation'&&typeof v==='string'&&v.trim()){
+   const rt=w.routes?.find(r=>r.id===(to||'metro-1'))||w.routes?.[0]
+   if(!rt)throw Error()
+   const last=rt.stops.at(-1)||{x:500,y:500}
+   we.addStation(rt.id,v.trim().slice(0,12),last.x+160,last.y-40)
+  }
   else if(op==='agespeed'&&[1,4,12].includes(v))w.ageSpeed=v
   else if(op==='weather'&&weather[v]&&Number.isInteger(v)){w.weather=v;w.manualWeatherUntil=w.t+1440;phenomenon('天空突然变成了'+weather[v]+'。')}
   else if(op==='temp'&&Number.isInteger(v)&&v>=-50&&v<=60){w.temp=v;w.manualWeatherUntil=w.t+1440;phenomenon('气温突然变成了'+v+'℃。')}
@@ -1250,5 +1259,5 @@ function leisure(p,m){
   if(dialogue&&!valid(dialogue))stopTalk()
   if(p)save({t:w.t,kind:'干预',msg:'上帝干预了 '+p.name+' 的生活',a:p.id,place:p.inside??p.at})
  }
-  return {step,control,log,think,say,meet,city,os,transit,road,voice,stopTalk,valid,deliverBaby,get dialogue(){return dialogue}}
+  return {step,control,log,think,say,meet,city,os,transit,we,road,voice,stopTalk,valid,deliverBaby,get dialogue(){return dialogue}}
 }
