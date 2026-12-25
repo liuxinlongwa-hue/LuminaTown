@@ -684,15 +684,18 @@ export function map(canvas,get,select){
       }
      }else if(rt.kind==='air'){
       for(const st of stops){
-       pen.box(st.x,st.y,0.25,240,40,0.5,'#4e565c')
-       for(let i=-90;i<=90;i+=30)pen.box(st.x+i,st.y,0.55,18,2.4,0.2,'#f7f3df')
-       pen.box(st.x,st.y-46,16,104,36,32,'#dce6ec')
-       pen.box(st.x,st.y-46,33,108,40,2.6,'#4f6e82')
-       pen.box(st.x+58,st.y-46,30,18,18,60,'#cfdbe2')
-       pen.box(st.x+58,st.y-46,62,22,22,9,'#78adc9')
-       // 机场航站楼进/出港双通道
-       pen.box(st.x-28,st.y-24,6,18,10,12,'#d9f0e4')
-       pen.box(st.x+28,st.y-24,6,18,10,12,'#dbe9f7')
+       // 超大 3D 机场跑道、双滑行道边灯、宽阔航站楼、廊桥与高耸塔台
+       pen.box(st.x,st.y,0.28,420,62,0.56,'#4a5258')
+       pen.box(st.x,st.y,0.58,412,56,0.12,'#555f66')
+       for(let i=-170;i<=170;i+=38)pen.box(st.x+i,st.y,0.66,22,2.8,0.15,'#f7f3df')
+       for(let i=-190;i<=190;i+=60)for(const sy of [-29,29])pen.ball(st.x+i,st.y+sy,1.4,1.6,1.6,1.6,night?'#ffd966':'#e0d28b')
+       pen.box(st.x,st.y-72,18,150,48,36,'#dce6ec')
+       pen.box(st.x,st.y-72,37.5,158,54,3,'#3e6385')
+       pen.box(st.x,st.y-46,11,14,18,22,'#c7d4dc') // 廊桥
+       pen.box(st.x+92,st.y-72,38,24,24,76,'#cfdbe2')
+       pen.box(st.x+92,st.y-72,78,30,30,11,'#6ba8c7')
+       pen.box(st.x-42,st.y-46,7,22,12,14,'#d9f0e4')
+       pen.box(st.x+42,st.y-46,7,22,12,14,'#dbe9f7')
       }
      }
     }
@@ -986,22 +989,37 @@ export function map(canvas,get,select){
       pen.ball(pb.x+Math.cos(sec*3)*14,pb.y+18,h+4+sp*6,1.6,1.6,1.6,'#ffda6b')
      }
     }
-    // 3D 数据驱动线路实时车辆：飞机飞跃城镇上空连接双机场，高铁贯穿全部站点！
+    // 3D 数据驱动线路实时车辆（60fps 连续平滑插值 + 飞机尾流 + 精细客机外形）
     for(const rt of w.routes||[]){
      const stops=rt.stops||[]
      if(stops.length<2)continue
      const idx=Math.max(0,Math.min(stops.length-2,Math.floor(rt.pos||0)))
      const f=(rt.pos||0)-idx,aS=stops[idx],bS=stops[idx+1]
-     const tx=aS.x+(bS.x-aS.x)*f,ty=aS.y+(bS.y-aS.y)*f
-     const yaw=Math.atan2(bS.y-aS.y,bS.x-aS.x)+(rt.dir<0?Math.PI:0)
+     const rawX=aS.x+(bS.x-aS.x)*f,rawY=aS.y+(bS.y-aS.y)*f
+     const rawZ=rt.kind==='air'?8+Math.sin(f*Math.PI)*165:6.5
+     const rawYaw=Math.atan2(bS.y-aS.y,bS.x-aS.x)+(rt.dir<0?Math.PI:0)
+     const sm=smooth('rt_'+rt.id,{x:rawX,y:rawY},Math.max(950,tickMs*1.1))
+     const tx=sm.x,ty=sm.y,tz=rawZ,yaw=rawYaw
+     const cyA=Math.cos(yaw),syA=Math.sin(yaw)
      if(rt.kind==='air'){
-      const tz=6+Math.sin(f*Math.PI)*145
-      pen.box(tx,ty,tz,42,9,7,'#f2f6f8',yaw)
-      pen.box(tx,ty,tz+1,10,44,1.8,'#dce6ec',yaw)
-      pen.box(tx-Math.cos(yaw)*18,ty-Math.sin(yaw)*18,tz+6,7,2,10,'#3b6e9c',yaw)
+      // 精细客机：机身、尖机头、后掠主翼、双发引擎、水平尾翼与垂直尾翼
+      pen.box(tx,ty,tz,54,10,8.5,'#f4f7fa',yaw)
+      pen.ball(tx+cyA*28,ty+syA*28,tz,6.5,5,4.2,'#dce4eb')
+      pen.box(tx+cyA*4,ty+syA*4,tz+0.6,15,58,2.0,'#d4dfe8',yaw)
+      pen.box(tx-cyA*22,ty-syA*22,tz+1.5,9,22,1.6,'#d4dfe8',yaw)
+      pen.box(tx-cyA*23,ty-syA*23,tz+7.5,9,2.2,12,'#2c679c',yaw)
+      for(const eSide of [-12,12]){
+       const ex=tx+cyA*2-syA*eSide,ey=ty+syA*2+cyA*eSide
+       pen.box(ex,ey,tz-2.2,12,4.5,4.5,'#7f8c94',yaw)
+       // 引擎白色尾流（爬升与高空巡航时持续拉出双道凝结尾迹）
+       if(tz>20)for(let k=1;k<=6;k++){
+        const d=k*14+((sec*36)%14)
+        pen.ball(ex-cyA*d,ey-syA*d,tz-2.2+k*0.4,2.8+k*1.1,2.2+k*0.8,1.8+k*0.6,'#eef6fa')
+       }
+      }
      }else if(rt.kind==='hsr'){
       for(let k=-1;k<=1;k++){
-       const ox=Math.cos(yaw)*k*42,oy=Math.sin(yaw)*k*42
+       const ox=cyA*k*42,oy=syA*k*42
        pen.box(tx+ox,ty+oy,6.5,38,11,9.5,'#f4f7f9',yaw)
        pen.box(tx+ox,ty+oy,6.5,38,11.4,2.2,'#2c679c',yaw)
       }

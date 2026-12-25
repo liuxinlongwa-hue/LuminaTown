@@ -59,9 +59,9 @@ const DEFAULT_ROUTES = () => [
     dwell: 0,
     stopIdx: 0,
     stops: [
-      { id: 'ap-nw', name: '拾光主机场', x: east(-420), y: south(-220), waiting: 4 },
-      { id: 'ap-se', name: '南湖通用机场', x: east(1320), y: south(960), waiting: 2 },
-      { id: 'ap-ne', name: '东岭国际机场', x: east(1680), y: south(-180), waiting: 3 },
+      { id: 'ap-nw', name: '拾光主机场', x: east(-560), y: south(-300), waiting: 4 },
+      { id: 'ap-se', name: '南湖通用机场', x: east(1720), y: south(1180), waiting: 2 },
+      { id: 'ap-ne', name: '东岭国际机场', x: east(1980), y: south(-260), waiting: 3 },
     ],
   },
 ];
