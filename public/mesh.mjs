@@ -2,15 +2,30 @@ const VS = `#version 300 es
 layout(location=0) in vec3 aPosition;
 layout(location=1) in vec3 aColor;
 uniform vec4 uCamera, uProject;
+uniform float uPersp, uEyeZ, uAspect;
 out vec3 vColor;
 out vec2 vUV;
+out float vFog;
 void main() {
   vec2 p = aPosition.xy - uCamera.xy;
-  float x = uCamera.z * p.x - uCamera.w * p.y;
-  float y = uCamera.w * p.x + uCamera.z * p.y;
-  float depth = .694 * y + .72 * aPosition.z;
-  gl_Position = vec4(x * uProject.x, (.694 * aPosition.z - .72 * y) * uProject.y,
-                     (depth - uProject.w) * uProject.z, 1.);
+  // uCamera.zw = (cos(angle), sin(angle))
+  float rx = uCamera.z * p.x - uCamera.w * p.y;
+  float ry = uCamera.w * p.x + uCamera.z * p.y;
+  // 正交俯视（上帝视角）
+  float depth = .694 * ry + .72 * aPosition.z;
+  vec4 ortho = vec4(rx * uProject.x, (.694 * aPosition.z - .72 * ry) * uProject.y,
+                    (depth - uProject.w) * uProject.z, 1.);
+  // 真 3D 透视（第一人称/过肩向前看：屏幕上方为前方 -ry，下方为脚下 +ry）
+  float fwd = max(-ry + 28., 4.0);
+  float side = rx;
+  float up = aPosition.z - uEyeZ + fwd * 0.14;
+  float fov = 1.65;
+  float px = (side * fov) / (fwd * uAspect);
+  float py = (up * fov) / fwd;
+  float pz = clamp((fwd - 4.0) / 1400.0, 0.0, 1.0) * 2.0 - 1.0;
+  vec4 persp = vec4(px, py, pz, 1.);
+  gl_Position = mix(ortho, persp, uPersp);
+  vFog = uPersp * clamp((fwd - 180.0) / 720.0, 0.0, 0.85);
   vColor = aColor;
   vUV = (aPosition.xy + vec2(1090., 975.)) / vec2(3360., 2860.);
 }`;
@@ -18,13 +33,16 @@ const FS = `#version 300 es
 precision highp float;
 in vec3 vColor;
 in vec2 vUV;
+in float vFog;
 uniform sampler2D uTexture;
 uniform bool uGround;
 uniform float uLight;
+uniform vec3 uSky;
 out vec4 outColor;
 void main() {
   vec4 base = uGround ? texture(uTexture, vUV) : vec4(vColor, 1.);
-  outColor = vec4(base.rgb * uLight, base.a);
+  vec3 lit = mix(base.rgb * uLight, uSky, vFog);
+  outColor = vec4(lit, base.a);
 }`;
 
 export function renderer(canvas) {
@@ -44,11 +62,16 @@ export function renderer(canvas) {
   gl.useProgram(program);
   const camera = gl.getUniformLocation(program, 'uCamera'), project = gl.getUniformLocation(program, 'uProject');
   const light = gl.getUniformLocation(program, 'uLight'), groundPass = gl.getUniformLocation(program, 'uGround');
+  const perspLoc = gl.getUniformLocation(program, 'uPersp'), eyeZLoc = gl.getUniformLocation(program, 'uEyeZ');
+  const aspectLoc = gl.getUniformLocation(program, 'uAspect'), skyLoc = gl.getUniformLocation(program, 'uSky');
   const texture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+  if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
   gl.enable(gl.DEPTH_TEST);
   gl.polygonOffset(1, 1);
 
@@ -165,6 +188,7 @@ export function renderer(canvas) {
     bake(ground, build) {
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, ground);
+      gl.generateMipmap(gl.TEXTURE_2D);
       reset();
       face([-1090, -975, 0], [2270, -975, 0], [2270, 1885, 0], 0xffffff, [-1090, 1885, 0]);
       upload(floor, false);
@@ -176,9 +200,11 @@ export function renderer(canvas) {
       reset();
       build(pen);
       upload(moving, true);
-      const { cx, cy, scale, width, height, angle } = view;
+      const { cx, cy, scale, width, height, angle, persp = 0, eyeZ = 22, sky = [0.76, 0.87, 0.96] } = view;
       const c = Math.cos(angle), s = Math.sin(angle);
       gl.viewport(0, 0, canvas.width, canvas.height);
+      if (persp > 0.02) gl.clearColor(sky[0], sky[1], sky[2], 1.0);
+      else gl.clearColor(0.655, 0.745, 0.475, 1.0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       if (!(width > 0 && height > 0)) return;
       // 世界坐标的最大绝对值乘以 2，涵盖任意旋转下的深度范围。
@@ -186,6 +212,10 @@ export function renderer(canvas) {
       gl.uniform4f(camera, cx, cy, c, s);
       gl.uniform4f(project, 2 * scale / width, 2 * scale / height, -1 / depthRange, -.694 * (s * cx + c * cy));
       gl.uniform1f(light, view.light);
+      gl.uniform1f(perspLoc, persp);
+      gl.uniform1f(eyeZLoc, eyeZ);
+      gl.uniform1f(aspectLoc, width / height);
+      gl.uniform3f(skyLoc, sky[0], sky[1], sky[2]);
       for (const mesh of [floor, fixed, moving]) {
         if (!mesh.count) continue;
         gl.uniform1i(groundPass, mesh === floor);

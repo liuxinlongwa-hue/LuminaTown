@@ -40,7 +40,10 @@ function arrange(ps, slots, bx, by) {
     if (idx < 0) idx = out.length % slots.length;
     used[idx] = true;
     const s = slots[idx];
-    out.push({ x: bx + s.x, y: by + s.y, yaw: s.yaw, z:pose==='sleep'?(s.k==='sleep'?11:8):pose==='sit'||pose==='knit'||pose==='sew'?3:0, pose, furniture: s.k });
+    const isSofaSleep = pose === 'sleep' && s.k === 'sofa';
+    const zPos = pose === 'sleep' ? (s.k === 'sleep' ? 12.8 : 9.8) : (pose === 'sit' || pose === 'knit' || pose === 'sew') ? 3.5 : 0;
+    const syOff = isSofaSleep ? 3.5 : (s.k === 'sofa' ? 2.5 : (pose === 'sleep' && s.k === 'sleep' ? 2.5 : 0));
+    out.push({ x: bx + s.x, y: by + s.y + syOff, yaw: isSofaSleep ? PI / 2 : s.yaw, z: zPos, pose, furniture: s.k });
   }
   return out;
 }

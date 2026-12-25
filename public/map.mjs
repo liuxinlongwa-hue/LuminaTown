@@ -390,7 +390,7 @@ function ground(plots,night){
   if(random(6)===0||random(10)<5&&(ty<south(0)||ty>south(890)||tx<east(5)||tx>east(1100)||tx>east(800)&&ty<south(210)))(random(3)?tree:pine)(tx,ty,.6+random(60)/100)
  }
  c.lineJoin=c.lineCap='round'
- for(let [width,color] of [[64,'#aa955e'],[61,'#ead6ad'],[34,'#fff1cc'],[29,depth?'#656e73':'#87837b']]){
+ for(let [width,color] of [[68,'#aa955e'],[65,'#ead6ad'],[40,'#fff1cc'],[36,depth?'#5a6268':'#7e7b74']]){
   for(let road of roads){
    c.beginPath()
    for(let n of road)c.lineTo(n.x,n.y)
@@ -494,7 +494,7 @@ export function map(canvas,get,select){
  function locate(id){follow=id;cut=null;z=depth?3.35:1.85}
  let plot=0,stones=[],lastFrame=-100,previousView,lastWorldT=null,lastWorldAt=0,tickMs=1050
  const indoorNav=new Map()
- let povOn=false,povReturn=null
+ let povOn=false,povReturn=null,povBlend=0
  const vignette=document.createElement('div');vignette.className='pov-vignette';canvas.parentElement?.append(vignette)
  function stopPOV(restore=false){
   if(!povOn)return
@@ -582,6 +582,9 @@ export function map(canvas,get,select){
    if(depth&&w.speed)angle=(angle+dtFrame*0.000045)%(2*Math.PI)
   }
   const tracked=w.people[follow]
+  povBlend+=((povOn?1:0)-povBlend)*Math.min(1,dtFrame/260)
+  if(Math.abs(povBlend-(povOn?1:0))<.004)povBlend=povOn?1:0
+  if(povOn&&!tracked)stopPOV(true)
   if(tracked?.activity?.type==='visit')plot=tracked.activity.zone
   const room=depth?(tracked?tracked.inside:cut):null
   layer.hidden=!depth
@@ -703,9 +706,11 @@ export function map(canvas,get,select){
   }
   indoor.clear()
   if(depth){
-   const visible=a=>{const [x,y]=project(a);return x>-45*scale&&y>-45*scale&&x<W+45*scale&&y<H+60*scale}
+   const visible=a=>{if(povBlend>.15)return true;const [x,y]=project(a);return x>-45*scale&&y>-45*scale&&x<W+45*scale&&y<H+60*scale}
    const sec=clock/1000
-   gpu.draw({cx,cy,scale,width:W,height:H,angle,light:night?.59:w.weather?.88:1},pen=>{
+   const mDay=w.t%1440
+   const sky=night?[.09,.12,.24]:mDay<460||mDay>1040?[.86,.64,.52]:w.weather===3||w.weather===2?[.58,.66,.74]:w.weather===5?[.78,.82,.84]:[.64,.83,.96]
+   gpu.draw({cx,cy,scale,width:W,height:H,angle,light:night?.59:w.weather?.88:1,persp:povBlend,eyeZ:22,sky},pen=>{
     if(room!=null){
      const ps=w.people.filter(p=>!p.dead&&p.inside===room)
      const present=new Set(ps.map(p=>p.id))
@@ -747,15 +752,37 @@ export function map(canvas,get,select){
      if(p.flowersUntil>w.t)for(let k=-1;k<=1;k++)pen.ball(x+3*k,y+5,2,2,2,2,k?'#fff5d1':'#f29773')
     }
     for(let l of lights){
-     let x=l.x-20,y=l.y+21
      if(!visible(l))continue
-     pen.box(x,y,9,1.5,1.5,18,'#324343');pen.box(x,y,19,5,4,10,'#203032')
-     pen.ball(x,y+2,horizontalGreen(l,w.t)?17:21,1.8,1,1.8,horizontalGreen(l,w.t)?'#5cff88':'#ff5544')
+     const hg=horizontalGreen(l,w.t)
+     // 全向清晰 3D 斑马线与停车线
+     for(let i=-10;i<=10;i+=5){
+      pen.box(l.x+i,l.y-23,.18,2.6,8,.2,'#fff8e0')
+      pen.box(l.x+i,l.y+23,.18,2.6,8,.2,'#fff8e0')
+      pen.box(l.x-23,l.y+i,.18,8,2.6,.2,'#fff8e0')
+      pen.box(l.x+23,l.y+i,.18,8,2.6,.2,'#fff8e0')
+     }
+     pen.box(l.x-29,l.y,.2,1.2,28,.2,'#f7e29a')
+     pen.box(l.x+29,l.y,.2,1.2,28,.2,'#f7e29a')
+     pen.box(l.x,l.y-29,.2,28,1.2,.2,'#f7e29a')
+     pen.box(l.x,l.y+29,.2,28,1.2,.2,'#f7e29a')
+     // 横向（东西向）信号灯杆：左下角，双灯头红绿分明
+     const hx=l.x-22,hy=l.y+21
+     pen.box(hx,hy,10,1.6,1.6,20,'#324343');pen.box(hx,hy,22,5.5,4.2,11,'#1e2b2d')
+     pen.ball(hx,hy+2.1,24.5,1.8,1.1,1.8,hg?'#3f2422':'#ff4d3d')
+     pen.ball(hx,hy+2.1,19.5,1.8,1.1,1.8,hg?'#4aff80':'#1d3826')
+     // 纵向（南北向）信号灯杆：右上角，显示相反通行状态
+     const vx=l.x+22,vy=l.y-21
+     pen.box(vx,vy,10,1.6,1.6,20,'#324343');pen.box(vx,vy,22,4.2,5.5,11,'#1e2b2d')
+     pen.ball(vx-2.1,vy,24.5,1.1,1.8,1.8,hg?'#ff4d3d':'#3f2422')
+     pen.ball(vx-2.1,vy,19.5,1.1,1.8,1.8,hg?'#1d3826':'#4aff80')
     }
     for(let [i,obj] of [...w.cars,v,w.car].entries()){
      let type=obj===v?'ambulance':obj===w.car?'police':'auto'
      let a=smooth(obj===v?'ambulance':obj===w.car?'car':'auto'+i,obj,movePeriod)
-     if(visible(a))car(pen,a.x,a.y,a.yaw??(obj.vertical?Math.PI/2:0),type,obj.color??0,sec)
+     // 靠右行驶：按行驶方向偏移到左右双向车道，避免对向车辆重叠穿插。
+     const yaw=a.yaw??(obj.vertical?Math.PI/2:0),lane=7.5
+     const lx=a.x-Math.sin(yaw)*lane,ly=a.y+Math.cos(yaw)*lane
+     if(visible({x:lx,y:ly}))car(pen,lx,ly,yaw,type,obj.color??0,sec)
     }
     for(let pet of w.animals){
      let master=w.people[pet.owner]
@@ -831,8 +858,9 @@ export function map(canvas,get,select){
    animal(pet,pt.x+(master?13:0),pt.y+2,w.speed?t:0)
   }
   for(let i=0;i<w.cars.length;i++){
-   let car=w.cars[i]
-   vehicle(car,smooth('auto'+i,car,movePeriod),t,false)
+   let car=w.cars[i],pt=smooth('auto'+i,car,movePeriod)
+   const yaw=pt.yaw??(car.vertical?Math.PI/2:0)
+   vehicle(car,{x:pt.x-Math.sin(yaw)*7.5,y:pt.y+Math.cos(yaw)*7.5},t,false)
   }
 
   vehicle(v,smooth('ambulance',v,movePeriod),w.speed&&v.state!=='待命'?t:0,true)
@@ -915,6 +943,7 @@ export function map(canvas,get,select){
    if(a)card(a,-35*scale,(e.kind==='钓鱼'?'鱼获 · ':'¥  ')+(a.name||'交易'),e.msg,'#9a5413')
   }
   for(let b of B){
+   if(povBlend>.55)continue
    if(!(labels&&(b.id<12||b.id>=42)||hover?.[0]==='room'&&hover[1]===b.id))continue
    card(b,-(depth?76:61)*scale,b.id===10&&plot?'墓园 · '+(plot+1)+'区':b.name,'','#253e3bd9')
   }
