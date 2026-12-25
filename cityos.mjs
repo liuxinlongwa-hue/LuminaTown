@@ -114,9 +114,24 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
         plot.need = { 木材: 2, 混凝土: 3, 玻璃: 1, 灯具: 2 };
         plot.delivered = { 木材: 0, 混凝土: 0, 玻璃: 0, 灯具: 0 };
         plot.progress = plot.progress || 0;
-        plot.state = '缺料等待';
+        plot.state = '开垦清场';
       }
-      // 自动订购缺少的材料并由货车送达
+      // 阶段 1：开垦清场（0–20%），砍树清障并反哺可用木材
+      if ((plot.progress || 0) < 20) {
+        plot.state = '开垦清场';
+        plot.progress = Math.min(20, (plot.progress || 0) + 10);
+        w.materials.木材 = (w.materials.木材 || 0) + 1;
+        log('建设', `${plot.name || '在建工地'} 正在开垦清场并砍伐场地树木（产出木材 +1）。`, null, null, plot.id);
+        continue;
+      }
+      // 阶段 2：平整打地基（20–40%）
+      if ((plot.progress || 0) < 40) {
+        plot.state = '平整打地基';
+        plot.progress = Math.min(40, (plot.progress || 0) + 10);
+        log('建设', `${plot.name || '在建工地'} 正在平整土地并浇筑地基（${plot.progress}%）。`, null, null, plot.id);
+        continue;
+      }
+      // 阶段 3：运送建材并主体施工（缺料自动订购补货）
       let missing = false;
       for (const [mat, qty] of Object.entries(plot.need)) {
         const have = plot.delivered[mat] || 0;
@@ -127,8 +142,7 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
             log('建设', `${plot.name || '在建工地'} 收到配送材料：${mat}（${plot.delivered[mat]}/${qty}）。`, null, null, plot.id);
           } else {
             missing = true;
-            // 缺料自动向外部采购补货
-            if (Math.random() < 0.2) {
+            if (Math.random() < 0.25) {
               w.materials[mat] = (w.materials[mat] || 0) + 2;
               log('交易', `${plot.name || '在建工地'} 发现缺少 ${mat}，已紧急订购补货。`, null, null, plot.id);
             }
@@ -136,7 +150,7 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
         }
       }
       if (missing) { plot.state = '缺料等待'; continue; }
-      plot.state = '施工中';
+      plot.state = '主体施工';
       plot.progress = Math.min(100, (plot.progress || 0) + Math.round(18 * prefabBoost));
       if (plot.progress >= 100) {
         plot.state = '竣工';
@@ -183,10 +197,11 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
         const plot = onAward(winner, tender);
         if (plot) {
           plot.name = tender.title;
+          plot.open = false;
           plot.need = { ...tender.need };
           plot.delivered = { 木材: 0, 混凝土: 0, 玻璃: 0, 灯具: 0 };
-          plot.progress = 5;
-          plot.state = '缺料等待';
+          plot.progress = 0;
+          plot.state = '开垦清场';
           tender.plotId = plot.id;
         }
       }

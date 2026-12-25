@@ -630,6 +630,21 @@ export function map(canvas,get,select){
     pen.box(dx,dy-10,12,64,24,24,'#60876d')
     pen.box(dx,dy-10,25.2,68,28,2.4,'#3e5c48')
     for(const u of [-18,0,18])pen.box(dx+u,dy+10,4,13,12,8,u<0?'#568265':u>0?'#5f7f9e':'#b88848')
+    // 3D 拾光机场跑道与航站楼（西北郊）
+    const ax=east(-260),ay=south(-140)
+    pen.box(ax,ay,0.25,220,38,0.5,'#4e565c')
+    for(let i=-80;i<=80;i+=32)pen.box(ax+i,ay,0.55,18,2.2,0.2,'#f7f3df')
+    pen.box(ax,ay-42,14,92,34,28,'#dce6ec')
+    pen.box(ax,ay-42,29,96,38,2.4,'#4f6e82')
+    pen.box(ax+52,ay-42,28,16,16,56,'#cfdbe2')
+    pen.box(ax+52,ay-42,58,20,20,8,'#78adc9')
+    // 3D 拾光高铁站与铁轨（南郊）
+    const hx=east(540),hy=south(980)
+    pen.box(hx,hy,0.25,360,26,0.5,'#5e5a54')
+    pen.box(hx,hy-12,0.6,360,2.2,0.5,'#a3abb0')
+    pen.box(hx,hy+12,0.6,360,2.2,0.5,'#a3abb0')
+    pen.box(hx,hy-28,14,120,28,28,'#e5eaee')
+    pen.box(hx,hy-28,29,128,34,3,'#3e6385')
     let ts=131
     const tr=n=>{ts=(ts*16807)%2147483647;return Math.floor(ts/2147483647*n)}
     for(let x=-740;x<1900;x+=88)for(let y=-660;y<1560;y+=88){
@@ -873,17 +888,56 @@ export function map(canvas,get,select){
      if(!visible(lt))continue
      pen.box(lt.x,lt.y,1.0,3.2,2.6,1.6,lt.kind==='果皮'?'#d9b148':'#ded9cc')
     }
-    // 在建工地 3D 脚手架、建材堆与施工闪光
+    // 在建工地 3D 脚手架、树桩、地基与旋转塔吊
     for(const plot of w.plots||[]){
      if(plot.open||plot.kind<0)continue
      const pb=B[plot.id];if(!pb||!visible(pb))continue
-     const h=14+Math.round((plot.progress||0)*.24)
-     pen.box(pb.x,pb.y,h/2,48,32,h,'#c7b89c')
-     for(const sx of [-26,26])for(const sy of [-18,18])pen.rod(pb.x+sx,pb.y+sy,0.2,pb.x+sx,pb.y+sy,h+10,0.9,'#b89b52')
-     pen.rod(pb.x-26,pb.y+18,h+8,pb.x+26,pb.y+18,h+8,0.7,'#b89b52')
-     if(plot.state==='施工中'){
+     const prog=plot.progress||0,h=10+Math.round(prog*.28)
+     // 黄黑围挡
+     for(const sy of [-22,22])pen.box(pb.x,pb.y+sy,2.5,58,1.5,5,'#d9a536')
+     if(prog<20){
+      // 开垦清场阶段：树桩与待清木材
+      for(const [ox,oy] of [[-14,-6],[12,4],[-4,10]])pen.rod(pb.x+ox,pb.y+oy,0.2,pb.x+ox,pb.y+oy,4,2.2,'#6e4c32')
+     }else if(prog<40){
+      // 平整打地基阶段：混凝土基座
+      pen.box(pb.x,pb.y,1.6,50,34,3.2,'#b8b5ab')
+     }else{
+      pen.box(pb.x,pb.y,h/2,48,32,h,'#c7b89c')
+      for(const sx of [-26,26])for(const sy of [-18,18])pen.rod(pb.x+sx,pb.y+sy,0.2,pb.x+sx,pb.y+sy,h+10,0.9,'#b89b52')
+      pen.rod(pb.x-26,pb.y+18,h+8,pb.x+26,pb.y+18,h+8,0.7,'#b89b52')
+      // 旋转简易塔吊
+      const cxT=pb.x+28,cyT=pb.y-18,angT=sec*0.45+plot.id
+      pen.rod(cxT,cyT,0.2,cxT,cyT,h+28,1.4,'#e0a92b')
+      pen.rod(cxT,cyT,h+26,cxT+Math.cos(angT)*34,cyT+Math.sin(angT)*34,h+26,0.9,'#e0a92b')
+     }
+     if(plot.state==='主体施工'){
       const sp=(sec*2)%1
       pen.ball(pb.x+Math.cos(sec*3)*14,pb.y+18,h+4+sp*6,1.6,1.6,1.6,'#ffda6b')
+     }
+    }
+    // 3D 实时起降飞机（机场）
+    const fl=w.transit?.flight
+    if(fl){
+     const ax=east(-260),ay=south(-140),fp=fl.progress||0
+     let px=ax,py=ay,pz=3.5
+     if(fl.status==='进场降落'){px=ax-190+fp*190;pz=45*(1-fp)+3.5}
+     else if(fl.status==='登机停靠'){px=ax;pz=3.5}
+     else if(fl.status==='滑行起飞'){px=ax+fp*210;pz=3.5+fp*55}
+     else{px=ax+((sec*18)%700)-350;py=ay-120;pz=110}
+     pen.box(px,py,pz,36,8,6,'#f2f6f8')
+     pen.box(px,py,pz+1,8,38,1.8,'#dce6ec')
+     pen.box(px-15,py,pz+6,6,2,9,'#3b6e9c')
+    }
+    // 3D 实时高铁列车（南郊高铁站）
+    const hsr=w.transit?.hsr
+    if(hsr){
+     const hx=east(540),hy=south(980),hp=hsr.progress||0
+     const tx=hsr.status==='进站停靠'?hx-260+hp*260:hsr.status==='上下客'?hx:hsr.status==='驶离车站'?hx+(1-hp)*280:hx+380
+     if(visible({x:tx,y:hy})){
+      for(let k=-1;k<=1;k++){
+       pen.box(tx+k*44,hy,6.5,40,11,9.5,'#f4f7f9')
+       pen.box(tx+k*44,hy,6.5,40,11.4,2.2,'#2c679c')
+      }
      }
     }
     for(let pet of w.animals){
@@ -1123,6 +1177,8 @@ export function map(canvas,get,select){
    card({x:east(110),y:south(244)},-(depth?52:40)*scale,'桂花小区','','#366457e6')
    card({x:east(327),y:south(735)},-(depth?52:40)*scale,'南岸里','','#704a32e6')
    card({x:east(1050),y:south(120)},-(depth?46:35)*scale,'垃圾站','','#3d664ae6')
+   card({x:east(-260),y:south(-182)},-(depth?56:42)*scale,'拾光机场','','#2d5c85e6')
+   card({x:east(540),y:south(952)},-(depth?50:38)*scale,'拾光高铁站','','#2c567ce6')
   }
 
  }

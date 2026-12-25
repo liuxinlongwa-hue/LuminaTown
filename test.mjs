@@ -830,3 +830,29 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  assert.ok(w.sanitation.litter.length+w.sanitation.stationStock>0)
  console.log('通过 · 市政闭环 M1-M4：电网/网络/热线占线排队、政府招标竞标、环卫垃圾闭环与科研建材')
 }
+{
+ const w=create(),events=[],sim=engine(w,e=>events.push(e))
+ assert.ok(w.transit&&w.onlineChat&&w.cyber)
+ // 航班 / 高铁 / 地铁推进
+ w.t=20;sim.transit.tick()
+ assert.equal(w.transit.flight.status,'登机停靠')
+ w.t=15;sim.transit.tick()
+ assert.equal(w.transit.hsr.status,'上下客')
+ // 打车
+ const c0=w.people[0].cash
+ assert.equal(sim.transit.requestTaxi(w.people[0],'拾光机场'),true)
+ assert.equal(w.people[0].cash,c0-10)
+ assert.equal(w.transit.taxis.completed,1)
+ // 线上社交与网安巡检
+ w.t=45;sim.transit.tick()
+ assert.ok(w.onlineChat.length>=1&&w.cyber.scanned>=1,'网安系统应巡检线上言论')
+ // 四阶段施工（开垦清场砍树产出木材 → 平整打地基）
+ sim.os.dailyTender()
+ const pl=w.plots.at(-1),wood0=w.materials.木材
+ sim.os.tickConstruction()
+ assert.equal(pl.state,'开垦清场')
+ assert.ok(w.materials.木材>wood0,'开垦清场砍树应产出木材')
+ sim.os.tickConstruction();sim.os.tickConstruction()
+ assert.equal(pl.state,'平整打地基')
+ console.log('通过 · 综合交通与施工全链路：机场/高铁/地铁/打车、线上社交网安巡检与开垦砍树→打地基→施工')
+}

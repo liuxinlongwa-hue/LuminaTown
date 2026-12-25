@@ -338,15 +338,19 @@ function cityPanel(){
  const zones=Object.entries(w.grid.zones||{}).map(([z,ok])=>`<span class="tag ${ok?'':'生死'}">${{core:'核心区',west:'西区',east:'东区'}[z]||z} ${ok?'正常':'停电'}</span>`).join(' ')
  const hls=Object.values(w.hotlines||{}).map(h=>`<div><b>${h.name}</b> · ${h.active.length}/${h.lines} 线 · 排队 ${h.queue.length} · 累计占线 ${h.busyHits} 次</div>`).join('')
  const mats=Object.entries(w.materials||{}).map(([k,v])=>`<b>${k}　${v}</b>`).join('')
- const builds=(w.plots||[]).filter(pl=>!pl.open&&pl.kind>=0).map(pl=>`<div class="box"><b>${esc(pl.name||'在建项目')}</b> · ${esc(pl.state||'施工中')} (${pl.progress||0}%)<progress value="${pl.progress||0}" max="100" style="width:100%"></progress><small>${pl.need?Object.entries(pl.need).map(([k,n])=>k+' '+(pl.delivered?.[k]||0)+'/'+n).join(' · '):''}</small></div>`).join('')||'<p class="muted">当前没有在建工地</p>'
- const td=(w.tenders||[]).slice(0,5).map(t=>`<div><span class="tag ${t.status==='已中标'?'':'交易'}">${esc(t.status)}</span> <b>${esc(t.title)}</b><br><small>预算 ¥${t.budget} · 延伸：${esc(t.next)}${t.winnerName?' · 中标：'+esc(t.winnerName):''}</small></div>`).join('<hr>')||empty
+ const builds=(w.plots||[]).filter(pl=>!pl.open&&pl.kind>=0).map(pl=>`<div class="box"><b>${esc(pl.name||'在建项目')}</b> · ${esc(pl.state||'开垦清场')} (${pl.progress||0}%) ${link('room',pl.id,'定位工地')}<progress value="${pl.progress||0}" max="100" style="width:100%"></progress><small>${pl.need?Object.entries(pl.need).map(([k,n])=>k+' '+(pl.delivered?.[k]||0)+'/'+n).join(' · '):''}</small></div>`).join('')||'<p class="muted">当前没有在建工地</p>'
+ const td=(w.tenders||[]).slice(0,5).map(t=>`<div><span class="tag ${t.status==='已中标'?'':'交易'}">${esc(t.status)}</span> <b>${esc(t.title)}</b>${t.plotId!=null?' '+link('room',t.plotId,'定位工地'):''}<br><small>预算 ¥${t.budget} · 延伸：${esc(t.next)}${t.winnerName?' · 中标：'+esc(t.winnerName):''}</small></div>`).join('<hr>')||empty
+ const tr=w.transit?`<h3>✈️ 综合交通枢纽（机场 / 高铁 / 地铁 / 打车）</h3><div class="box">✈ 航班 <b>${esc(w.transit.flight.code)}</b>：${esc(w.transit.flight.status)}${w.transit.flight.passengers?.length?' · 旅客：'+w.transit.flight.passengers.join('、'):''}<br>🚄 高铁 <b>${esc(w.transit.hsr.code)}</b>：${esc(w.transit.hsr.status)}${w.transit.hsr.passengers?.length?' · 乘客：'+w.transit.hsr.passengers.join('、'):''}<br>🚇 地铁 <b>${esc(w.transit.metro.line)}</b>：${esc(w.transit.metro.station)}（${esc(w.transit.metro.status)}）<br>🚕 打车：已完成 ${w.transit.taxis.completed} 单 · 在途 ${w.transit.taxis.active.length} 单</div>`:''
+ const cy=w.cyber?`<h3>🛡 线上社交与网安监管</h3><div class="box">已巡检言论 ${w.cyber.scanned} 条 · 风险预警 ${w.cyber.alerts.length} 起 · 已移交警局 ${w.cyber.resolved} 起${(w.onlineChat||[]).slice(0,3).map(m=>`<div style="margin-top:4px"><small>${stamp(m.t)} · ${esc(m.name)}${m.flagged?' <span class="tag 生死">预警</span>':''}</small><br>${esc(m.text)}</div>`).join('')}</div>`:''
  return `<h3>⚡ 电网与分区供电</h3><div class="box">${zones}</div>
  <h3>🌐 网络与实时带宽</h3><div class="box">${w.network.outage?'<b style="color:#b2493b">短暂断网</b>':'畅通'} · ${w.network.used} / ${w.network.bandwidth}M · 在线打游戏/办公 ${w.network.onlineGamers} 人<meter value="${Math.min(w.network.bandwidth,w.network.used)}" max="${w.network.bandwidth}"></meter></div>
+ ${tr}
  <h3>🧹 环卫清洁闭环</h3><div class="box">街面垃圾 ${w.sanitation.litter.length} · 清洁小车 ${w.sanitation.cartLoad} · 垃圾站库存 ${w.sanitation.stationStock} · 已回收 ${w.sanitation.recycled}</div>
  <h3>🔬 科研中心</h3><div class="box">研发中：<b>${esc(w.research.focus)}</b>（${w.research.progress[w.research.focus]||0}%）<meter value="${w.research.progress[w.research.focus]||0}" max="100"></meter><small>已解锁：${w.research.unlocked.join('、')||'暂无'}</small></div>
  <h3>🧱 建材库存与在建工地</h3><div class="stat">${mats}</div>${builds}
  <h3>☎ 部门热线与占线</h3><div class="box">${hls}</div>
  <h3>🏛 政府招标与产业链</h3><div class="box">${td}</div>
+ ${cy}
  <p><small>已由本地闭环拦截零 Token 事件：<b>${w.tokenSaved||0}</b> 次</small></p>`
 }
 function render(){

@@ -4,6 +4,7 @@ import {decree,response} from './divine.mjs'
 import {buildings as B,items,jobs,work,roles,weather,walkRoute,sidewalk,walkX,walkY,outdoors,baseCount,townMap,crossing,near as canTalk,affordable,reserve,distant,friends,seasonOf,seasonWeather,isWeekend} from './public/world.mjs'
 import {reflect,support,ensureEmotions,feel,decayEmotions,topEmotion} from './life.mjs'
 import {cityOS,ensureCityOS} from './cityos.mjs'
+import {transitSystem,ensureTransit} from './transit.mjs'
 import {calendar,remember,working} from './agenda.mjs'
 import {educate} from './civic.mjs'
 import {traffic} from './traffic.mjs'
@@ -184,6 +185,8 @@ export function engine(w,save,ask=()=>{},live=false){
   if(city.build(winner,tender.kind,true,11))return w.plots.at(-1)
   return null
  })
+ ensureTransit(w)
+ const transit=transitSystem(w,log,suspect=>{city.report('线上风险言论',suspect,suspect,9,0,true)})
   function addRumor(kind,msg,subject,deltaTrust=0){
    const list=w.rumors??=[]
    if(list.some(r=>r.msg===msg&&w.t-r.t<720))return
@@ -1044,7 +1047,7 @@ function leisure(p,m){
    p.reaction={t,kind:'生死',text:'神谕预告的生命期限已到。'}
    die(p,'神谕期限已到，离世')
   }
-  city.tick();os.tick();road.tick();talkStep()
+  city.tick();os.tick();transit.tick();road.tick();talkStep()
   if(t%1440===0)for(const p of P)reflect(p,P,t,log)
   schedule.tick()
   if(t%1440===360&&!(w.manualWeatherUntil>t)){
@@ -1247,5 +1250,5 @@ function leisure(p,m){
   if(dialogue&&!valid(dialogue))stopTalk()
   if(p)save({t:w.t,kind:'干预',msg:'上帝干预了 '+p.name+' 的生活',a:p.id,place:p.inside??p.at})
  }
-  return {step,control,log,think,say,meet,city,os,road,voice,stopTalk,valid,deliverBaby,get dialogue(){return dialogue}}
+  return {step,control,log,think,say,meet,city,os,transit,road,voice,stopTalk,valid,deliverBaby,get dialogue(){return dialogue}}
 }

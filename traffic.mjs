@@ -13,6 +13,12 @@ export function traffic(w,log,die,go){
   if(!v.path.length)return
   let [x,y]=v.path[0],dx=x-v.x,dy=y-v.y,d=Math.hypot(dx,dy)
   v.wait=!emergency&&d>0&&redLight(v.x,v.y,dx,dy,w.t)&&Math.random()>.012
+  // 同车道防追尾：前方 36px 内有同向行驶或停车的车辆时主动减速刹停。
+  if(!emergency&&d&&!v.wait&&w.cars.some(o=>{
+   if(o===v||Boolean(o.vertical)!==Boolean(v.vertical))return false
+   const ox=o.x-v.x,oy=o.y-v.y,ahead=(ox*dx+oy*dy)/d
+   return ahead>0&&ahead<36&&Math.abs(ox*dy-oy*dx)<12*d
+  }))v.wait=true
   // 仅对前方正在横穿车道的行人让行，避免平行走在人行道上的人堵车。
   if(!emergency&&d&&!v.wait&&P.some(p=>{
    if(!p.path||p.dead||p.duty||p.inside!=null||p.wait)return false
