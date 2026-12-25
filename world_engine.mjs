@@ -21,11 +21,10 @@ const DEFAULT_ROUTES = () => [
     dwell: 0,
     stopIdx: 0,
     stops: [
-      { id: 'hsr-south', name: '拾光南站', x: east(520), y: south(1060), waiting: 3 },
-      { id: 'hsr-mid', name: '中心换乘站', x: east(520), y: south(560), waiting: 2 },
-      { id: 'hsr-north', name: '北郊物流站', x: east(680), y: south(40), waiting: 2 },
-      { id: 'hsr-east', name: '东岭新城站', x: east(1560), y: south(120), waiting: 1 },
-      { id: 'hsr-bay', name: '南湾新区站', x: east(1520), y: south(1040), waiting: 1 },
+      { id: 'hsr-south', name: '拾光南站', x: east(520), y: south(1160), waiting: 3 },
+      { id: 'hsr-bay', name: '南湾新区站', x: east(1460), y: south(1160), waiting: 2 },
+      { id: 'hsr-east', name: '东岭新城站', x: east(1680), y: south(460), waiting: 2 },
+      { id: 'hsr-north', name: '北郊物流站', x: east(1560), y: south(-60), waiting: 1 },
     ],
   },
   {
@@ -41,7 +40,7 @@ const DEFAULT_ROUTES = () => [
     stops: [
       { id: 'm-guihua', name: '桂花小区站', x: east(60), y: south(280), waiting: 3 },
       { id: 'm-hosp', name: '医院站', x: east(340), y: south(110), waiting: 2 },
-      { id: 'm-plaza', name: '中央广场站', x: east(450), y: south(450), waiting: 4 },
+      { id: 'm-plaza', name: '中央广场站', x: east(340), y: south(690), waiting: 4 },
       { id: 'm-tech', name: '科技园站', x: east(920), y: south(240), waiting: 2 },
       { id: 'm-east', name: '东岭新城站', x: east(1420), y: south(280), waiting: 1 },
       { id: 'm-south', name: '南湾站', x: east(1180), y: south(860), waiting: 2 },

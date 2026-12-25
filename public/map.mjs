@@ -625,11 +625,12 @@ export function map(canvas,get,select){
     for(const [hx,hy,rx,ry,h] of [[-540,-540,220,160,150],[-140,-590,240,170,195],[290,-570,260,160,175],[810,-580,270,180,210],[1350,-540,240,165,165],[1740,-210,210,220,145],[-740,40,190,240,130]]){
      peak(hx,hy,rx,ry,h)
     }
-    // 路边 3D 垃圾桶 + 镇郊 3D 垃圾站（环卫回收中心）
+    // 路边 3D 垃圾桶（公园 7 号的垃圾桶放在西南入口草地边，避开池塘水面）
     for(const bid of w.sanitation?.bins||[]){
      const bb=B[bid];if(!bb)continue
-     pen.box(bb.x+32,bb.y+28,4.2,5.5,5.5,8.4,'#4d7863')
-     pen.box(bb.x+32,bb.y+28,8.7,6.2,6.2,1.1,'#355445')
+     const bx=bid===7?bb.x-54:bb.x+32,by=bid===7?bb.y+34:bb.y+28
+     pen.box(bx,by,4.2,5.5,5.5,8.4,'#4d7863')
+     pen.box(bx,by,8.7,6.2,6.2,1.1,'#355445')
     }
     const dx=east(1050),dy=south(120)
     pen.box(dx,dy,0.3,72,46,0.6,'#b3afa5')
@@ -1098,14 +1099,10 @@ export function map(canvas,get,select){
      const ring=(sec*.9)%1
      pen.ball(fx,fy,2.3,4+ring*18,3+ring*14,0.2,'#d4fbff')
     }
-    // 公园池塘实时涟漪与生态跃鱼（健康度越高鱼影越活跃）
-    if(visible(B[7])){
-     const px=B[7].x+36,py=B[7].y+2,rip=(sec*.55)%1
-     pen.ball(px,py,0.28,3+rip*14,2.2+rip*10,0.16,'#d8faff')
-     if((w.lake?.health??85)>=40){
-      const leap=(sec*.45)%1
-      if(leap<.28){const u=leap/.28;pen.ball(px+Math.cos(sec*.5)*10,py+Math.sin(sec*.5)*7,0.5+Math.sin(u*Math.PI)*7,2.4,1.1,1.1,'#e8f4fa')}
-     }
+    // 公园池塘实时跃鱼（移除无透明混合下呈实心白多边形的假涟漪）
+    if(visible(B[7])&&(w.lake?.health??85)>=40){
+     const px=B[7].x+36,py=B[7].y+2,leap=(sec*.45)%1
+     if(leap<.28){const u=leap/.28;pen.ball(px+Math.cos(sec*.5)*10,py+Math.sin(sec*.5)*7,0.5+Math.sin(u*Math.PI)*7,2.4,1.1,1.1,'#e8f4fa')}
     }
     // 政务大厅与监察厅动态飘扬旗帜
     for(const [bid,ox,h,col] of [[53,-28,41,'#d9382e'],[54,28,37,'#38598a']]){
