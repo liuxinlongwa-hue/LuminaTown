@@ -1405,10 +1405,10 @@ function leisure(p,m){
    const ownedShop=(w.shops||[]).find(s=>s&&s.boss===p.id)
    if(p.cash<8&&((p.reliefCount||0)>=3||p.food<36)){
     score=105+(36-Math.min(36,p.food))
-    prompt=`【生存绝境】你现在只剩 ¥${Math.round(p.cash)}、饱腹度 ${Math.round(p.food)}，政府救急补贴已领 ${p.reliefCount||0}/3 次！必须立刻整体分析怎么填饱肚子活下去：你可以调用 actionTool（part_time 打零工赚饭钱、find_job 求职、bank_loan 贷款、或极度绝望时 dark_act 铤而走险），也可去 0慢慢超市/3餐厅/48早市(go)买平价吃食，并写下 strategy。`
+    prompt=`【生存绝境】你现在只剩 ¥${Math.round(p.cash)}、饱腹度 ${Math.round(p.food)}，政府救急补贴已领 ${p.reliefCount||0}/3 次！请完全按你的性格与勤懒习惯决定怎么活下去：勤快的调用 actionTool（part_time 打零工、find_job 找工作、bank_loan 贷款），爱偷懒/脸皮厚的可以 beg_money 找人要钱蹭饭，如果既懒得干活又走投无路甚至觉得“犯事进监狱还能免费管三餐”，也可以 dark_act 铤而走险。输出 thought、strategy 并付诸行动。`
    }else if(p.food<36&&!['便当','面包','蔬菜','鸡蛋','水果','果干','鲜鱼'].some(k=>(p.bag?.[k]||0)>0)){
     score=92+(36-Math.min(36,p.food))
-    prompt=`【饥饿求生分析】你现在肚子很饿（饱腹度 ${Math.round(p.food)}），身上没带食物，现金余额 ¥${Math.round(p.cash)}。请整体分析当下处境并决定怎么填饱肚子：有钱可直接去 0慢慢超市 / 3餐厅 / 48早市（填 go）吃饭买粮，缺钱则可调用 actionTool.part_time 打零工赚快钱、找熟人求助或发短视频，并输出 thought 与 strategy。`
+    prompt=`【饥饿求生分析】你现在肚子很饿（饱腹度 ${Math.round(p.food)}），身上没带食物，现金余额 ¥${Math.round(p.cash)}。按你的性格整体分析怎么填饱肚子：有钱可直接去 0慢慢超市 / 3餐厅 / 48早市（填 go）吃饭买粮；缺钱可选择 part_time 打零工赚钱、beg_money 找熟人或路人要钱蹭饭，或极度走投无路时觉得监狱管饭而 dark_act 犯事。请输出 thought 与 strategy。`
    }else if(p.ill&&p.inside!==1&&p.cash>=8){
     score=84
     prompt=`【健康警报】你正患「${p.ill}」且还没去医院，再硬撑可能加重或晕倒！请权衡身体和钱包（¥${Math.round(p.cash)}），决定是否立刻用 actionTool.see_doctor 去医院看病或回家休养。`

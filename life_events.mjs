@@ -378,6 +378,38 @@ export function executeAgentTool(w, p, toolObj, { log, go, city, relation }) {
   const S = w.shops || [];
   const tName = String(toolObj.tool || '').trim();
 
+  if (tName === 'beg_money') {
+    const candidates = P.filter(x => x && x.id !== p.id && !x.dead && x.age >= 18 && !(x.prison?.until > w.t) && ((x.cash || 0) >= 18 || (x.bag?.面包 || 0) > 0 || (x.bag?.便当 || 0) > 0));
+    const target = (Number.isInteger(toolObj.targetId) && P[toolObj.targetId] && !P[toolObj.targetId].dead) ? P[toolObj.targetId] : (candidates.length ? pick(candidates) : null);
+    if (!target) return false;
+    const [rP, rT] = [relation(p, target), relation(target, p)];
+    const softHeart = target.trait === '热心' || target.trait === '温和' || (rT.like || 0) >= 10 || chance(0.42);
+    if (softHeart) {
+      const give = Math.min(target.cash || 0, 6 + rand(12));
+      if (give > 0) {
+        target.cash -= give;
+        p.cash = (p.cash || 0) + give;
+        p.mood = Math.min(100, (p.mood || 50) + 6);
+        rT.trust = Math.max(-50, (rT.trust || 0) - 2);
+        p.action = '向人要钱度日';
+        log('民生', `🙏 讨钱蹭饭：${p.name} 向 ${target.name} 开口要生活费，${target.name} 心软给了 ¥${give}。`, p, target, p.inside ?? p.at);
+        return true;
+      }
+      const foodKey = ['便当', '面包', '蔬菜', '水果'].find(k => (target.bag?.[k] || 0) > 0);
+      if (foodKey) {
+        target.bag[foodKey] -= 1;
+        p.food = Math.min(100, (p.food || 30) + 55);
+        p.starved = 0;
+        log('民生', `🍚 蹭饭充饥：${p.name} 向 ${target.name} 讨了份${foodKey}吃下，总算垫了肚子。`, p, target, p.inside ?? p.at);
+        return true;
+      }
+    }
+    p.mood = Math.max(0, (p.mood || 50) - 5);
+    rT.like = Math.max(-50, (rT.like || 0) - 4);
+    log('日常', `🙅 要钱被拒：${p.name} 找 ${target.name} 要钱，被 ${target.name} 拒绝了：「好手好脚的自己去打工啊！」`, p, target, p.inside ?? p.at);
+    return true;
+  }
+
   if (tName === 'part_time') {
     const pay = 30 + rand(20);
     p.cash = (p.cash || 0) + pay;
