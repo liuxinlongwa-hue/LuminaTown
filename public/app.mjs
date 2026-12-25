@@ -197,6 +197,7 @@ function person(p){
  if(tab==='记忆')return a+(filter==='私密'?'<h3>私密记录 · 仅上帝可查看</h3>':'')+(other!==''?'<h3>与'+w.people[other].name+'的共同记录</h3>':'')+archive()
  return a+`<div class="row">${(p.dead?btn('查看墓碑','tomb'):btn('跟随','follow'))+(p.inside!=null||p.home!=null?link('room',p.inside??p.home,p.inside!=null?'进入当前房间':'查看住所'):'')+btn('干预','filter','控制')}</div>
  <div class="stat">${['健康','心情','饱腹','体力','卫生'].map((s,i)=>{let v=p[['health','mood','food','energy','hygiene'][i]]??100;return '<b>'+s+'　'+v+'<meter value="'+v+'" max="100"></meter></b>'}).join('')}</div>
+ ${p.emotions&&Object.values(p.emotions).some(v=>v>=10)?'<h3>情绪状态</h3><div class="stat">'+Object.entries(p.emotions).filter(([,v])=>v>=10).sort((a,b)=>b[1]-a[1]).map(([k,v])=>'<b>'+k+'　'+v+'<meter value="'+v+'" max="100"></meter></b>').join('')+'</div>':''}
  ${p.thought?`<h3>内心想法 · 仅上帝可见</h3><div class="box">${esc(p.thought.text)}<br><small>${stamp(p.thought.t)} · ${esc(p.thought.source)}</small></div>`:''}${p.dead?'':growth(p)}${extra(p)}${p.starved?'<p>连续断粮 '+Math.floor(p.starved/60)+' 小时</p>':''}${p.distress>=24?'<p>持续低落，正在寻求支持</p>':''}<h3>生活习惯</h3><p>${Object.entries(p.interests).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k])=>k).join(' · ')}　${p.pace<8?'慢步':p.pace>11?'快步':'常速'}</p>${p.reason?'<p>此刻 · '+esc(p.reason)+'</p>':''}<h3>人生目标</h3><p>${esc(p.goal)}</p><div class="box">${esc(p.prompt)}</div>
  <p>随身物品 · ${stock(p.bag)}</p>${p.odd?'<h3>记得的异常</h3>'+esc(p.odd):''}<h3>最近经历</h3>${list(records.slice(0,5))}`
 }

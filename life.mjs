@@ -1,6 +1,44 @@
 import {circle,progress} from './public/world.mjs'
 const limit=n=>Math.max(0,Math.min(100,n))
 const day=1440
+export const EMOTION_KEYS=['悲痛','欣喜','焦虑','孤独','愧疚','羡慕']
+export function ensureEmotions(p){
+ if(!p.emotions||typeof p.emotions!=='object')p.emotions={}
+ for(const k of EMOTION_KEYS)if(!Number.isFinite(p.emotions[k]))p.emotions[k]=0
+ return p.emotions
+}
+export function feel(p,key,delta){
+ if(!p||p.dead||!EMOTION_KEYS.includes(key))return 0
+ const e=ensureEmotions(p)
+ e[key]=Math.round(limit(e[key]+delta))
+ return e[key]
+}
+export function topEmotion(p){
+ if(!p?.emotions)return null
+ let best=null
+ for(const k of EMOTION_KEYS){
+  const v=p.emotions[k]||0
+  if(v>=25&&(!best||v>best.value))best={key:k,value:v}
+ }
+ return best
+}
+export function decayEmotions(p,people,t){
+ if(!p||p.dead)return
+ const e=ensureEmotions(p)
+ if(e.悲痛>0)e.悲痛=Math.max(0,e.悲痛-1)
+ if(e.愧疚>0)e.愧疚=Math.max(0,e.愧疚-1)
+ if(e.欣喜>0)e.欣喜=Math.max(0,e.欣喜-2)
+ if(e.焦虑>0)e.焦虑=Math.max(0,e.焦虑-(p.health>60&&!p.ill&&p.cash>=40?2:1))
+ if(e.羡慕>0)e.羡慕=Math.max(0,e.羡慕-2)
+ if(p.age>=12){
+  const solo=p.partner==null&&!people.some(x=>x!==p&&!x.dead&&x.home!=null&&x.home===p.home)
+  const hasFriend=circle(p,people,t).length>0
+  const recentChat=Object.values(p.rel||{}).some(r=>r.lastChat>t-2*day)
+  if(solo&&!hasFriend&&!recentChat)e.孤独=limit(e.孤独+2)
+  else if(recentChat||!solo)e.孤独=Math.max(0,e.孤独-2)
+  else if(e.孤独>0)e.孤独=Math.max(0,e.孤独-1)
+ }
+}
 
 function change(p,t,key,amount,reason){
  const before=p.values[key],after=limit(before+amount)

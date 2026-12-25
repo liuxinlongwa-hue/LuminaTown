@@ -2,7 +2,7 @@ import {outings} from './activities.mjs'
 import {appearance,fabrics} from './public/resident.mjs'
 import {decree,response} from './divine.mjs'
 import {buildings as B,items,jobs,work,roles,weather,walkRoute,sidewalk,walkX,walkY,outdoors,baseCount,townMap,crossing,near as canTalk,affordable,reserve,distant,friends} from './public/world.mjs'
-import {reflect,support} from './life.mjs'
+import {reflect,support,ensureEmotions,feel,decayEmotions,topEmotion} from './life.mjs'
 import {calendar,remember,working} from './agenda.mjs'
 import {educate} from './civic.mjs'
 import {traffic} from './traffic.mjs'
@@ -167,6 +167,7 @@ export function engine(w,save,ask=()=>{},live=false){
  const P=w.people,S=w.shops
   for(const p of P)appearance(p,P)
   for(const p of P)if(p.hygiene==null)p.hygiene=100
+  for(const p of P)ensureEmotions(p)
   for(const p of P)if(!p.values)reflect(p,P,w.t,log)
  const recreation=outings(w,log,go)
  const schedule=calendar(w,log,go,relation)
@@ -198,6 +199,13 @@ export function engine(w,save,ask=()=>{},live=false){
   if(minutes)p.deathAt=w.t+minutes
   const [delta,action,text,followUp]=response(p,kind,str,cash,minutes,P)
   p.mood=clamp(p.mood+delta)
+  if(cash)feel(p,'欣喜',45)
+  else if(minutes)feel(p,'焦虑',80)
+  else if(kind==='神谕'){
+   if(/快(?:要)?死|要死|活不长|大限|时日无多/.test(str))feel(p,'焦虑',65)
+   else if(/病|伤|骨折|倒下/.test(str))feel(p,'焦虑',30)
+   else if(/别怕|放心|平安|加油|会好|祝福|好运/.test(str)){feel(p,'焦虑',-20);feel(p,'欣喜',20)}
+  }
   p.reaction={t:w.t,kind,text}
   if(followUp)p.oracleBeat={at:w.t+(followUp.delay||2),kind,action:followUp.action,text:followUp.text,moodDelta:followUp.moodDelta||0,go:followUp.go}
   else delete p.oracleBeat
@@ -222,6 +230,7 @@ export function engine(w,save,ask=()=>{},live=false){
   for(let [x,y] of [[p,q],[q,p]]){
    let r=relation(x,y)
    r.talks++;r.contact=r.lastChat=w.t;r.like=Math.min(100,r.like+rand(6));r.trust++
+   feel(x,'孤独',-18);feel(x,'欣喜',5)
   }
   const r=p.rel[q.id],s=q.rel[p.id]
   if(p.partner==null&&q.partner==null&&r.like>20&&s.like>20&&eligible(p,q,P)&&chance(.3)){
@@ -350,8 +359,9 @@ export function engine(w,save,ask=()=>{},live=false){
   delete mother.pregnancy
   mother.postpartumUntil=w.t+2*1440
   mother.mood=clamp(mother.mood+20);mother.energy=Math.max(mother.energy,60)
+  feel(mother,'欣喜',80);feel(mother,'焦虑',-15)
   mother.action='照看刚出生的'+c.name;mother.due=w.t+30
-  if(father&&!father.dead){father.mood=clamp(father.mood+20);father.since=w.t}
+  if(father&&!father.dead){father.mood=clamp(father.mood+20);feel(father,'欣喜',80);father.since=w.t}
   mother.since=w.t
   log('家庭',mother.name+' 在镇医院顺利生下了'+(c.sex==='女'?'女儿':'儿子')+'「'+c.name+'」'+(father?'（父亲：'+father.name+'）':'')+'。',mother,father,1,[c])
   return c
@@ -363,7 +373,11 @@ export function engine(w,save,ask=()=>{},live=false){
   schedule.cancel(p)
   inherit(p)
   log('生死',p.name+' '+cause+'。',p,P[p.partner])
-  for(let x of P)if(x.rel[p.id])x.mood=clamp(x.mood-(x.id===p.partner?45:p.parents?.includes(x.id)||x.parents?.includes(p.id)?38:22))
+  for(let x of P)if(x!==p&&!x.dead&&(x.rel[p.id]||x.id===p.partner||p.parents?.includes(x.id)||x.parents?.includes(p.id))){
+   const isPartner=x.id===p.partner,isKin=p.parents?.includes(x.id)||x.parents?.includes(p.id)
+   x.mood=clamp(x.mood-(isPartner?45:isKin?38:22))
+   feel(x,'悲痛',isPartner?85:isKin?70:32)
+  }
  }
  function phenomenon(msg,target){
   log('异常',msg)
@@ -409,6 +423,8 @@ export function engine(w,save,ask=()=>{},live=false){
   }
   if(!known&&!reason)return
   if(distant(p,q,w.t))return
+  if(p.trait==='贪心'&&q.cash>p.cash+300&&chance(.25))feel(p,'羡慕',12)
+  else if(p.values?.进取>65&&q.cash>p.cash+500&&chance(.15))feel(p,'羡慕',8)
   if(known&&(r?.trust<0||s?.trust<0)&&p.partner!==q.id&&chance(.8))return
   q.nextTalk=p.nextTalk=w.t+12+rand(23)
   let secret=p.partner!=null||q.partner!=null
@@ -514,8 +530,15 @@ export function engine(w,save,ask=()=>{},live=false){
   log('求助',q.name+' 给了 '+p.name+' '+(food||amount+'元'),p,q)
  }
  function mind(p){
+  decayEmotions(p,P,w.t)
+  if(p.age>=18){
+   if(p.ill||p.health<45)feel(p,'焦虑',4)
+   if(p.arrears>0||p.cash<20)feel(p,'焦虑',3)
+  }
   if(p.age>=6&&!['睡觉','午睡'].includes(p.action)&&!(p.thought?.t>w.t-240)&&chance(.21)){
-   const feeling=p.health<40?'再撑下去怕是要耽误事，得去医院看看。':p.food<25?(p.cash<4?'肚子好饿，开口求人真难。':'得先找点吃的。'):p.energy<28?'今天太累了，想早点休息。':p.mood<25?'心里堵得慌，想找个信得过的人聊聊。':p.reason
+   const top=topEmotion(p)
+   const emoThought=top&&({悲痛:'心里空落落的，总想起离开的人。',焦虑:'总觉得心里不踏实，睡也睡不稳。',孤独:'忙完一圈，身边好像连个说话的人都没有。',愧疚:'想起之前的事，心里还是有点过意不去。',羡慕:'看别人日子过得宽裕，自己也得加把劲。',欣喜:'今天真开心，连风都轻快了些。'})[top.key]
+   const feeling=p.health<40?'再撑下去怕是要耽误事，得去医院看看。':p.food<25?(p.cash<4?'肚子好饿，开口求人真难。':'得先找点吃的。'):p.energy<28?'今天太累了，想早点休息。':emoThought||(p.mood<25?'心里堵得慌，想找个信得过的人聊聊。':p.reason)
    if(feeling)think(p,feeling)
   }
   if(p.age<18)return
@@ -588,7 +611,8 @@ function leisure(p,m){
    let score=base*(1+(p.interests[interest]||0)*.35)*(p.recent===action?.18:1)
    if(outdoors.includes(id)&&rain)score*=.12
    if(cost)score*=1.3-p.values.节俭/100
-   if(interest==='社交')score*=.5+p.values.交往/100+(p.aim?.kind==='friends'?1:0)
+   if(interest==='社交')score*=.5+p.values.交往/100+(p.aim?.kind==='friends'?1:0)+((p.emotions?.孤独||0)>=30?.7:0)
+   if(id===p.home&&((p.emotions?.悲痛||0)>=40||(p.emotions?.焦虑||0)>=45))score*=1.5
    if(interest==='阅读'&&p.aim?.kind==='study')score*=2
    if(interest==='经营')score*=.5+p.values.进取/70
    options.push({id,action,why,interest,score,cost,run,friend})
@@ -638,7 +662,7 @@ function leisure(p,m){
   for(let [i,r] of Object.entries(p.rel)){
    let q=P[i]
    if(!q)continue
-   if(q.dead&&!q.burial&&(r.like>25||q.id===p.partner||p.parents.includes(q.id)))options.push({id:10,type:'visit',target:q.id,score:3})
+   if(q.dead&&!q.burial&&(r.like>25||q.id===p.partner||p.parents.includes(q.id)))options.push({id:10,type:'visit',target:q.id,score:(p.emotions?.悲痛||0)>=30?9:3})
    else if(!q.dead&&!q.path&&r.like>=8&&r.trust>=3&&!distant(p,q,w.t)&&[7,11,44,45,46,48].includes(q.at)){
     offer(q.at,'找'+q.name+'聊天',r.note||'想和熟人聊聊','社交',r.misses?.4:3,0,false,q.id)
    }
@@ -803,6 +827,7 @@ function leisure(p,m){
      }
      for(const x of homeFolks){
       x.food=clamp(x.food+dinner.dish.food);x.mood=clamp(x.mood+dinner.dish.mood);x.due=t+18+rand(14)
+      feel(x,'孤独',-15);feel(x,'欣喜',16)
       x.action=x===p?'做晚饭':'吃'+dinner.dish.name
      }
      for(let i=0;i<homeFolks.length;i++)for(let j=i+1;j<homeFolks.length;j++){
@@ -863,6 +888,7 @@ function leisure(p,m){
     const mother=p.sex==='女'?p:q.sex==='女'?q:p,father=mother===p?q:p
     mother.pregnancy={father:father.id,start:t,dueAt:t+9*1440,checked:false}
     mother.mood=clamp(mother.mood+12);father.mood=clamp(father.mood+12)
+    feel(mother,'欣喜',55);feel(father,'欣喜',55)
     relation(mother,father).trust=clamp(relation(mother,father).trust+3)
     relation(father,mother).trust=clamp(relation(father,mother).trust+3)
     log('家庭',mother.name+' 发现自己怀孕了，和 '+father.name+' 期待新生命的到来。',mother,father,h)

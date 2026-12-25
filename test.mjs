@@ -751,3 +751,17 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  assert.ok(events.some(e=>e.kind==='住房'&&e.msg.includes('继承')))
  console.log('通过 · 真实生命循环：孕期产检、医院分娩、随父母姓、亲属网与房产存款遗产继承')
 }
+{
+ const {feel,decayEmotions,topEmotion}=await import('./life.mjs')
+ const w=create(),sim=engine(w,()=>{})
+ const mother=w.people[14],father=w.people[15]
+ assert.ok(mother.emotions&&'悲痛' in mother.emotions)
+ feel(mother,'孤独',40);assert.equal(topEmotion(mother).key,'孤独')
+ sim.control({op:'kill',id:father.id})
+ assert.ok(mother.emotions.悲痛>=85,'伴侣离世应触发强烈悲痛')
+ assert.equal(topEmotion(mother).key,'悲痛')
+ const prev=mother.emotions.悲痛
+ decayEmotions(mother,w.people,w.t)
+ assert.ok(mother.emotions.悲痛<prev,'情绪应随时间自然衰减')
+ console.log('通过 · 多维情绪与心理：六维情绪初始化、丧亲悲痛、主情绪判定与时间衰减')
+}
