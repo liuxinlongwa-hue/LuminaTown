@@ -232,6 +232,7 @@ export function publishVideo(w, {
     exposureTone, // 'positive' 正向曝光 | 'negative' 负向曝光 | null
     exposureLevel: 0,
   };
+  if (w.network) w.network.videoTraffic = (w.network.videoTraffic || 0) + 3.5;
   w.videos.unshift(v);
   if (w.videos.length > 60) w.videos.length = 60;
   if (boostBudget > 0 && author) {
@@ -344,11 +345,61 @@ function buildComment(p, v, w) {
     else pool.push(`现场画面太真实了，多亏咱们各片区都配齐了消防站和派出所。`, `平安就好，转发给家里人提个醒！`);
   } else {
     matchesIntent = chance(0.45);
-    if (p.job === v.authorJob && p.job) pool.push(`同为${p.job}太有共鸣了，已关注，有空出来交流下经验呀！`);
+    const titleShort = String(v.title || '').replace(/[《》【】！!？?]/g, '').slice(0, 14);
+    const rel = v.authorId != null ? p.rel?.[v.authorId] : null;
+    const isFriend = rel && (rel.like >= 12 || rel.trust >= 12);
+    if (isFriend) {
+      pool.push(
+        `${v.authorName}你小子偷偷拍这个也不喊我一起出镜！已赞！`,
+        `哈哈刚刷到你这条「${titleShort}」，回头见面细聊！`,
+        `熟人必须支持一波，${v.authorName}最近状态看着真不错呀！`
+      );
+    }
+    if (p.job && v.authorJob && p.job === v.authorJob) {
+      pool.push(
+        `同为${p.job}太有共鸣了，干咱们这行的酸甜苦辣只有自己懂！`,
+        `同行路过点个赞！有空切磋一下${p.job}的门道呀。`
+      );
+    }
+    if (/加班|打工|赚钱|房租|物价|穷|省钱|账/.test(v.title + v.caption)) {
+      pool.push(
+        `说进心坎里了，我最近也在算着每一块钱怎么花，共勉！`,
+        `打工人都不容易，看完决定明天继续努力多挣点！`,
+        `太真实了，拾光城生活节奏一快确实压力不小，加油！`
+      );
+    }
+    if (/雨|雪|风|雾|晴|天|云|河|夕阳|风景/.test(v.title + v.caption)) {
+      pool.push(
+        `今天这天气确实绝，我刚才在路边也忍不住多看了两眼！`,
+        `拍得太治愈了，拾光河边这光影怎么拍都好看！`,
+        `本来窝在家里没出门，看你拍的我也想去河边溜达一圈了。`
+      );
+    }
+    if (/吃|饭|咖啡|茶|面包|店|美食|夜宵/.test(v.title + v.caption)) {
+      pool.push(
+        `半夜刷到这个太犯规了，口水都流下来了！求定位！`,
+        `看起来好香啊，我明天中午也去尝尝鲜！`,
+        `作为吃货先收藏了，周末带朋友一起去打卡！`
+      );
+    }
+    if (p.trait === '挑剔' || p.trait === '毒舌') {
+      pool.push(
+        `画面还行，就是镜头稍微有点晃，下次稳一点会更出片。`,
+        `想法挺有意思的，不过我倒觉得换个角度看也不一定全是这样。`
+      );
+    } else if (p.trait === '热心' || p.trait === '开朗') {
+      pool.push(
+        `好喜欢这种真实不装的分享，给你点个大大的赞！`,
+        `看到你这么认真记录生活，我今天心情都跟着变好了！`,
+        `普通人的日常才最有烟火气，已关注，期待你多发点！`
+      );
+    }
     pool.push(
-      `记录得很真诚，这就是咱们拾光城烟火气满满的日常啊！`,
-      `你拍的这个角度绝了，已关注你主页，平时也喜欢到处逛吗？`,
-      `看到大家都在认真生活，自己也更有干劲了！`
+      `刷到「${titleShort}」停下来看完了，确实挺有意思的！`,
+      `作为干${p.job || '普通工作'}的街坊，觉得你分享得很接地气。`,
+      `同在拾光城生活，居然第一次注意到这个细节，涨见识了！`,
+      `收藏了！回头跟家里人也聊聊你说的这个事。`,
+      `真实感拉满，比那些千篇一律的套路视频好看多了！`
     );
   }
 
@@ -817,7 +868,9 @@ export function videoSystem(w, log, hooks = {}) {
     ensureCreatorProfile(p);
     const followingSet = new Set(p.following);
     const weights = pool.map(v => {
-      let wt = Math.max(0.5, v.recScore || 10);
+      let wt = Math.max(0.8, v.recScore || 10);
+      // 普通人新发视频冷启动自然流量扶持，确保街坊邻里都能刷到并评论点赞！
+      if ((v.views || 0) < 6 && !v.throttled) wt *= 1.85;
       if (followingSet.has(v.authorId)) wt *= 2.1; // 关注的人优先推送
       if ((v.boostLeft || 0) > 0) {
         wt *= matchesAudienceTarget(p, v.boostTarget) ? 2.6 : 0.7;
@@ -840,9 +893,13 @@ export function videoSystem(w, log, hooks = {}) {
 
   function watchAndShare() {
     if (!w.videos.length) return;
+    // 断网时无法上网刷短视频与发评论；宽带拥堵瓶颈时加载变慢、互动吞吐减半
+    if (w.network?.outage) return;
     const viewers = P.filter(p => !p.dead && p.age >= 12 && !(p.prison?.until > w.t) && !p.duty && !p.emergency && !['睡觉', '午睡'].includes(p.action));
     if (!viewers.length) return;
-    const count = Math.min(viewers.length, 4 + rand(4));
+    const rawCount = Math.min(viewers.length, 4 + rand(5));
+    const count = w.network?.congested ? Math.max(1, Math.floor(rawCount * 0.5)) : rawCount;
+    if (w.network) w.network.videoTraffic = (w.network.videoTraffic || 0) + count * 1.4;
     for (let i = 0; i < count; i++) {
       const p = pick(viewers);
       const v = pickRecommendedVideo(p);

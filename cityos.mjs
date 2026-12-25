@@ -37,12 +37,20 @@ export function ensureCityOS(w) {
     stability: 92,
   };
   w.network ??= {
-    bandwidth: 100,
-    used: 12,
+    bandwidth: 20,
+    used: 4,
     outage: false,
+    congested: false,
     onlineGamers: 0,
+    videoTraffic: 0,
+    bottleneckHits: 0,
+    upgrades: 0,
     stability: 90,
   };
+  w.network.videoTraffic ??= 0;
+  w.network.bottleneckHits ??= 0;
+  w.network.upgrades ??= 0;
+  w.network.congested ??= false;
   w.hotlines ??= {
     power: { name: '电力局热线', lines: 2, active: [], queue: [], handled: 0, busyHits: 0 },
     net: { name: '网络公司热线', lines: 1, active: [], queue: [], handled: 0, busyHits: 0 },
@@ -252,15 +260,49 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
     }
     w.repairs = pending;
 
-    // 每小时：更新网络带宽占用、随机小概率故障、丢垃圾与环卫清理
-    if (t % 60 === 0) {
+    // 每 15 分钟：实时统计全城上网带宽（刷短视频 + 发评论 + 线上开黑 + 在家学习/办公）并检测网络瓶颈，国库充足时政府自动拨款扩容 +20M！
+    if (t % 15 === 0) {
       const gamers = P.filter(p => !p.dead && p.inside != null && p.action && /打游戏|上网|看视频|学习|备课/.test(p.action)).length;
-      w.network.onlineGamers = gamers;
-      w.network.used = Math.min(w.network.bandwidth + 30, 12 + gamers * 9 + rand(12));
-      if (!w.network.outage && (w.network.used > w.network.bandwidth * 1.1 || Math.random() < 0.008)) {
+      const awakeNet = P.filter(p => !p.dead && p.age >= 12 && !(p.prison?.until > t) && !['睡觉', '午睡'].includes(p.action)).length;
+      const videoLoad = Math.round(w.network.videoTraffic || 0);
+      w.network.videoTraffic = Math.max(0, (w.network.videoTraffic || 0) * 0.45);
+      w.network.onlineGamers = gamers + Math.round(videoLoad / 2);
+      const baseLoad = Math.round(awakeNet * 0.14);
+      const totalUsed = Math.max(2, baseLoad + gamers * 3 + videoLoad + rand(4));
+      w.network.used = Math.min(w.network.bandwidth + 16, totalUsed);
+      const loadRatio = w.network.used / Math.max(20, w.network.bandwidth);
+      w.network.congested = !w.network.outage && loadRatio >= 0.85;
+      if (w.network.congested) {
+        w.network.bottleneckHits = (w.network.bottleneckHits || 0) + 1;
+        if (w.network.bottleneckHits === 2 || (w.network.bottleneckHits > 2 && w.network.bottleneckHits % 6 === 0)) {
+          const complainer = pick(P.filter(p => !p.dead && p.age >= 14 && !(p.prison?.until > t) && !['睡觉', '午睡'].includes(p.action))) || P[0];
+          if (complainer) {
+            complainer.mood = Math.max(0, (complainer.mood || 60) - 2);
+            log('网络', `📶 网络瓶颈：全城宽带负载达 ${w.network.used}/${w.network.bandwidth}M，${complainer.name} 刷短视频一直转圈，呼吁市政府扩容宽带！`, complainer, null, 53);
+          }
+        }
+        // 政府检测持续瓶颈且国库充足 → 自动拨款升级宽带 +20M！
+        const nextCost = 100 + Math.floor(w.network.bandwidth / 20) * 50;
+        if (w.network.bottleneckHits >= 3 && S[53] && S[53].cash >= nextCost + 60) {
+          const oldBw = w.network.bandwidth;
+          S[53].cash -= nextCost;
+          w.network.bandwidth += 20;
+          w.network.upgrades = (w.network.upgrades || 0) + 1;
+          w.network.bottleneckHits = 0;
+          w.network.congested = false;
+          log('政务', `📡 宽带基建升级：因全城上网与短视频流量遇瓶颈，市政府拨款 ¥${nextCost} 将全城宽带升级 +20M（${oldBw}M → ${w.network.bandwidth}M），国库余额 ¥${S[53].cash}！`, null, null, 53);
+        }
+      } else {
+        w.network.bottleneckHits = Math.max(0, (w.network.bottleneckHits || 0) - 1);
+      }
+    }
+
+    // 每小时：随机小概率网络/电力故障、丢垃圾与环卫清理
+    if (t % 60 === 0) {
+      if (!w.network.outage && (w.network.used > w.network.bandwidth * 1.18 || Math.random() < 0.005)) {
         w.network.outage = true;
         const victim = pick(P.filter(p => !p.dead && p.inside != null)) || P[0];
-        log('异常', `网络公司机房拥堵，全镇出现短暂断网（带宽 ${w.network.used}/${w.network.bandwidth}M）。`, victim, null, 53);
+        log('异常', `网络公司机房过载，全镇出现短暂断网（带宽 ${w.network.used}/${w.network.bandwidth}M）。`, victim, null, 53);
         callHotline('net', victim, '家里断网/延迟高');
       }
 
