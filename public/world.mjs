@@ -1,4 +1,23 @@
 export const weather=['晴天','多云','小雨','暴雨','下雪','大雾','干旱']
+export const seasons=['春','夏','秋','冬']
+export const weekdays=['周一','周二','周三','周四','周五','周六','周日']
+export function seasonOf(t){
+ const d=((Math.floor(t/1440)%365)+365)%365
+ const index=d<91?0:d<182?1:d<273?2:3
+ return {index,name:seasons[index],dayOfYear:d}
+}
+export function weekdayOf(t){
+ const d=((Math.floor(t/1440)%7)+7)%7
+ return {index:d,name:weekdays[d],weekend:d>=5}
+}
+export const isWeekend=t=>weekdayOf(t).weekend
+export function seasonWeather(t,rand=Math.random){
+ const s=seasonOf(t).index,r=rand()
+ if(s===0)return {temp:Math.round(13+rand()*10),weather:r<.55?0:r<.8?1:2}
+ if(s===1)return {temp:Math.round(25+rand()*10),weather:r<.55?0:r<.72?1:r<.86?2:r<.95?3:6}
+ if(s===2)return {temp:Math.round(10+rand()*11),weather:r<.5?0:r<.72?1:r<.88?5:2}
+ return {temp:Math.round(-4+rand()*11),weather:r<.4?0:r<.68?1:r<.9?4:5}
+}
 export const sites=['超市','医院','学校','餐厅','南田农场','北坡农场','工坊','公园','银行','警局','墓园','广场']
 export const jobs='超市老板:1 超市员工:4 农场主:2 农场工人:6 餐厅老板:1 厨师:4 医生:3 教师:2 警察:2 银行职员:2 工坊老板:1 工匠:5 维修工:3 学生:5 退休居民:3 酒吧老板:1 调酒师:1 待业:4'.split(' ').flatMap(s=>Array(+s.split(':')[1]).fill(s.split(':')[0]))
 export const roles=['超市','农场','餐厅','厨','医','教师','警','银行','工坊','工匠','学生','酒吧','调酒']

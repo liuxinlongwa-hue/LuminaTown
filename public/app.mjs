@@ -1,5 +1,5 @@
 import {outfit} from './resident.mjs'
-import {circle,outlook,progress,reserve,stamp,weather,buildings as B,graves,outdoors,projects,baseCount,townMap,levels,houseId,near as canTalk} from './world.mjs'
+import {circle,outlook,progress,reserve,stamp,weather,buildings as B,graves,outdoors,projects,baseCount,townMap,levels,houseId,near as canTalk,seasonOf,weekdayOf} from './world.mjs'
 import {map,sprite} from './map.mjs'
 const $=id=>document.getElementById(id)
 const paths={
@@ -326,6 +326,7 @@ async function refresh(force=false){
    else $('remaining').textContent=w.people[id].deathAt-w.t
   }
   ;[$('day').textContent,$('time').textContent]=stamp(w.t).split(' ')
+  $('day').textContent+=' · '+seasonOf(w.t).name+' · '+weekdayOf(w.t).name
   $('climate').innerHTML=(w.weather===0?icon('sun',23):'')+weather[w.weather]+'　'+w.temp+'°C'
   $('ai').innerHTML='<i class="dot"></i>'+(w.ai.enabled?(w.speed>5?'加速 · 本地':w.ai.error?'AI 暂停':w.ai.busy?'AI 思考中':'Flash · ¥'+w.ai.fee.toFixed(3)):'本地模拟')
   $('player').innerHTML=btn(icon(w.speed?'pause':'play',18),'speed',w.speed?0:prevSpeed)+[1,2,5,10,20].map(n=>btn(n+'×','speed',n,w.speed===n?'active':'')).join('')+(w.speed>20?btn(w.speed+'×','speed',w.speed,'active'):'')

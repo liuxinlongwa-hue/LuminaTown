@@ -1,5 +1,5 @@
 import {outcome} from './life.mjs'
-import {distant,buildings as B,stamp,walkRoute,outdoors} from './public/world.mjs'
+import {distant,buildings as B,stamp,walkRoute,outdoors,isWeekend} from './public/world.mjs'
 
 const day=1440,travel=135,grace=30,duration=35
 // 两个日程不能共用同一段出发、等候或活动时间。
@@ -19,7 +19,9 @@ export function remember(p,e){
   memories.splice(memories.indexOf(oldest),1)
  }
 }
-export function working(p,m){
+const ESSENTIAL_JOBS=/医生|警察|厨师|餐厅|超市|农场|调酒|酒吧/
+export function working(p,m,t=0){
+ if(t&&isWeekend(t)&&!ESSENTIAL_JOBS.test(String(p.job||'')))return false
  return p.site===42?m>=1020+p.shift&&m<1320+p.shift:p.site!==11&&m>=(['学生','教师'].includes(p.job)?465:540)+p.shift&&m<1020+p.shift
 }
 const outings={7:'散步',11:'逛广场',43:'观鸟',44:'读书'}

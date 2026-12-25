@@ -1,7 +1,7 @@
 import {outings} from './activities.mjs'
 import {appearance,fabrics} from './public/resident.mjs'
 import {decree,response} from './divine.mjs'
-import {buildings as B,items,jobs,work,roles,weather,walkRoute,sidewalk,walkX,walkY,outdoors,baseCount,townMap,crossing,near as canTalk,affordable,reserve,distant,friends} from './public/world.mjs'
+import {buildings as B,items,jobs,work,roles,weather,walkRoute,sidewalk,walkX,walkY,outdoors,baseCount,townMap,crossing,near as canTalk,affordable,reserve,distant,friends,seasonOf,seasonWeather,isWeekend} from './public/world.mjs'
 import {reflect,support,ensureEmotions,feel,decayEmotions,topEmotion} from './life.mjs'
 import {calendar,remember,working} from './agenda.mjs'
 import {educate} from './civic.mjs'
@@ -813,7 +813,7 @@ function leisure(p,m){
    if(p.ill){log('健康',p.name+' 到医院治疗'+p.ill,p);delete p.ill}
    p.action='接受治疗';p.health=clamp(p.health+18);return
   }
-  if(p.age>=6&&h!=null&&m>=1020&&m<1130&&!working(p,m)){
+  if(p.age>=6&&h!=null&&m>=1020&&m<1130&&!working(p,m,t)){
    const family=P.filter(x=>!x.dead&&x.home===h)
    if(family.length>1&&!family.some(x=>x.familyMealDay===day)){
     const homeFolks=family.filter(x=>x.inside===h&&x.action!=='睡觉'&&!x.path)
@@ -913,7 +913,7 @@ function leisure(p,m){
    p.shop=p.site=h;p.job='个体店主';p.product=pick(['面包','便当']);p.cash-=150;S[h].cash+=150
    log('交易',p.name+' 发现附近有早餐需求，投入150元开了'+p.product+'店。',p)
   }
-  if(working(p,m)){
+  if(working(p,m,t)){
    if(!here(p,p.site)){
     if(p.job==='学生'&&p.age<12&&p.dropDay!==day&&!p.escortRole){
      const par=schoolParent(p,m,true)
@@ -987,6 +987,12 @@ function leisure(p,m){
   city.tick();road.tick();talkStep()
   if(t%1440===0)for(const p of P)reflect(p,P,t,log)
   schedule.tick()
+  if(t%1440===360&&!(w.manualWeatherUntil>t)){
+   const next=seasonWeather(t),prevSeason=seasonOf(t-1440).name,nowSeason=seasonOf(t).name
+   w.temp=next.temp;w.weather=next.weather
+   if(nowSeason!==prevSeason)log('日常','季节更替，拾光镇进入了'+nowSeason+'季。')
+   else log('日常','今日'+nowSeason+'季'+weather[w.weather]+'，气温 '+w.temp+'℃'+(isWeekend(t)?'（周末）':'')+'。')
+  }
   if(t%1440===0){
    const kitchen=S[3].stock
    if(kitchen.鲜鱼){const n=Math.min(6,kitchen.鲜鱼);kitchen.鲜鱼-=n;add(kitchen,'便当',n);log('生产','餐厅用鲜鱼做了 '+n+' 份便当',null,null,3)}
@@ -1084,8 +1090,8 @@ function leisure(p,m){
   let p=P[id],q=P[to],str=typeof v==='string'&&v.trim().slice(0,100)
   if(op==='speed'&&[0,1,2,5,10,20,50,100].includes(v))w.speed=v
   else if(op==='agespeed'&&[1,4,12].includes(v))w.ageSpeed=v
-  else if(op==='weather'&&weather[v]&&Number.isInteger(v)){w.weather=v;phenomenon('天空突然变成了'+weather[v]+'。')}
-  else if(op==='temp'&&Number.isInteger(v)&&v>=-50&&v<=60){w.temp=v;phenomenon('气温突然变成了'+v+'℃。')}
+  else if(op==='weather'&&weather[v]&&Number.isInteger(v)){w.weather=v;w.manualWeatherUntil=w.t+1440;phenomenon('天空突然变成了'+weather[v]+'。')}
+  else if(op==='temp'&&Number.isInteger(v)&&v>=-50&&v<=60){w.temp=v;w.manualWeatherUntil=w.t+1440;phenomenon('气温突然变成了'+v+'℃。')}
   else if(op==='skip'&&[60,360,1440].includes(v)){w.epoch=(w.epoch||0)+1;stopTalk();for(let i=0;i<v;i++)step()}
   else if(op==='newcomer'&&P.length<120&&typeof v==='string'&&/^[a-zA-Z0-9\p{Script=Han}·]{0,10}$/u.test(v)&&(!v||!P.some(x=>x.name===v))){
    let n=person(P.length,'待业',12,w.t)

@@ -765,3 +765,17 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  assert.ok(mother.emotions.悲痛<prev,'情绪应随时间自然衰减')
  console.log('通过 · 多维情绪与心理：六维情绪初始化、丧亲悲痛、主情绪判定与时间衰减')
 }
+{
+ const {seasonOf,weekdayOf,isWeekend,seasonWeather}=await import('./public/world.mjs')
+ const {working}=await import('./agenda.mjs')
+ assert.equal(seasonOf(0).name,'春');assert.equal(seasonOf(100*1440).name,'夏')
+ assert.equal(seasonOf(200*1440).name,'秋');assert.equal(seasonOf(300*1440).name,'冬')
+ assert.equal(weekdayOf(0).name,'周一');assert.equal(isWeekend(5*1440),true)
+ const winter=seasonWeather(300*1440,()=>.5)
+ assert.ok(winter.temp<=8)
+ const student={job:'学生',site:2,shift:0},doctor={job:'医生',site:1,shift:0}
+ assert.equal(working(student,600,0),true,'工作日学生应上课')
+ assert.equal(working(student,600,5*1440),false,'周末学生应休息')
+ assert.equal(working(doctor,600,5*1440),true,'周末医生仍需值班')
+ console.log('通过 · 自然四季与周末节律：春夏秋冬转换、气温分布与周末停课值班区分')
+}
