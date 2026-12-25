@@ -860,9 +860,9 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  const {WORKFLOWS,scoreTasks,createEntity,queryEntities,routePoint}=await import('./world_engine.mjs')
  const w=create(),sim=engine(w,()=>{})
  assert.ok(WORKFLOWS.commute&&WORKFLOWS.air_trip&&w.routes.length>=3)
- assert.equal(w.routes.find(r=>r.kind==='air').stops.length,2,'应包含双机场跨城航线')
- assert.equal(w.routes.find(r=>r.kind==='hsr').stops.length,3,'应包含 3 个高铁站')
- assert.equal(w.routes.find(r=>r.kind==='metro').stops.length,5,'应包含 5 个地铁站')
+ assert.equal(w.routes.find(r=>r.kind==='air').stops.length,3,'应包含 3 机场跨城航线')
+ assert.equal(w.routes.find(r=>r.kind==='hsr').stops.length,4,'应包含 4 个高铁站')
+ assert.equal(w.routes.find(r=>r.kind==='metro').stops.length,7,'应包含 7 个地铁站')
  const ent=createEntity(w,'custom_trade',{recipe:{wood:2},pos:{x:1,y:2}})
  assert.equal(queryEntities(w,'recipe').length,1)
  assert.ok(ent.id)
@@ -876,5 +876,60 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  // 跨城航班飞行高度曲线
  const air=w.routes.find(r=>r.kind==='air');air.pos=0.5
  assert.ok(routePoint(air).z>100,'航班巡航阶段应高空飞越城镇上空')
- console.log('通过 · 数据驱动世界引擎：ECS 组件查询、Utility AI 效用调度、双机场/多站高铁地铁与动态开新站')
+ console.log('通过 · 数据驱动世界引擎：ECS 组件查询、Utility AI 效用调度、3 机场/多站高铁地铁与动态开新站')
+}
+{
+ const {roads}=await import('./public/world.mjs')
+ const {ensureWorldEngine,footprintOfRouteStop,footprintOfDistrict,footprintOfBuilding,boxOverlapsBox,boxHitsRoad,boxHitsRiver,hitsWorldInfra}=await import('./world_engine.mjs')
+ const assertNoOverlap=(world,tag)=>{
+  const infra=[]
+  for(const rt of world.routes){
+   for(const st of rt.stops){
+    const box=footprintOfRouteStop(rt.kind,st)
+    assert.equal(boxHitsRiver(box),false,`${tag}: ${st.name} 不能落入河道`)
+    assert.equal(boxHitsRoad(box,roads,28),false,`${tag}: ${st.name} 不能覆盖马路或路口`)
+    for(const b of buildings)assert.equal(boxOverlapsBox(box,footprintOfBuilding(b)),false,`${tag}: ${st.name} 不能重叠 ${b.name}`)
+    infra.push({name:st.name,box})
+   }
+  }
+  for(const ds of world.districts){
+   if(ds.developed)continue
+   const box=footprintOfDistrict(ds)
+   assert.equal(boxHitsRiver(box),false,`${tag}: ${ds.name} 不能落入河道`)
+   assert.equal(boxHitsRoad(box,roads,28),false,`${tag}: ${ds.name} 不能覆盖马路或路口`)
+   for(const b of buildings)assert.equal(boxOverlapsBox(box,footprintOfBuilding(b)),false,`${tag}: ${ds.name} 不能框住 ${b.name}`)
+   infra.push({name:ds.name,box})
+  }
+  for(let i=0;i<infra.length;i++)for(let j=i+1;j<infra.length;j++){
+   assert.equal(boxOverlapsBox(infra[i].box,infra[j].box),false,`${tag}: ${infra[i].name} 与 ${infra[j].name} 不能重叠`)
+  }
+ }
+ // 1) 新世界零重叠校验
+ const wFresh=create();engine(wFresh,()=>{})
+ assertNoOverlap(wFresh,'新世界')
+ // 2) 旧存档故意制造机场压工厂/路口、未开垦区框住宅，确认自动迁移修复后零重叠
+ const wLegacy={
+  routes:[
+   {id:'air-1',kind:'air',name:'SG101',stops:[
+    {id:'ap-nw',name:'拾光主机场',x:buildings[12].x,y:buildings[12].road.y},
+    {id:'ap-se',name:'南湖通用机场',x:buildings[24].x,y:buildings[24].road.y},
+    {id:'ap-ne',name:'东岭国际机场',x:buildings[17].x,y:buildings[17].road.y},
+   ]},
+   {id:'metro-1',kind:'metro',name:'M1',stops:[
+    {id:'m-plaza',name:'中央广场站',x:buildings[7].x,y:buildings[7].y},
+   ]},
+  ],
+  districts:[
+   {id:'bay-new',name:'南湾新区',x:buildings[34].x,y:buildings[34].y,developed:false},
+   {id:'east-new',name:'东岭新城',x:buildings[16].x,y:buildings[16].y,developed:false},
+  ],
+ }
+ ensureWorldEngine(wLegacy)
+ assertNoOverlap(wLegacy,'旧存档修复')
+ // 3) 新建建筑选址拦截机场与未开垦区
+ const ap=wFresh.routes.find(r=>r.kind==='air').stops[0]
+ assert.equal(hitsWorldInfra(footprintOfBuilding({x:ap.x,y:ap.y,road:{y:ap.y+40}}),wFresh),true)
+ const ds=wFresh.districts[0]
+ assert.equal(hitsWorldInfra(footprintOfBuilding({x:ds.x,y:ds.y,road:{y:ds.y+40}}),wFresh),true)
+ console.log('通过 · 空间防重叠算法：新世界、旧存档自动修复与新建选址均零重叠')
 }

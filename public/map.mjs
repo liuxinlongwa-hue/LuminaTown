@@ -707,13 +707,29 @@ export function map(canvas,get,select){
       }
      }
     }
-    // 未开垦新城规划地块（东岭新城 / 南湾新区）
+    // 未开垦新城规划地块（东岭新城 / 南湾新区：大片平整待开发空地 + 四角界桩 + 围挡桩 + 规划公示牌）
     for(const ds of w.districts||[]){
      if(ds.developed)continue
-     for(const sx of [-110,110])pen.box(ds.x+sx,ds.y,2,2.5,140,4,'#d9a536')
-     for(const sy of [-70,70])pen.box(ds.x,ds.y+sy,2,220,2.5,4,'#d9a536')
+     const hw=(ds.w||340)/2,hh=(ds.h||240)/2
+     // 淡土黄土地勘测底垫
+     pen.box(ds.x,ds.y,0.16,hw*2-8,hh*2-8,0.32,'#c7be90')
+     // 规划虚线感围挡细梁
+     for(const sx of [-hw,hw])pen.box(ds.x+sx,ds.y,2.2,3,hh*2,4.4,'#d9a536')
+     for(const sy of [-hh,hh])pen.box(ds.x,ds.y+sy,2.2,hw*2,3,4.4,'#d9a536')
+     // 四角高界桩（黄黑警示帽）
+     for(const sx of [-hw,hw])for(const sy of [-hh,hh]){
+      pen.box(ds.x+sx,ds.y+sy,7,7,7,14,'#d9a536')
+      pen.box(ds.x+sx,ds.y+sy,15.5,8,8,3.2,'#343a40')
+     }
+     // 沿边均匀立柱
+     for(let px=-hw+48;px<=hw-48;px+=56)for(const sy of [-hh,hh])pen.box(ds.x+px,ds.y+sy,4.2,4.5,4.5,8.4,'#b8882b')
+     for(let py=-hh+44;py<=hh-44;py+=52)for(const sx of [-hw,hw])pen.box(ds.x+sx,ds.y+py,4.2,4.5,4.5,8.4,'#b8882b')
+     // 南侧规划公示牌
+     pen.box(ds.x-10,ds.y+hh+2,6,2.2,2.2,12,'#5e4934')
+     pen.box(ds.x+10,ds.y+hh+2,6,2.2,2.2,12,'#5e4934')
+     pen.box(ds.x,ds.y+hh+2,11.5,32,2.2,12,'#e5d6a4')
     }
-    // 精确检测道路线段距离，彻底禁止任何 3D 树木长在马路、人行道或十字路口里。
+    // 精确检测道路线段距离与机场/站点/未开垦区占地，彻底禁止任何 3D 树木长在马路、跑道、站台或空地内。
     const nearRoad=(tx,ty)=>{
      for(const rd of roads)for(let i=1;i<rd.length;i++){
       const ax=rd[i-1].x,ay=rd[i-1].y,bx=rd[i].x,by=rd[i].y
@@ -723,11 +739,23 @@ export function map(canvas,get,select){
      }
      return false
     }
+    const nearInfra=(tx,ty)=>{
+     for(const rt of w.routes||[])for(const st of rt.stops||[]){
+      if(rt.kind==='air'&&tx>st.x-255&&tx<st.x+255&&ty>st.y-135&&ty<st.y+62)return true
+      if(rt.kind==='hsr'&&tx>st.x-38&&tx<st.x+86&&ty>st.y-68&&ty<st.y+68)return true
+      if(rt.kind==='metro'&&Math.abs(tx-st.x)<48&&Math.abs(ty-st.y)<40)return true
+     }
+     for(const ds of w.districts||[])if(!ds.developed){
+      const hw=(ds.w||340)/2+16,hh=(ds.h||240)/2+16
+      if(Math.abs(tx-ds.x)<hw&&Math.abs(ty-ds.y)<hh)return true
+     }
+     return false
+    }
     let ts=131
     const tr=n=>{ts=(ts*16807)%2147483647;return Math.floor(ts/2147483647*n)}
     for(let x=-2200;x<3400;x+=130)for(let y=-1400;y<2600;y+=130){
      const tx=x+tr(50)-25,ty=y+tr(50)-25
-     if(Math.abs(tx-740)<62||nearRoad(tx,ty)||B.some(b=>Math.abs(tx-b.x)<72&&ty>b.y-58&&ty<b.road.y+42))continue
+     if(Math.abs(tx-740)<62||nearRoad(tx,ty)||nearInfra(tx,ty)||B.some(b=>Math.abs(tx-b.x)<72&&ty>b.y-58&&ty<b.road.y+42))continue
      if(tr(4)===0)continue
      const s=0.8+tr(55)/100
      if(tr(3)===0){

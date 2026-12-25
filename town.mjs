@@ -1,5 +1,6 @@
-import {buildings as B,walkY,projects,items,baseCount,route,townMap,houseId,reserve,distant} from './public/world.mjs'
+import {buildings as B,roads as R,walkY,projects,items,baseCount,route,townMap,houseId,reserve,distant,east,south} from './public/world.mjs'
 import {educate,civic} from './civic.mjs'
+import {boxHitsRoad,hitsWorldInfra,footprintOfBuilding} from './world_engine.mjs'
 const rand=n=>Math.floor(Math.random()*n),pick=a=>a[rand(a.length)],chance=n=>Math.random()<n
 export function populate(w,fresh=false){
  w.plots??=[]
@@ -31,13 +32,17 @@ export function town(w,log,say,go,trade,relation){
   let spec=divine&&kind===-1?{title:"新路口",price:0}:projects[kind]
   if(!spec||p.dead||p.age<18||!divine&&(p.cash<spec.price||w.plots.some(l=>l.owner===p.id&&!l.open)))return false
   let options=[]
+  const minX=east(-640),maxX=east(1880),minY=south(-460),maxY=south(1420)
+  const coreMinX=east(0),coreMaxX=east(1170),coreMinY=south(80),coreMaxY=south(960)
   for(let root of B){
    let x=root.x,y=root.road.y
    for(let [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]]){
-    if(!divine&&(dx<0&&x>0||dx>0&&x<1170||dy<0&&y>80||dy>0&&y<960))continue
-    let u=x+dx*(160+rand(33))+rand(25)-12,v=y+dy*(162+rand(38))+rand(37)-18
-    if(Math.abs(u-740)<120||(x-740)*(u-740)<0||u< -765||u>1930||v< -675||v>1550)continue
-    if(B.some(b=>Math.abs(b.x-u)<146&&Math.abs(b.road.y-v)<139))continue
+    if(!divine&&(dx<0&&x>coreMinX||dx>0&&x<coreMaxX||dy<0&&y>coreMinY||dy>0&&y<coreMaxY))continue
+    let u=x+dx*(210+rand(60))+rand(25)-12,v=y+dy*(210+rand(60))+rand(37)-18
+    if(Math.abs(u-740)<130||(x-740)*(u-740)<0||u<minX||u>maxX||v<minY||v>maxY)continue
+    if(B.some(b=>Math.abs(b.x-u)<168&&Math.abs(b.road.y-v)<160))continue
+    const candBox=footprintOfBuilding({x:u,y:v-62,road:{y:v}},12)
+    if(boxHitsRoad(candBox,R,26)||hitsWorldInfra(candBox,w,28))continue
     options.push({x:u,y:v,from:root.id})
    }
   }
