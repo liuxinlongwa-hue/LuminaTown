@@ -554,13 +554,19 @@ export function societySystem(w, log, hooks = {}) {
     } else if (obs.awakening < 80) {
       mem(obs, '异象', `整理了多起反常记录（「${anom}」），怀疑拾光城头顶是不是有一股神秘力量在干预`);
       log('奇闻', `👁️ 神秘研究：${obs.name} 深入研究「${anom}」，私下怀疑拾光城背后是否藏着一双看不见的手（“上帝”）！`, obs, null, 44);
-      if (!w.network?.outage && chance(0.65)) {
-        publishVideo(w, {
+      if (!w.network?.outage && chance(0.82)) {
+        const titles = [
+          `细思极恐！我到底是不是真人？拾光城会不会是个虚拟世界？`,
+          `关于「${anom.slice(0, 10)}」的调查：我们头顶上真的有“上帝”吗？`,
+          `大家有没有怀疑过：我们其实活在一场被围观的模拟世界里？`,
+        ];
+        const vObj = publishVideo(w, {
           authorId: obs.id, authorName: obs.name, authorJob: obs.job, city: '拾光城',
-          title: `细思极恐！${anom.slice(0, 12)}，头顶上真的有“上帝”吗？`,
-          caption: `我连续观察记录了拾光城最近几起完全违背自然规律的怪事，有没有同样察觉到的朋友一起研究真相？`,
-          tag: '世界真相', intent: 'curiosity', placeId: 44,
+          title: pick(titles),
+          caption: `我连续记录了「${anom}」等完全违背自然规律的怪事，越来越怀疑我们到底是不是真人、头顶有没有一双看不见的手！大家怎么看？`,
+          tag: '世界真相', intent: 'mystery', placeId: 44,
         }, log);
+        if (vObj) { vObj.recScore = Math.max(vObj.recScore || 20, 48); vObj.isHot = true; }
       }
     } else {
       // 觉醒度突破 80：召集同好成立「拾光异象研究小组」并触发全城紫色大飘屏！

@@ -352,6 +352,31 @@ function buildComment(p, v, w) {
       `你这嘴太能说了，已点赞关注，下回一起去广场唠嗑！`,
       `本来今天心情一般，刷到你这段子直接笑出声，太解压了！`
     );
+  } else if (v.intent === 'mystery') {
+    matchesIntent = chance(0.65);
+    const aw = p.awakening || 0;
+    if (aw >= 30 || p.trait === '敏锐' || p.trait === '细腻' || chance(0.42)) {
+      p.awakening = Math.min(100, aw + 12 + rand(10));
+      pool.push(
+        `别说了我鸡皮疙瘩全起来了！昨天天气突然秒变，我也开始怀疑自己到底是不是真人……`,
+        `细思极恐！如果咱们这个世界真是虚拟的，那我每天这么拼命攒钱上班到底算什么？`,
+        `我刚才盯着天看了半天，总觉得有一双看不见的眼睛在俯视整座拾光城！已转发给朋友讨论！`,
+        `仔细想想，城里好多人突然起死回生或者莫名其妙发财，确实太像有人在幕后操控了！`,
+        `不管别人信不信，我决定跟你一起记录这些反常线索，咱们一定要搞清楚自己是不是真人！`
+      );
+    } else if (p.trait === '开朗' || p.trait === '热心' || chance(0.5)) {
+      pool.push(
+        `哈哈管它是不是虚拟世界，反正饿了吃热饭、谈恋爱开心都是真的，先过好当下再说！`,
+        `如果屏幕外面真有“上帝”在看着咱们，大佬顺手给我多发点工资或者中个头奖呗哈哈！`,
+        `虽然听着像科幻片，但你说的那几件怪事确实解释不通，先收藏蹲个后续！`
+      );
+    } else {
+      pool.push(
+        `兄弟别想太多了，是不是最近打工太累魔怔了？早点睡觉比啥都强！`,
+        `啥虚拟世界啊，我每天交房租、兜里钱少了是真的肉疼，绝对是现实！`,
+        `脑洞也太大了哈哈哈，不过这帖子确实越看越上头，全城都在热议！`
+      );
+    }
   } else if (v.intent === 'curiosity') {
     matchesIntent = chance(0.5);
     pool.push(
@@ -930,6 +955,8 @@ export function videoSystem(w, log, hooks = {}) {
     const followingSet = new Set(p.following);
     const weights = pool.map(v => {
       let wt = Math.max(0.8, v.recScore || 10);
+      // 存在主义/世界真相/虚拟世界悬疑贴天生高热度，极易冲上全城热搜！
+      if (v.intent === 'mystery') wt *= 2.85;
       // 普通人新发视频冷启动自然流量扶持，确保街坊邻里都能刷到并评论点赞！
       if ((v.views || 0) < 6 && !v.throttled) wt *= 1.85;
       if (followingSet.has(v.authorId)) wt *= 2.1; // 关注的人优先推送
@@ -976,9 +1003,9 @@ export function videoSystem(w, log, hooks = {}) {
       p.mediaSkill = Math.min(100, (p.mediaSkill ?? 10) + (chance(0.32) ? 1 : 0));
       p.lastVideo = { id: v.id, title: v.title, authorName: v.authorName, city: v.city, isHot: v.isHot, throttled: v.throttled, t: w.t };
 
-      // 同质化限流视频互动率大幅下降
+      // 同质化限流视频互动率大幅下降；悬疑真相贴自带超高讨论度
       const fatigue = v.throttled ? 0.35 : 1.0;
-      const interested = !v.throttled && (v.isHot || ['comedy', 'rescue', 'compete', 'sponsored', 'recruit'].includes(v.intent) || (v.intent === 'business' && (p.cash || 0) >= 120) || (v.intent === 'romance' && p.age >= 18) || chance(0.38));
+      const interested = !v.throttled && (v.isHot || ['comedy', 'rescue', 'compete', 'sponsored', 'recruit', 'mystery'].includes(v.intent) || (v.intent === 'business' && (p.cash || 0) >= 120) || (v.intent === 'romance' && p.age >= 18) || chance(0.38));
 
       if ((interested || chance(0.2 * fatigue)) && !v.likedBy.includes(p.id)) {
         v.likes += 1;
