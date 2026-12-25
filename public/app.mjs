@@ -258,6 +258,17 @@ function room(){
 function interior(){
  let cv=$('room'),c=cv.getContext('2d')
  function rect(x,y,w,h,col){c.fillStyle=col;c.fillRect(x,y,w,h)}
+ const lot=id>=baseCount?w.plots[id-baseCount]:null
+ if(lot&&!lot.open){
+  // 在建/审批中地块：显示与地图 3D 一致的围挡工地蓝图，而不是已装修好的成品房间！
+  rect(0,0,280,186,'#9b8259');rect(8,8,264,170,'#b5996c')
+  for(let x=12;x<268;x+=18){rect(x,8,6,6,'#e0a92b');rect(x,172,6,6,'#e0a92b')}
+  rect(34,42,212,102,'#7a6343');rect(40,48,200,90,'#9e835c')
+  c.fillStyle='#fff6dc';c.font='bold 14px system-ui';c.textAlign='center'
+  c.fillText((lot.state||(lot.approval>w.t?'建设审批中':'施工中'))+' · '+(lot.progress||0)+'%',140,92)
+  c.font='11px system-ui';c.fillText('建材未齐前暂不可入住/营业',140,114)
+  return
+ }
  rect(0,0,280,186,'#795037');rect(5,5,270,176,'#deb074')
  for(let i=0;i<17;i++)rect(6,8+i*11,268,1,'#c69261')
  rect(5,5,270,29,'#fae9b9');rect(100,9,60,22,'#8ed3d4');rect(128,9,4,22,'white')

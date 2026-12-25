@@ -628,9 +628,9 @@ export function map(canvas,get,select){
  canvas.onpointerup=e=>{
   if(rotStart){rotStart=null;return}
   if(start&&Math.hypot(e.clientX-start[0],e.clientY-start[1])<6){
-   // 小地图点击直接跳转视野
-   if(e.offsetX>=14&&e.offsetX<=164&&e.offsetY>=canvas.clientHeight-118&&e.offsetY<=canvas.clientHeight-14){
-    const mx=(e.offsetX-14)/150,my=(e.offsetY-(canvas.clientHeight-118))/104
+   // 小地图点击直接跳转视野（已上移至底部缩放栏上方，无遮挡）
+   if(e.offsetX>=18&&e.offsetX<=168&&e.offsetY>=canvas.clientHeight-176&&e.offsetY<=canvas.clientHeight-72){
+    const mx=(e.offsetX-18)/150,my=(e.offsetY-(canvas.clientHeight-176))/104
     cx=-3200+mx*7800;cy=-2200+my*5600;stopCinema();stopPOV(false);follow=null;cut=null
    }else{
     let h=hit(e);if(h)select(...h)
@@ -761,9 +761,12 @@ export function map(canvas,get,select){
        pen.box(st.x+46,st.y-18,14.8,18,22,2,'#2e8b5f')
        pen.box(st.x+46,st.y+18,7,14,18,14,'#dbe9f7')
        pen.box(st.x+46,st.y+18,14.8,18,22,2,'#2b649c')
-       // 到站指示灯（列车停靠时亮翠绿）
+       // 到站指示灯（列车停靠时亮翠绿）+ 连接至最近路口的接驳小路
        pen.rod(st.x+26,st.y-36,24,st.x+26,st.y-36,34,0.7,'#3c474a')
        pen.ball(st.x+26,st.y-36,35,3.2,3.2,3.2,arrived?'#4aff80':'#ffbe4d')
+       let nearN=null,bestD=1e9
+       for(const rd of roads)for(const n of rd){const d=Math.hypot(n.x-st.x,n.y-st.y);if(d<bestD){bestD=d;nearN=n}}
+       if(nearN&&bestD<420)pen.rod(st.x+46,st.y,0.16,nearN.x,nearN.y,0.16,6.5,'#c7b892')
       }
      }else if(rt.kind==='metro'){
       // 地铁为地下线路，不在地面画横穿房屋/道路的丑陋直连绿线！仅渲染各站立体进出站口与指示灯。
@@ -1206,7 +1209,17 @@ export function map(canvas,get,select){
      const f=(rt.pos||0)-idx,aS=stops[idx],bS=stops[idx+1]
      const rawX=aS.x+(bS.x-aS.x)*f,rawY=aS.y+(bS.y-aS.y)*f
      const rawZ=rt.kind==='air'?8+Math.sin(f*Math.PI)*165:6.5
-     const rawYaw=Math.atan2(bS.y-aS.y,bS.x-aS.x)+(rt.dir<0?Math.PI:0)
+     const cruiseYaw=Math.atan2(bS.y-aS.y,bS.x-aS.x)+(rt.dir<0?Math.PI:0)
+     let rawYaw=cruiseYaw
+     if(rt.kind==='air'){
+      // 飞机起降阶段（f<0.16 或 f>0.84）顺跑道东西轴线滑行拉起/接地，绝不斜着砸向楼顶。
+      const rwYaw=Math.cos(cruiseYaw)>=0?0:Math.PI
+      const align=f<0.16?1-f/0.16:f>0.84?(f-0.84)/0.16:0
+      let diff=rwYaw-cruiseYaw
+      while(diff>Math.PI)diff-=Math.PI*2
+      while(diff<-Math.PI)diff+=Math.PI*2
+      rawYaw=cruiseYaw+diff*Math.max(0,Math.min(1,align))
+     }
      const sm=smooth('rt_'+rt.id,{x:rawX,y:rawY},Math.max(950,tickMs*1.1))
      const tx=sm.x,ty=sm.y,tz=rawZ,yaw=rawYaw
      const cyA=Math.cos(yaw),syA=Math.sin(yaw)
@@ -1267,7 +1280,11 @@ export function map(canvas,get,select){
      }else {
       // 刚换姿势的 0.44 秒内，从上一姿势的地面状态缓到新姿势，落座/起身/收竿不再瞬移。
       const blend=a.prevPose?Math.min(1,(sec-a.since)/.44):1
-      actor(pen,outfit(p,w.t,w.weather),a.x,y,yaw,pose,time,w.weather,0,a.prevPose??pose,a.prevT??time,blend,a.phase)
+      // 拟真雨伞：复用 actor() 自带单把雨伞，不再叠加第二把蓝伞！仅约 60% 居民当日带伞（网购雨伞必带）。
+      const dayNum=Math.floor(w.t/1440)
+      const carriesUmbrella=p.hasUmbrella||((p.id*17+dayNum*31)%10)<6
+      const actorWeather=(w.weather===2||w.weather===3)&&!carriesUmbrella?0:w.weather
+      actor(pen,outfit(p,w.t,w.weather),a.x,y,yaw,pose,time,actorWeather,0,a.prevPose??pose,a.prevT??time,blend,a.phase)
       // 交通工具多样性：轮椅（网购自备/伤病老人）与通勤自行车
       if(p.mobility==='wheelchair'){
        const cw=Math.cos(yaw),sw=Math.sin(yaw)
@@ -1277,14 +1294,6 @@ export function map(canvas,get,select){
        const cw=Math.cos(yaw),sw=Math.sin(yaw)
        pen.rod(a.x-cw*7,y-sw*7,3.8,a.x+cw*7,y+sw*7,6.2,0.75,'#3c7ea6')
        for(const end of [-7.5,7.5])pen.ball(a.x+cw*end,y+sw*end,3.6,3.4,1.2,3.4,'#22262b')
-      }
-      // 拟真雨伞：不是人人带伞！已购伞或当日有带伞（约60%，按人与天数固定避免闪烁）才撑开
-      const dayNum=Math.floor(w.t/1440)
-      const carriesUmbrella=p.hasUmbrella||((p.id*17+dayNum*31)%10)<6
-      if((w.weather===2||w.weather===3)&&p.age>=6&&carriesUmbrella){
-       const uc=['#c44d4d','#3f789e','#d4a23a','#5d8e6b'][p.id%4]
-       pen.rod(a.x+2.5,y,14,a.x+2.5,y,26.5,0.45,'#3d352e')
-       pen.ball(a.x+2.5,y,26.8,9.5,9.5,3.8,uc)
       }
      }
      // 摆摊居民身旁实时生成 3D 流动小摊（遮阳伞 + 木桌 + 商品）
@@ -1504,9 +1513,9 @@ export function map(canvas,get,select){
     card(ds,-(depth?34:24)*scale,ds.name+' · 未开垦','','#a87b23e6')
    }
   }
-  // 轻量可点击小地图（左下角，上帝视角显示全镇河道/道路/机场/未开垦区/当前视口）
+  // 轻量可点击小地图（上移至底部缩放条上方，彻底避免被按钮遮挡）
   if(povBlend<=.35&&W>420&&H>360){
-   const mx=14,my=H-118,mw=150,mh=104
+   const mx=18,my=H-176,mw=150,mh=104
    const toM=(wx,wy)=>[mx+((wx+3200)/7800)*mw,my+((wy+2200)/5600)*mh]
    c.save()
    c.fillStyle='rgba(24,42,38,0.82)';c.strokeStyle='rgba(245,235,205,0.55)';c.lineWidth=1.5
