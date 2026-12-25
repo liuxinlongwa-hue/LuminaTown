@@ -56,6 +56,8 @@ export function ensureCityOS(w) {
     unlocked: [],
   };
   w.tenders ??= [];
+  w.marketStalls ??= [];
+  w.marketBoss ??= null;
   w.tokenSaved ??= 0;
   w.repairs ??= [];
   return w;
@@ -329,8 +331,58 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
 
       tickConstruction();
       dailyTender();
+      marketTender();
+      tickMarketStalls();
     }
   }
 
-  return { tick, callHotline, disposeTrash, tickConstruction, dailyTender };
+  // 早市小摊招标：由早市管理员/摊主老板定期发布低门槛摊位招标，形成活灵活现的小生意生态
+  const MARKET_STALL_TYPES = [
+    { name: '早市早餐摊', fee: 28, daily: 18 },
+    { name: '早市鲜花摊', fee: 32, daily: 21 },
+    { name: '早市果蔬摊', fee: 30, daily: 20 },
+    { name: '早市手工艺摊', fee: 38, daily: 24 },
+    { name: '早市二手书摊', fee: 25, daily: 16 },
+  ];
+  function marketTender() {
+    if (!w.marketBoss) {
+      const boss = P.find(p => !p.dead && p.age >= 24 && p.job !== '警察') || P[0];
+      if (boss) w.marketBoss = { id: boss.id, name: boss.name };
+    }
+    const boss = w.marketBoss;
+    if (!boss || w.marketStalls.length >= 6) return null;
+    const spec = pick(MARKET_STALL_TYPES);
+    const bidders = P.filter(p => !p.dead && p.age >= 18 && p.cash >= spec.fee && !w.marketStalls.some(s => s.ownerId === p.id));
+    if (!bidders.length) return null;
+    bidders.sort((a, b) => (b.interests?.经营 || 0) - (a.interests?.经营 || 0) || b.cash - a.cash);
+    const winner = bidders[0];
+    winner.cash -= spec.fee;
+    const stall = {
+      id: 'st-' + (w.marketStalls.length + 1),
+      name: `${winner.name}的${spec.name}`,
+      type: spec.name,
+      ownerId: winner.id,
+      ownerName: winner.name,
+      fee: spec.fee,
+      daily: spec.daily,
+      total: 0,
+      openedAt: w.t,
+    };
+    w.marketStalls.push(stall);
+    w.tokenSaved += 1;
+    log('招标', `早市老板 ${boss.name} 发布了「${spec.name}」小摊招标，${winner.name} 以 ¥${spec.fee} 竞得摊位开张营业。`, winner, null, 48);
+    return stall;
+  }
+
+  function tickMarketStalls() {
+    for (const st of w.marketStalls) {
+      const owner = P[st.ownerId];
+      if (!owner || owner.dead) continue;
+      const earn = Math.max(8, st.daily + rand(14) - 5);
+      owner.cash += earn;
+      st.total += earn;
+    }
+  }
+
+  return { tick, callHotline, disposeTrash, tickConstruction, dailyTender, marketTender };
 }

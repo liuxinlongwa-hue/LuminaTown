@@ -622,13 +622,21 @@ export function engine(w,save,ask=()=>{},live=false){
   save({t:w.t,kind:'私密',msg:p.name+' 与 '+q.name+' 在'+B[p.inside].name+'双方自愿发生了性关系（'+kind+'）。',a:p.id,b:q.id,place:p.inside})
  }
  const parkZones=[
- [-62,-32,18,16], // 西北草坪
- [-44,-2,28,22],  // 中西大草坪
- [-60,18,30,12],  // 西南草坪
- [-8,-34,62,14],  // 北侧林荫道
- [60,-28,14,14],  // 东北树林旁
- [-10,20,20,12],  // 南侧池塘边
+ [-66,-30,22,16], // 西北草坪（远离池塘）
+ [-58,-4,36,24],  // 中西大草坪
+ [-62,22,34,12],  // 西南入口草坪
+ [-28,-38,24,12], // 北侧秋千长椅后林荫道
+ [-22,22,16,12],  // 西南岸边（严格在池塘椭圆 x=38,r=38 之外）
 ]
+function pushOutOfPond(x,y){
+ const px=B[7].x+38,py=B[7].y,rx=43,ry=43
+ const nx=(x-px)/rx,ny=(y-py)/ry,d=Math.hypot(nx,ny)
+ if(d<1){
+  const ang=d>0.001?Math.atan2(ny,nx):Math.PI
+  return [px+Math.cos(ang)*rx,py+Math.sin(ang)*ry]
+ }
+ return [x,y]
+}
 function outdoorSpot(dest,b,P,self){
  if(dest===7){
   for(let k=0;k<18;k++){
@@ -1031,6 +1039,18 @@ function leisure(p,m){
    p.hygiene=100;p.mood=clamp(p.mood+3);p.action='在家洗澡换衣';p.due=t+20
    log('日常',p.name+' 洗了澡，换上干净衣服',p);return
   }
+  if(p.age>=18&&m>=1110&&m<1280&&p.site!=null&&p.site!==11&&p.job!=='待业'&&p.job!=='退休居民'&&p.energy>28&&(p.action==='加班赶进度'||chance(.08))){
+   if(p.inside!==p.site)return go(p,p.site,t,'回去加班 · ')
+   p.action=p.food<45?'加班 · 晚饭还没吃':'加班赶进度'
+   p.cash+=8;p.energy=clamp(p.energy-4);p.due=t+35
+   if(p.food<42&&chance(.55)){p.due=t+10;return go(p,S[3].stock.便当?3:0,t,'加班后去买夜宵 · ')}
+   return
+  }
+  if(p.age>=18&&m>=1220&&m<1350&&p.food<52&&p.cash>=14&&p.home!=null){
+   const foodSite=S[3].stock.便当?3:0
+   if(p.inside!==foodSite)return go(p,foodSite,t,'深夜去买夜宵 · ')
+   if(p.cash>=14){p.cash-=14;p.food=clamp(p.food+35);p.mood=clamp(p.mood+5);p.action='吃夜宵';p.due=t+20;log('日常',p.name+' 下班太晚还没吃饭，去买了份热腾腾的夜宵',p,null,foodSite);return}
+  }
   if(p.age>=18&&m>=1050&&m<1300&&p.site!==42&&p.visit!==day&&p.cash>=30&&(p.inside===42||affordable(p,12)&&chance(.13))){
    if(p.inside!==42)return go(p,42,t)
    p.visit=day;p.action='在酒吧听音乐';p.due=t+60
@@ -1162,10 +1182,9 @@ function leisure(p,m){
     }
     const fpx=p.x+dx+sx-B[11].x,fpy=p.y+dy+sy-B[11].y,fd=Math.hypot(fpx,fpy)
     if(fd<31&&fd>0.1){dx+=(fpx/fd)*(31-fd);dy+=(fpy/fd)*(31-fd)}
-    // 硬钳制：侧让推力不能把居民推入公园池塘水面。
-    const ppx=p.x+dx+sx-B[7].x,ppy=p.y+dy+sy-B[7].y
-    if(ppx>14&&ppx<58&&ppy>-14&&ppy<20){sx=0;sy=0}
-    p.x+=dx+sx;p.y+=dy+sy
+    // 硬钳制：真实椭圆排斥，彻底禁止任何居民走上或被推进公园池塘水面。
+    const [nx,ny]=pushOutOfPond(p.x+dx+sx,p.y+dy+sy)
+    p.x=nx;p.y=ny
     if(d<=stride)p.path.shift()
     if(!p.path.length){
      p.wait=false;p.path=null;p.at=p.dest

@@ -151,6 +151,11 @@ const DEFAULT_ROUTES = () => [
     dir: 1,
     dwell: 0,
     stopIdx: 0,
+    timetable: [
+      { code: 'G202', dep: '07:20', arr: '07:58', from: '拾光南站', to: '北郊物流站' },
+      { code: 'G208', dep: '12:15', arr: '12:52', from: '北郊物流站', to: '拾光南站' },
+      { code: 'G216', dep: '18:30', arr: '19:08', from: '拾光南站', to: '东岭新城站' },
+    ],
     stops: [
       { id: 'hsr-south', name: '拾光南站', x: east(520), y: south(1160), waiting: 3 },
       { id: 'hsr-bay', name: '南湾新区站', x: east(1460), y: south(1160), waiting: 2 },
@@ -168,6 +173,9 @@ const DEFAULT_ROUTES = () => [
     dir: 1,
     dwell: 0,
     stopIdx: 0,
+    timetable: [
+      { code: 'M1-01', dep: '06:00', arr: '23:30', interval: '每6分钟一班' },
+    ],
     stops: [
       { id: 'm-guihua', name: '桂花小区站', x: east(60), y: south(280), waiting: 3 },
       { id: 'm-hosp', name: '医院站', x: east(340), y: south(110), waiting: 2 },
@@ -188,6 +196,12 @@ const DEFAULT_ROUTES = () => [
     dir: 1,
     dwell: 0,
     stopIdx: 0,
+    timetable: [
+      { code: 'SG101', dep: '08:10', arr: '08:45', from: '拾光主机场', to: '南湖通用机场' },
+      { code: 'SG102', dep: '11:30', arr: '12:08', from: '南湖通用机场', to: '东岭国际机场' },
+      { code: 'SG103', dep: '16:20', arr: '17:00', from: '东岭国际机场', to: '拾光主机场' },
+      { code: 'SG104', dep: '20:05', arr: '20:40', from: '拾光主机场', to: '东岭国际机场' },
+    ],
     stops: [
       { id: 'ap-nw', name: '拾光主机场', x: east(-560), y: south(-300), waiting: 4 },
       { id: 'ap-se', name: '南湖通用机场', x: east(1720), y: south(1180), waiting: 2 },

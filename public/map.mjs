@@ -4,7 +4,7 @@ import {actor} from './actor.mjs'
 import {outfit,lookFrame} from './resident.mjs'
 import {roomScene} from './rooms.mjs'
 import {car,pet as drawPet,park} from './street.mjs'
-import {buildings as B,roads,graves,gravePoint,outdoors,baseCount,lights,horizontalGreen,east,south,seasonOf} from './world.mjs'
+import {buildings as B,roads,route,graves,gravePoint,outdoors,baseCount,lights,horizontalGreen,east,south,seasonOf} from './world.mjs'
 let c,seed=78
 const random=n=>{seed=(seed*16807)%2147483647;return Math.floor(seed/2147483647*n)}
 function r(x,y,w,h,color){c.fillStyle=color;c.fillRect(Math.round(x),Math.round(y),w,h)}
@@ -571,17 +571,53 @@ export function map(canvas,get,select){
   let b=B.find(b=>Math.abs(b.x-x)<([43,10].includes(b.id)?71:52)&&y>b.y-(depth?36:65)&&y<b.y+33||depth&&over(b,39,59))
   return b?['room',b.id]:null
  }
- canvas.onwheel=e=>{e.preventDefault();zoom(e.deltaY<0?1.13:.885,e.offsetX,e.offsetY)}
- canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);start=[e.clientX,e.clientY,cx,cy]}
+ let rotStart=null
+ canvas.oncontextmenu=e=>{if(depth)e.preventDefault()}
+ canvas.onwheel=e=>{
+  e.preventDefault()
+  // Shift + 滚轮/双指滑动：平滑自由旋转视角；双指捏合(ctrlKey)或普通滚轮：丝滑比例缩放，不再一滑爆缩/爆放。
+  if(e.shiftKey){
+   if(depth){
+    const d=(Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY)
+    angle=(angle-Math.max(-90,Math.min(90,d))*0.0042+Math.PI*2)%(Math.PI*2)
+   }
+   return
+  }
+  const dy=Math.max(-100,Math.min(100,e.deltaY))
+  const sens=e.ctrlKey?0.0082:0.0019
+  zoom(Math.exp(-dy*sens),e.offsetX,e.offsetY)
+ }
+ canvas.onpointerdown=e=>{
+  canvas.setPointerCapture(e.pointerId)
+  if(e.shiftKey||e.button===2||e.button===1){
+   rotStart=[e.clientX,e.clientY,angle]
+   start=null
+   return
+  }
+  start=[e.clientX,e.clientY,cx,cy]
+ }
  canvas.onpointermove=e=>{
+  if(rotStart){
+   if(depth)angle=(rotStart[2]+(e.clientX-rotStart[0])*0.0068+Math.PI*2)%(Math.PI*2)
+   return
+  }
   if(start&&Math.hypot(e.clientX-start[0],e.clientY-start[1])>=6){let [l,r,u,d]=bounds();stopCinema();stopPOV(false);follow=null;cut=null;cx=Math.min(r,Math.max(l,start[2]+dx(start[0]-e.clientX,start[1]-e.clientY)));cy=Math.min(d,Math.max(u,start[3]+dy(start[0]-e.clientX,start[1]-e.clientY)))}
   else if(!start){hover=hit(e);canvas.style.cursor=hover?'pointer':'grab'}
  }
  canvas.onpointerup=e=>{
-  if(start&&Math.hypot(e.clientX-start[0],e.clientY-start[1])<6){let h=hit(e);if(h)select(...h)}
+  if(rotStart){rotStart=null;return}
+  if(start&&Math.hypot(e.clientX-start[0],e.clientY-start[1])<6){
+   // 小地图点击直接跳转视野
+   if(e.offsetX>=14&&e.offsetX<=164&&e.offsetY>=canvas.clientHeight-118&&e.offsetY<=canvas.clientHeight-14){
+    const mx=(e.offsetX-14)/150,my=(e.offsetY-(canvas.clientHeight-118))/104
+    cx=-3200+mx*7800;cy=-2200+my*5600;stopCinema();stopPOV(false);follow=null;cut=null
+   }else{
+    let h=hit(e);if(h)select(...h)
+   }
+  }
   start=null
  }
- canvas.onpointercancel=()=>start=null
+ canvas.onpointercancel=()=>{start=null;rotStart=null}
  function frame(t){
   requestAnimationFrame(frame)
   if(t-lastFrame<(depth?15:31))return
@@ -649,22 +685,34 @@ export function map(canvas,get,select){
     pen.box(dx,dy-10,12,64,24,24,'#60876d')
     pen.box(dx,dy-10,25.2,68,28,2.4,'#3e5c48')
     for(const u of [-18,0,18])pen.box(dx+u,dy+10,4,13,12,8,u<0?'#568265':u>0?'#5f7f9e':'#b88848')
+    // 公园内草地步行小径（连接入口、秋千、长椅与西侧钓鱼栈桥，让行走更有真实归属感）
+    if(B[7]){
+     const pk=B[7]
+     pen.box(pk.x-18,pk.y+36,0.16,12,56,0.32,'#c7b892')
+     pen.box(pk.x-32,pk.y+6,0.16,38,10,0.32,'#c7b892')
+     pen.box(pk.x-44,pk.y-12,0.16,12,32,0.32,'#c7b892')
+     pen.box(pk.x-12,pk.y-12,0.16,44,10,0.32,'#c7b892')
+     pen.box(pk.x+2,pk.y+12,0.16,10,22,0.32,'#c7b892')
+    }
     // 3D 多站点轨道交通与双进出站口（进站口 / 出站口 / 闸机 / 到站指示灯）
     for(const rt of w.routes||[]){
      const stops=rt.stops||[]
      if(rt.kind==='hsr'){
       for(let i=1;i<stops.length;i++){
        const a=stops[i-1],b=stops[i]
-       // 真实高铁高架路基：混凝土碎石轨床 + 双钢轨 + 等距桥墩
+       // 抬升为高架高铁桥梁（z=16），避免与地面道路、红绿灯或低矮屋顶穿插！
        const dxR=b.x-a.x,dyR=b.y-a.y,lenR=Math.hypot(dxR,dyR)||1
-       const nxR=-dyR/lenR,nyR=dxR/lenR
-       pen.rod(a.x,a.y,2.2,b.x,b.y,2.2,5.2,'#9aa0a3')
-       pen.rod(a.x+nxR*3.4,a.y+nyR*3.4,3.1,b.x+nxR*3.4,b.y+nyR*3.4,3.1,0.7,'#cfd6da')
-       pen.rod(a.x-nxR*3.4,a.y-nyR*3.4,3.1,b.x-nxR*3.4,b.y-nyR*3.4,3.1,0.7,'#cfd6da')
-       const piers=Math.max(2,Math.floor(lenR/95))
+       const nxR=-dyR/lenR,nyR=dxR/lenR,zh=16
+       pen.rod(a.x,a.y,zh,b.x,b.y,zh,5.8,'#9ea6aa')
+       pen.rod(a.x+nxR*5.5,a.y+nyR*5.5,zh+1.6,b.x+nxR*5.5,b.y+nyR*5.5,zh+1.6,0.85,'#cfd6da')
+       pen.rod(a.x-nxR*5.5,a.y-nyR*5.5,zh+1.6,b.x-nxR*5.5,b.y-nyR*5.5,zh+1.6,0.85,'#cfd6da')
+       pen.rod(a.x+nxR*2.8,a.y+nyR*2.8,zh+1.2,b.x+nxR*2.8,b.y+nyR*2.8,zh+1.2,0.55,'#d9e0e3')
+       pen.rod(a.x-nxR*2.8,a.y-nyR*2.8,zh+1.2,b.x-nxR*2.8,b.y-nyR*2.8,zh+1.2,0.55,'#d9e0e3')
+       const piers=Math.max(2,Math.floor(lenR/110))
        for(let k=1;k<piers;k++){
-        const u=k/piers
-        pen.box(a.x+dxR*u,a.y+dyR*u,1.1,6,6,2.2,'#7c8285')
+        const u=k/piers,px=a.x+dxR*u,py=a.y+dyR*u
+        pen.box(px,py,zh/2,7.5,7.5,zh,'#7f878b')
+        pen.box(px,py,zh-1.6,12,12,2.6,'#8d9599')
        }
       }
       for(let si=0;si<stops.length;si++){
@@ -987,7 +1035,10 @@ export function map(canvas,get,select){
     for(let l of lights){
      if(!visible(l))continue
      const hg=horizontalGreen(l,w.t)
-     // 全向清晰 3D 斑马线与停车线
+     const ph=(w.t+l.offset)%18
+     const hyellow=ph===8,vyellow=ph===17
+     const hleft=ph>=6&&ph<8,vleft=ph>=15&&ph<17
+     // 全向清晰 3D 斑马线、停车线与白色左转待转区方框
      for(let i=-10;i<=10;i+=5){
       pen.box(l.x+i,l.y-23,.18,2.6,8,.2,'#fff8e0')
       pen.box(l.x+i,l.y+23,.18,2.6,8,.2,'#fff8e0')
@@ -998,19 +1049,25 @@ export function map(canvas,get,select){
      pen.box(l.x+29,l.y,.2,1.2,28,.2,'#f7e29a')
      pen.box(l.x,l.y-29,.2,28,1.2,.2,'#f7e29a')
      pen.box(l.x,l.y+29,.2,28,1.2,.2,'#f7e29a')
-     // 横向（东西向）信号灯杆：左下角，双面红绿灯在任意旋转视角下都清晰可见
+     // 左转待转区（路口中央虚线引导框）
+     for(const [bx,by] of [[-11,-5],[11,5],[-5,11],[5,-11]])pen.box(l.x+bx,l.y+by,.21,3.2,3.2,.18,'#eaf2f5')
+     // 横向（东西向）信号灯杆：三色（红/黄/绿）+ 独立左转箭头灯
      const hx=l.x-22,hy=l.y+21
-     pen.box(hx,hy,10,1.6,1.6,20,'#324343');pen.box(hx,hy,22,5.6,4.6,11.5,'#1e2b2d')
-     for(const dy of [-2.2,2.2]){
-      pen.ball(hx,hy+dy,24.8,1.9,1.0,1.9,hg?'#3f2422':'#ff4d3d')
-      pen.ball(hx,hy+dy,19.2,1.9,1.0,1.9,hg?'#4aff80':'#1d3826')
+     pen.box(hx,hy,11,1.6,1.6,22,'#324343');pen.box(hx,hy,24,5.8,4.8,15.5,'#1e2b2d')
+     for(const dy of [-2.3,2.3]){
+      pen.ball(hx,hy+dy,29.0,1.7,0.9,1.7,hg?'#3f2422':'#ff4d3d')
+      pen.ball(hx,hy+dy,24.2,1.7,0.9,1.7,hyellow?'#ffd24c':'#3b351e')
+      pen.ball(hx,hy+dy,19.4,1.7,0.9,1.7,hg&&!hyellow?'#4aff80':'#1d3826')
+      pen.box(hx-3.4,hy+dy,24.2,1.8,0.8,3.6,hleft?'#4aff80':'#263233')
      }
-     // 纵向（南北向）信号灯杆：右上角，双面红绿灯显示相反通行状态
+     // 纵向（南北向）信号灯杆：三色（红/黄/绿）+ 独立左转箭头灯
      const vx=l.x+22,vy=l.y-21
-     pen.box(vx,vy,10,1.6,1.6,20,'#324343');pen.box(vx,vy,22,4.6,5.6,11.5,'#1e2b2d')
-     for(const dx of [-2.2,2.2]){
-      pen.ball(vx+dx,vy,24.8,1.0,1.9,1.9,hg?'#ff4d3d':'#3f2422')
-      pen.ball(vx+dx,vy,19.2,1.0,1.9,1.9,hg?'#1d3826':'#4aff80')
+     pen.box(vx,vy,11,1.6,1.6,22,'#324343');pen.box(vx,vy,24,4.8,5.8,15.5,'#1e2b2d')
+     for(const dx of [-2.3,2.3]){
+      pen.ball(vx+dx,vy,29.0,0.9,1.7,1.7,hg?'#ff4d3d':'#3f2422')
+      pen.ball(vx+dx,vy,24.2,0.9,1.7,1.7,vyellow?'#ffd24c':'#3b351e')
+      pen.ball(vx+dx,vy,19.4,0.9,1.7,1.7,!hg&&!vyellow?'#4aff80':'#1d3826')
+      pen.box(vx+dx,vy+3.4,24.2,0.8,1.8,3.6,vleft?'#4aff80':'#263233')
      }
     }
     for(let [i,obj] of [...w.cars,v,w.car].entries()){
@@ -1038,13 +1095,21 @@ export function map(canvas,get,select){
      pen.box(sx,sy,1.2,2.6,2.6,2.4,'#525d61')
      pen.rod(sx,sy,2.0,sx,sy,24,0.65,'#3c474a')
      pen.ball(sx,sy,24.6,2.2,2.2,2.2,night&&!down?'#ffe28a':'#788285')
+     if(night&&!down)pen.ball(sx,sy,0.12,26,26,0.12,'#6b5d36')
     }
-    // 环卫垃圾车（转运垃圾往返垃圾站）
+    // 环卫垃圾车：改为严格沿真实道路节点过桥行驶，绝不再从河面上直飞过去！
     if(w.sanitation?.truckActive){
-     const f=(sec*0.08)%1,tx=B[11].x+(east(1050)-B[11].x)*f,ty=B[11].y+(south(120)-B[11].y)*f
-     if(visible({x:tx,y:ty})){
-      car(pen,tx,ty,0,'auto',3,sec)
-      pen.box(tx-6,ty,10,16,12,9,'#4b8562')
+     const gp=route(B[11],B[43]).slice(0,-1)
+     if(gp.length>=2){
+      const segs=gp.length-1,raw=((sec*0.18)%(segs*2))
+      const prog=raw<segs?raw:segs*2-raw,idx=Math.min(segs-1,Math.floor(prog)),u=prog-idx
+      const a=gp[idx],b=gp[idx+1],dir=raw<segs?1:-1
+      const yaw=Math.atan2(b[1]-a[1],b[0]-a[0])+(dir<0?Math.PI:0)
+      const tx=a[0]+(b[0]-a[0])*u-Math.sin(yaw)*7.5,ty=a[1]+(b[1]-a[1])*u+Math.cos(yaw)*7.5
+      if(visible({x:tx,y:ty})){
+       car(pen,tx,ty,yaw,'auto',3,sec)
+       pen.box(tx-Math.cos(yaw)*6,ty-Math.sin(yaw)*6,10,15,12,9,'#4b8562',yaw)
+      }
      }
     }
     // 警车/救护车到达现场后，渲染下车执勤/施救人员
@@ -1366,6 +1431,41 @@ export function map(canvas,get,select){
    for(const ds of w.districts||[])if(!ds.developed){
     card(ds,-(depth?34:24)*scale,ds.name+' · 未开垦','','#a87b23e6')
    }
+  }
+  // 轻量可点击小地图（左下角，上帝视角显示全镇河道/道路/机场/未开垦区/当前视口）
+  if(povBlend<=.35&&W>420&&H>360){
+   const mx=14,my=H-118,mw=150,mh=104
+   const toM=(wx,wy)=>[mx+((wx+3200)/7800)*mw,my+((wy+2200)/5600)*mh]
+   c.save()
+   c.fillStyle='rgba(24,42,38,0.82)';c.strokeStyle='rgba(245,235,205,0.55)';c.lineWidth=1.5
+   c.beginPath();c.roundRect(mx,my,mw,mh,8);c.fill();c.stroke()
+   // 河道
+   const [rx]=toM(740,0)
+   c.strokeStyle='#4ca8cc';c.lineWidth=3;c.beginPath();c.moveTo(rx,my+3);c.lineTo(rx,my+mh-3);c.stroke()
+   // 道路网
+   c.strokeStyle='rgba(215,210,192,0.75)';c.lineWidth=1
+   for(const rd of roads){
+    c.beginPath()
+    rd.forEach((n,i)=>{const [px,py]=toM(n.x,n.y);if(i)c.lineTo(px,py);else c.moveTo(px,py)})
+    c.stroke()
+   }
+   // 机场/高铁站/未开垦区
+   for(const ds of w.districts||[])if(!ds.developed){
+    const [px,py]=toM(ds.x,ds.y);c.fillStyle='#e5b244';c.fillRect(px-3,py-2,6,4)
+   }
+   for(const rt of w.routes||[])for(const st of rt.stops||[]){
+    const [px,py]=toM(st.x,st.y)
+    c.fillStyle=rt.kind==='air'?'#6ec6ff':rt.kind==='hsr'?'#ffd166':'#52d1a0'
+    c.beginPath();c.arc(px,py,rt.kind==='air'?3:2,0,Math.PI*2);c.fill()
+   }
+   // 当前镜头框
+   const [vx,vy]=toM(cx,cy)
+   const vw=Math.max(8,Math.min(mw-4,(W/Math.max(0.2,scale)/7800)*mw))
+   const vh=Math.max(6,Math.min(mh-4,(H/Math.max(0.2,scale)/5600)*mh))
+   c.strokeStyle='#fff4a3';c.lineWidth=1.5;c.strokeRect(vx-vw/2,vy-vh/2,vw,vh)
+   c.fillStyle='#f6f2df';c.font='bold 9px system-ui';c.textAlign='left'
+   c.fillText('小地图 · 点击跳转',mx+6,my+11)
+   c.restore()
   }
 
  }
