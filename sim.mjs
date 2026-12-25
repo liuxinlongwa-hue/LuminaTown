@@ -104,6 +104,12 @@ export function create(){
  for(const p of P)if(p.age>=18)appearance(p,P)
  for(const p of P)appearance(p,P)
   let t=510,w={t,layout:3,sidewalks:true,speed:1,ageSpeed:1,weather:0,temp:22,people:P,shops:B.map(()=>({cash:600,stock:{}})),born:0}
+  const targetPop=Math.min(200,Math.max(50,Number(process.env.TOWN_POP)||50))
+  while(P.length<targetPop){
+   const age=18+rand(38),home=P.length%30+12
+   const extra=person(P.length,pick(['超市员工','农场工人','厨师','工匠','待业']),home,t,age)
+   extra.born-=rand(365)*1440;appearance(extra,P);P.push(extra)
+  }
  for(let a of Object.keys(items))if(!['宠物粮','果干'].includes(a))w.shops[0].stock[a]=24
  for(let p of w.people){
   if(p.age<6){
@@ -174,7 +180,10 @@ export function engine(w,save,ask=()=>{},live=false){
  const schedule=calendar(w,log,go,relation)
  const city=town(w,log,say,go,transfer,relation),road=traffic(w,log,die,go)
  ensureCityOS(w)
- const os=cityOS(w,log,B,feel,relation)
+ const os=cityOS(w,log,B,feel,relation,(winner,tender)=>{
+  if(city.build(winner,tender.kind,true,11))return w.plots.at(-1)
+  return null
+ })
   function addRumor(kind,msg,subject,deltaTrust=0){
    const list=w.rumors??=[]
    if(list.some(r=>r.msg===msg&&w.t-r.t<720))return
@@ -257,8 +266,10 @@ export function engine(w,save,ask=()=>{},live=false){
    r.love+=15;s.love+=15
    if(r.love>=30&&s.love>=30){
     p.partner=q.id;q.partner=p.id;p.home=q.home=p.home??q.home;p.since=q.since=w.t
-    log('家庭',p.name+' 和 '+q.name+' 成为了伴侣，搬到了一起。',p,q)
-    addRumor('伴侣',p.name+' 和 '+q.name+' 成为伴侣了',p,2)
+    feel(p,'欣喜',75);feel(q,'欣喜',75)
+    p.mood=clamp(p.mood+20);q.mood=clamp(q.mood+20)
+    log('家庭',p.name+' 和 '+q.name+' 举办了温馨的小型婚礼，成为了伴侣并搬到一起。',p,q,11)
+    addRumor('伴侣',p.name+' 和 '+q.name+' 举办婚礼成为伴侣了',p,2)
    }
   }
 
@@ -932,7 +943,7 @@ function leisure(p,m){
   if(p.partner!=null){
    let q=P[p.partner]
    if(!q.dead&&p.id<q.id&&m>1120)intimate(p,q)
-   if(p.home!=null&&!q.dead&&p.inside===h&&q.inside===h&&t-p.since>4320&&p.id<q.id&&P.length<120&&p.cash+q.cash>250&&p.age>=20&&p.age<46&&q.age>=20&&q.age<46&&!p.pregnancy&&!q.pregnancy&&!(p.postpartumUntil>t)&&!(q.postpartumUntil>t)&&chance(.05)){
+   if(p.home!=null&&!q.dead&&p.inside===h&&q.inside===h&&t-p.since>4320&&p.id<q.id&&P.length<200&&p.cash+q.cash>250&&p.age>=20&&p.age<46&&q.age>=20&&q.age<46&&!p.pregnancy&&!q.pregnancy&&!(p.postpartumUntil>t)&&!(q.postpartumUntil>t)&&chance(.05)){
     const mother=p.sex==='女'?p:q.sex==='女'?q:p,father=mother===p?q:p
     mother.pregnancy={father:father.id,start:t,dueAt:t+9*1440,checked:false}
     mother.mood=clamp(mother.mood+12);father.mood=clamp(father.mood+12)
@@ -1172,7 +1183,7 @@ function leisure(p,m){
   else if(op==='weather'&&weather[v]&&Number.isInteger(v)){w.weather=v;w.manualWeatherUntil=w.t+1440;phenomenon('天空突然变成了'+weather[v]+'。')}
   else if(op==='temp'&&Number.isInteger(v)&&v>=-50&&v<=60){w.temp=v;w.manualWeatherUntil=w.t+1440;phenomenon('气温突然变成了'+v+'℃。')}
   else if(op==='skip'&&[60,360,1440].includes(v)){w.epoch=(w.epoch||0)+1;stopTalk();for(let i=0;i<v;i++)step()}
-  else if(op==='newcomer'&&P.length<120&&typeof v==='string'&&/^[a-zA-Z0-9\p{Script=Han}·]{0,10}$/u.test(v)&&(!v||!P.some(x=>x.name===v))){
+  else if(op==='newcomer'&&P.length<200&&typeof v==='string'&&/^[a-zA-Z0-9\p{Script=Han}·]{0,10}$/u.test(v)&&(!v||!P.some(x=>x.name===v))){
    let n=person(P.length,'待业',12,w.t)
    if(v){n.prompt=n.prompt.replace(n.name,v);n.name=v}
    n.home=null;n.inside=null;n.at=11;n.x=B[11].x;n.y=B[11].road.y+walkY;n.action='初来乍到';appearance(n,P);educate(n);P.push(n);reflect(n,P,w.t,log)

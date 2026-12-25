@@ -4,6 +4,7 @@ import {map,sprite} from './map.mjs'
 const $=id=>document.getElementById(id)
 const paths={
  live:'M3 4h18v13H9l-5 4v-4H3z M7 9h10M7 13h6',
+ city:'M3 21h18M5 21V7l7-4 7 4v14M9 9h1m4 0h1m-6 4h1m4 0h1m-4 8v-4h2v4',
  people:'M9 4a4 4 0 1 0 .01 8A4 4 0 0 0 9 4 M2 21v-2a7 5 0 0 1 14 0v2M16 5a4 4 0 0 1 0 7M18 15q4 1 4 6',
  homes:'M2 11 12 3l10 8M5 10v11h14V10M10 21v-7h4v7',
  past:'M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v6l4 2',
@@ -16,13 +17,13 @@ const paths={
 }
 const icon=(key,s=20)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="${key==='sun'?'#ffcb4c':'none'}" stroke="${key==='sun'?'#e79a23':'currentColor'}" stroke-width="${key==='pause'?4:2}" stroke-linejoin="round" stroke-linecap="round"><path d="${paths[key]}"/></svg>`
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const pages={live:'小镇动态',people:'居民名册',homes:'建筑一览',past:'小镇历史',person:'居民档案',room:'地点详情',god:'上帝模式',ai:'模型用量'}
+const pages={live:'小镇动态',city:'市政总览',people:'居民名册',homes:'建筑一览',past:'小镇历史',person:'居民档案',room:'地点详情',god:'上帝模式',ai:'模型用量'}
 let plot=0,w,page='live',id=0,filter='全部',query='',other='',records=[],before='',prevSpeed=1,timer,tab='概况',last=0,replayPos=0,replayMode='全部',replayTimer=0,replayTruncated=false,serverBoot='',povId=null
 window.addEventListener('error',e=>{if(e?.message)toast('页面出错：'+e.message.slice(0,40))})
 window.addEventListener('unhandledrejection',()=>{toast('请求或运行异常，请刷新重试')})
 const town=map($('town'),()=>w,open)
 window.__town=town;Object.defineProperty(window,'__townState',{get:()=>w})
-$('tools').innerHTML=['live','people','homes','past'].map((k,i)=>`<button data-page="${k}">${icon(k,21)}${['动态','居民','建筑','历史'][i]}</button>`).join('')
+$('tools').innerHTML=['live','city','people','homes','past'].map((k,i)=>`<button data-page="${k}">${icon(k,21)}${['动态','市政','居民','建筑','历史'][i]}</button>`).join('')
 $('god').innerHTML=icon('god')+'上帝模式'
 for(let k of ['home','labels'])document.querySelector('[data-act='+k+']').innerHTML=icon(k,18)
 function toast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,2300)}
@@ -332,10 +333,26 @@ function renderPOV(){
  <div class="pov-meters">${['健康','心情','饱腹','体力'].map((l,i)=>{const v=p[['health','mood','food','energy'][i]]??100;return `<span>${l} ${v}<meter value="${v}" max="100"></meter></span>`}).join('')}</div>
  ${recent.length?`<div class="pov-feed">${recent.map(e=>`<div><small>${stamp(e.t)} · ${displayKind(e.kind)}</small> ${esc(cleanMsg(e.msg))}</div>`).join('')}</div>`:''}`
 }
+function cityPanel(){
+ if(!w.grid||!w.network||!w.sanitation||!w.research)return empty
+ const zones=Object.entries(w.grid.zones||{}).map(([z,ok])=>`<span class="tag ${ok?'':'生死'}">${{core:'核心区',west:'西区',east:'东区'}[z]||z} ${ok?'正常':'停电'}</span>`).join(' ')
+ const hls=Object.values(w.hotlines||{}).map(h=>`<div><b>${h.name}</b> · ${h.active.length}/${h.lines} 线 · 排队 ${h.queue.length} · 累计占线 ${h.busyHits} 次</div>`).join('')
+ const mats=Object.entries(w.materials||{}).map(([k,v])=>`<b>${k}　${v}</b>`).join('')
+ const builds=(w.plots||[]).filter(pl=>!pl.open&&pl.kind>=0).map(pl=>`<div class="box"><b>${esc(pl.name||'在建项目')}</b> · ${esc(pl.state||'施工中')} (${pl.progress||0}%)<progress value="${pl.progress||0}" max="100" style="width:100%"></progress><small>${pl.need?Object.entries(pl.need).map(([k,n])=>k+' '+(pl.delivered?.[k]||0)+'/'+n).join(' · '):''}</small></div>`).join('')||'<p class="muted">当前没有在建工地</p>'
+ const td=(w.tenders||[]).slice(0,5).map(t=>`<div><span class="tag ${t.status==='已中标'?'':'交易'}">${esc(t.status)}</span> <b>${esc(t.title)}</b><br><small>预算 ¥${t.budget} · 延伸：${esc(t.next)}${t.winnerName?' · 中标：'+esc(t.winnerName):''}</small></div>`).join('<hr>')||empty
+ return `<h3>⚡ 电网与分区供电</h3><div class="box">${zones}</div>
+ <h3>🌐 网络与实时带宽</h3><div class="box">${w.network.outage?'<b style="color:#b2493b">短暂断网</b>':'畅通'} · ${w.network.used} / ${w.network.bandwidth}M · 在线打游戏/办公 ${w.network.onlineGamers} 人<meter value="${Math.min(w.network.bandwidth,w.network.used)}" max="${w.network.bandwidth}"></meter></div>
+ <h3>🧹 环卫清洁闭环</h3><div class="box">街面垃圾 ${w.sanitation.litter.length} · 清洁小车 ${w.sanitation.cartLoad} · 垃圾站库存 ${w.sanitation.stationStock} · 已回收 ${w.sanitation.recycled}</div>
+ <h3>🔬 科研中心</h3><div class="box">研发中：<b>${esc(w.research.focus)}</b>（${w.research.progress[w.research.focus]||0}%）<meter value="${w.research.progress[w.research.focus]||0}" max="100"></meter><small>已解锁：${w.research.unlocked.join('、')||'暂无'}</small></div>
+ <h3>🧱 建材库存与在建工地</h3><div class="stat">${mats}</div>${builds}
+ <h3>☎ 部门热线与占线</h3><div class="box">${hls}</div>
+ <h3>🏛 政府招标与产业链</h3><div class="box">${td}</div>
+ <p><small>已由本地闭环拦截零 Token 事件：<b>${w.tokenSaved||0}</b> 次</small></p>`
+}
 function render(){
  if(!w)return
  let a=w.ai
- let html=page==='live'?list(w.events.filter(e=>filter==='全部'||e.kind===filter||filter==='对话'&&e.kind==='AI对话')):page==='people'?w.people.filter(p=>(p.name+p.job+p.trait).includes(query)).map(p=>row(p)).join(''):page==='homes'?B.filter(b=>b.name.includes(query)).sort((a,b)=>(b.id>=baseCount?b.id:0)-(a.id>=baseCount?a.id:0)).map(b=>`<button class="resident" data-page="room" data-id="${b.id}">${icon('homes')}<div>${b.name}</div>›</button>`).join(''):page==='past'?archive():page==='person'?person(w.people[id]):page==='room'?room():page==='god'?god():
+ let html=page==='live'?list(w.events.filter(e=>filter==='全部'||e.kind===filter||filter==='对话'&&e.kind==='AI对话')):page==='city'?cityPanel():page==='people'?w.people.filter(p=>(p.name+p.job+p.trait).includes(query)).map(p=>row(p)).join(''):page==='homes'?B.filter(b=>b.name.includes(query)).sort((a,b)=>(b.id>=baseCount?b.id:0)-(a.id>=baseCount?a.id:0)).map(b=>`<button class="resident" data-page="room" data-id="${b.id}">${icon('homes')}<div>${b.name}</div>›</button>`).join(''):page==='past'?archive():page==='person'?person(w.people[id]):page==='room'?room():page==='god'?god():
  `<div class="box">DeepSeek Flash · ${a.enabled?'已配置':'未配置'}<br>${a.busy?'正在请求…':a.error||(w.speed>5?'高于 5 倍速，已暂停模型调用。':!a.enabled?'正在使用本地模拟。':'按事件调用')}</div>
  ${a.enabled?'<a class="keySettings" href="/setup">更换 DeepSeek API Key</a>':''}
  <h3>今日用量</h3><p>请求　${a.calls} 次<br>缓存命中率　${a.hit+a.miss?(100*a.hit/(a.hit+a.miss)).toFixed(1)+'%':'—'}<br>命中输入　${a.hit}<br>未命中输入　${a.miss}<br>输出　${a.output}</p>

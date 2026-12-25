@@ -61,7 +61,7 @@ export function ensureCityOS(w) {
   return w;
 }
 
-export function cityOS(w, log, buildings, feel, relation) {
+export function cityOS(w, log, buildings, feel, relation, onAward) {
   ensureCityOS(w);
   const P = w.people;
 
@@ -179,6 +179,17 @@ export function cityOS(w, log, buildings, feel, relation) {
       winner.cash += 60;
       feel?.(winner, '欣喜', 32);
       log('建设', `${winner.name} 成功中标「${tender.title}」，获得启动补贴 ¥60，开始筹备材料施工。`, winner, null, 53);
+      if (typeof onAward === 'function') {
+        const plot = onAward(winner, tender);
+        if (plot) {
+          plot.name = tender.title;
+          plot.need = { ...tender.need };
+          plot.delivered = { 木材: 0, 混凝土: 0, 玻璃: 0, 灯具: 0 };
+          plot.progress = 5;
+          plot.state = '缺料等待';
+          tender.plotId = plot.id;
+        }
+      }
     }
   }
 
@@ -257,6 +268,9 @@ export function cityOS(w, log, buildings, feel, relation) {
         const swept = s.litter.splice(0, Math.min(3, s.litter.length));
         s.cartLoad += swept.length;
         w.tokenSaved += swept.length;
+        // 派一名空闲成年居民担任当班环卫工在街面推小车清扫
+        const cleaner = P.find(p => !p.dead && p.age >= 18 && !p.duty && !p.emergency && !p.mourning && p.inside == null && !p.path);
+        if (cleaner) { cleaner.action = '推环卫小车清扫'; cleaner.due = w.t + 15; }
         if (s.cartLoad >= 6) {
           s.truckActive = true;
           s.stationStock += s.cartLoad;

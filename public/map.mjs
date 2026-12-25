@@ -619,12 +619,17 @@ export function map(canvas,get,select){
      pen.ball(hx,hy,0,rx,ry,rz,hillCol[0])
      pen.ball(hx,hy,rz*.28,rx*.58,ry*.58,rz*.68,hillCol[1])
     }
-    // 路边 3D 垃圾桶
+    // 路边 3D 垃圾桶 + 镇郊 3D 垃圾站（环卫回收中心）
     for(const bid of w.sanitation?.bins||[]){
      const bb=B[bid];if(!bb)continue
      pen.box(bb.x+32,bb.y+28,4.2,5.5,5.5,8.4,'#4d7863')
      pen.box(bb.x+32,bb.y+28,8.7,6.2,6.2,1.1,'#355445')
     }
+    const dx=east(1050),dy=south(120)
+    pen.box(dx,dy,0.3,72,46,0.6,'#b3afa5')
+    pen.box(dx,dy-10,12,64,24,24,'#60876d')
+    pen.box(dx,dy-10,25.2,68,28,2.4,'#3e5c48')
+    for(const u of [-18,0,18])pen.box(dx+u,dy+10,4,13,12,8,u<0?'#568265':u>0?'#5f7f9e':'#b88848')
     let ts=131
     const tr=n=>{ts=(ts*16807)%2147483647;return Math.floor(ts/2147483647*n)}
     for(let x=-740;x<1900;x+=88)for(let y=-660;y<1560;y+=88){
@@ -838,14 +843,30 @@ export function map(canvas,get,select){
       if(obj.wait)for(const s of [-4,4])pen.ball(lx-cYaw*15-sYaw*s,ly-sYaw*15+cYaw*s,4.2,1.6,1.6,1.2,'#ff3b30')
      }
     }
-    // 夜晚路口暖黄路灯（对应区域断电时熄灭）
-    const powerDown=!!w.grid?.outage
+    // 夜晚路口暖黄路灯（按区域精准断电熄灭）
+    const outageZone=w.grid?.outage?.zone||null
+    const zoneOfX=x=>x<east(650)?'west':x>east(1050)?'east':'core'
     for(let l of lights){
      if(!visible(l))continue
-     const sx=l.x+24,sy=l.y+24
+     const sx=l.x+24,sy=l.y+24,down=outageZone===zoneOfX(l.x)
      pen.rod(sx,sy,0.4,sx,sy,24,0.65,'#3c474a')
-     pen.ball(sx,sy,24.5,2.2,2.2,2.2,night&&!powerDown?'#ffe28a':'#788285')
-     if(night&&!powerDown)pen.ball(sx,sy,0.25,16,16,0.2,'#ffe9a8')
+     pen.ball(sx,sy,24.5,2.2,2.2,2.2,night&&!down?'#ffe28a':'#788285')
+     if(night&&!down)pen.ball(sx,sy,0.25,16,16,0.2,'#ffe9a8')
+    }
+    // 环卫垃圾车（转运垃圾往返垃圾站）
+    if(w.sanitation?.truckActive){
+     const f=(sec*0.08)%1,tx=B[11].x+(east(1050)-B[11].x)*f,ty=B[11].y+(south(120)-B[11].y)*f
+     if(visible({x:tx,y:ty})){
+      car(pen,tx,ty,0,'auto',3,sec)
+      pen.box(tx-6,ty,10,16,12,9,'#4b8562')
+     }
+    }
+    // 警车/救护车到达现场后，渲染下车执勤/施救人员
+    if(w.car?.state==='现场调查'&&visible(w.car)){
+     actor(pen,{age:30,sex:'男',mood:55,wear:'制服',job:'警察',look:{top:'#2b4d78',pants:'#1e324a',shoes:'#222',hair:'#2b221e',skin:'#ecc09d',style:1,accessory:6,shape:2}},w.car.x+16,w.car.y+8,Math.PI,'work',sec,w.weather)
+    }
+    if(w.rescue?.state==='现场救援'&&visible(w.rescue)){
+     actor(pen,{age:29,sex:'女',mood:60,wear:'制服',job:'医生',look:{top:'#f2f6f4',pants:'#8fa8b0',shoes:'#333',hair:'#2b221e',skin:'#f0c9a8',style:4,accessory:0,shape:2}},w.rescue.x+16,w.rescue.y+8,Math.PI,'work',sec,w.weather)
     }
     // 街面垃圾 3D 表现
     for(const lt of w.sanitation?.litter||[]){
@@ -907,6 +928,11 @@ export function map(canvas,get,select){
       pen.ball(a.x+14,y+2,22,11,9,2.8,p.id%2?'#d95c41':'#4c8f6e')
       pen.box(a.x+12,y+2,9.8,4,3,1.6,'#f7d06b')
       pen.box(a.x+17,y+2,9.8,4,3,1.6,'#e36c4f')
+     }
+     // 环卫工手推清洁小车
+     if(p.action&&p.action.includes('环卫小车')&&p.inside==null){
+      pen.box(a.x+11,y+4,5,9,7,7,'#4a8560')
+      pen.box(a.x+11,y+4,9,9.6,7.6,1.2,'#355c44')
      }
      a.shownT=time
     }
@@ -1092,6 +1118,11 @@ export function map(canvas,get,select){
    if(povBlend>.55)continue
    if(!(labels&&(b.id<12||b.id>=42)||hover?.[0]==='room'&&hover[1]===b.id))continue
    card(b,-(depth?76:61)*scale,b.id===10&&plot?'墓园 · '+(plot+1)+'区':b.name,'','#253e3bd9')
+  }
+  if(labels&&povBlend<=.55){
+   card({x:east(110),y:south(244)},-(depth?52:40)*scale,'桂花小区','','#366457e6')
+   card({x:east(327),y:south(735)},-(depth?52:40)*scale,'南岸里','','#704a32e6')
+   card({x:east(1050),y:south(120)},-(depth?46:35)*scale,'垃圾站','','#3d664ae6')
   }
 
  }

@@ -818,10 +818,12 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  assert.equal(sim.os.callHotline('net',w.people[1],'打游戏卡死'),false,'第二通电话应占线排队')
  assert.equal(w.hotlines.net.busyHits,1)
  assert.equal(w.hotlines.net.queue.length,1)
- // 每日招标与竞标
+ // 每日招标与竞标（中标后必须在地图空地真开工）
  sim.os.dailyTender()
  assert.ok(w.tenders.length>=1,'政府应发布招标公告')
  assert.ok(w.tenders[0].status==='已中标'&&w.tenders[0].winnerName,'应有符合条件的居民中标')
+ assert.ok(w.plots.length>=1&&w.plots.at(-1).name===w.tenders[0].title,'中标项目应真正在地图上生成在建工地')
+ assert.ok(w.plots.at(-1).need?.木材>0,'在建工地应带有真实建材清单')
  // 环卫垃圾产生与清理
  w.people[2].inside=null;w.people[2].at=11;w.people[2].trait='急躁'
  for(let i=0;i<15;i++)sim.os.disposeTrash(w.people[2],'包装袋')
