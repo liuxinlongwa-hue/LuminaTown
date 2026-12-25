@@ -88,3 +88,14 @@ body.drawer-open aside{transform:translateX(0);pointer-events:auto}
 .fb-delta.up{color:#1f7a47}
 .fb-delta.down{color:#c0392b}
 @keyframes fbPop{0%{transform:translateY(5px) scale(.85);opacity:0}100%{transform:translateY(0) scale(1);opacity:1}}
+#city-banner{position:absolute;top:14px;left:50%;transform:translate(-50%,-130%);z-index:12;pointer-events:none;width:min(680px,calc(100% - 140px));opacity:0;transition:transform .48s cubic-bezier(.18,.89,.32,1.12),opacity .36s ease}
+#city-banner.show{transform:translate(-50%,0);opacity:1}
+#city-banner .cb-inner{position:relative;overflow:hidden;padding:12px 22px;border-radius:16px;text-align:center;color:#fffdf6;box-shadow:0 12px 34px rgba(15,24,20,.36);border:1.5px solid rgba(255,255,255,.35);backdrop-filter:blur(10px)}
+#city-banner .cb-inner::after{content:'';position:absolute;inset:0;background:linear-gradient(110deg,transparent 25%,rgba(255,255,255,.22) 50%,transparent 75%);transform:translateX(-100%);animation:cbSweep 2.4s ease-in-out infinite}
+@keyframes cbSweep{0%{transform:translateX(-100%)}100%{transform:translateX(120%)}}
+#city-banner.law .cb-inner{background:linear-gradient(135deg,rgba(166,38,34,.95),rgba(110,24,28,.95));border-color:#ffd0a6}
+#city-banner.gov .cb-inner{background:linear-gradient(135deg,rgba(32,96,70,.95),rgba(22,68,52,.95));border-color:#b8f0cf}
+#city-banner.gold .cb-inner{background:linear-gradient(135deg,rgba(186,124,24,.95),rgba(138,82,14,.95));border-color:#ffe799}
+#city-banner.mystery .cb-inner{background:linear-gradient(135deg,rgba(72,44,128,.95),rgba(38,24,78,.95));border-color:#d6b8ff}
+#city-banner .cb-title{display:block;font-size:15px;font-weight:700;letter-spacing:.4px;text-shadow:0 1px 4px rgba(0,0,0,.35)}
+#city-banner .cb-detail{display:block;font-size:12.5px;margin-top:3px;opacity:.94}

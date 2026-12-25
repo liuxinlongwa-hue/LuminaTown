@@ -673,6 +673,32 @@ function settingsPanel(){
  <p><small>✅ 已取消本地每日预算上限；如遇 DeepSeek HTTP 402 余额不足将每 10 秒自动重试，充值后自动恢复。</small></p>
  ${a.enabled?'<div style="margin-top:8px"><a class="keySettings" href="/setup">更换 DeepSeek API Key</a></div>':''}`
 }
+let lastBannerId=0,bannerQueue=[],bannerBusy=false
+function playNextBanner(){
+ if(bannerBusy||!bannerQueue.length)return
+ const el=$('city-banner');if(!el)return
+ bannerBusy=true
+ const item=bannerQueue.shift()
+ el.className=item.theme||'gov'
+ el.querySelector('.cb-title').textContent=item.title||''
+ el.querySelector('.cb-detail').textContent=item.detail||''
+ el.hidden=false
+ requestAnimationFrame(()=>el.classList.add('show'))
+ setTimeout(()=>{
+  el.classList.remove('show')
+  setTimeout(()=>{el.hidden=true;bannerBusy=false;playNextBanner()},420)
+ },4500)
+}
+function checkBanners(world){
+ const list=world?.banners||[]
+ if(!list.length)return
+ if(!lastBannerId){lastBannerId=list[list.length-1].id;return}
+ for(const b of list){
+  if(b.id>lastBannerId){lastBannerId=b.id;bannerQueue.push(b)}
+ }
+ if(bannerQueue.length>4)bannerQueue=bannerQueue.slice(-4)
+ playNextBanner()
+}
 function stopPanel(){
  let foundRt=null,foundSt=null
  for(const rt of w.routes||[])for(const st of rt.stops||[])if(st.id===id){foundRt=rt;foundSt=st;break}
@@ -778,6 +804,7 @@ async function refresh(force=false){
   const hotN=(w.videos||[]).filter(v=>v.isHot).length
   $('hud-strip').innerHTML=`<button data-page="people" title="查看全城居民">👥 ${aliveN}人</button><button data-page="city" title="查看市政财政与民生">💰 ¥${treas}</button><button data-page="videos" title="查看拾光短视频">🔥 ${hotN}爆款</button>`
  }
+ checkBanners(w)
   $('ai').innerHTML='<i class="dot"></i>'+(w.ai.enabled?(w.speed>5?'加速 · 本地':w.ai.error?'AI 暂停':w.ai.busy?'AI 思考中':'Flash · ¥'+w.ai.fee.toFixed(3)):'本地模拟')
   $('player').innerHTML=btn(icon(w.speed?'pause':'play',18),'speed',w.speed?0:prevSpeed)+[1,2,5,10,20].map(n=>btn(n+'×','speed',n,w.speed===n?'active':'')).join('')+(w.speed>20?btn(w.speed+'×','speed',w.speed,'active'):'')
   $('player').firstChild.title=w.speed?'暂停':'继续'

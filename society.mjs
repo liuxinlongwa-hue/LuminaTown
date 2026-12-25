@@ -18,7 +18,7 @@ const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
 export function societySystem(w, log, hooks = {}) {
   const P = w.people;
   const S = w.shops;
-  const { go, relation, sendToPrison } = hooks;
+  const { go, relation, sendToPrison, pushBanner } = hooks;
 
   w.society ??= {
     nightMarketLegal: false,
@@ -176,6 +176,7 @@ export function societySystem(w, log, hooks = {}) {
         w.society.lotteryWinners.unshift({ name: winner.name, prize: net, t: w.t });
         mem(winner, '暴富', `买拾光福利彩票中了特等奖！税后净得 ¥${net}，人生彻底翻盘！`);
         log('经济', `🎰 一夜暴富！${winner.name} 喜中拾光福利彩票头奖 ¥${prize}（缴税 ¥${tax}，税后净入 ¥${net}），全城轰动！`, winner, null, 11);
+        pushBanner?.('gold', `🎰 拾光彩票头奖诞生 · ${winner.name} 一夜暴富！`, `中奖 ¥${prize}（缴税 ¥${tax} 入国库，税后净得 ¥${net}）`);
         if (!w.network?.outage) {
           publishVideo(w, {
             authorId: winner.id, authorName: winner.name, authorJob: winner.job, city: '拾光城',
@@ -255,6 +256,7 @@ export function societySystem(w, log, hooks = {}) {
         w.policies ??= [];
         w.policies.unshift({ id: 'night-market', title: '夜市合法化试点令', desc: '正式开放广场与拾光河畔夜间地摊与街头演艺，免收摊位费助力底层增收！', t: w.t });
         log('政务', `🏮 民意落地！回应全城短视频热议，市政府正式颁布《夜市合法化试点令》，广场与河畔地摊合法经营、烟火气暴涨！`, null, null, 53);
+        pushBanner?.('gov', `🏮 市政府重磅发布 · 《夜市合法化试点令》`, `广场与拾光河畔地摊正式合法化，免摊位费助力全民增收！`);
       }
     } else {
       log('民生', `🎸 街头谋生：${v.name} 在广场「${kind}」吸引路人打赏消费，实赚 ¥${earn}${w.society.nightMarketLegal ? '（合法夜市免罚）' : ''}！`, v, null, 11);
@@ -533,6 +535,45 @@ export function societySystem(w, log, hooks = {}) {
     }
   }
 
+  // =========================================================================
+  // 闭环 9：👁️ 「上帝异象探索者」（楚门的世界：敏锐居民研究上帝行为与世界真相！）
+  // =========================================================================
+  function godAnomalyInvestigators() {
+    if (w.t % 140 !== 55) return;
+    const recentAnom = (w.anomalies || []).filter(a => w.t - a.t <= 1440);
+    const hasWeird = recentAnom.length > 0 || P.some(p => !p.dead && p.odd);
+    if (!hasWeird) return;
+    const thinkers = P.filter(p => !p.dead && !p.prison && p.age >= 16 && !p.duty && !p.emergency && (p.odd || p.trait === '敏锐' || p.trait === '细腻' || /教师|医生|学生|监察/.test(p.job || '')));
+    if (!thinkers.length) return;
+    const obs = pick(thinkers);
+    obs.awakening = clamp((obs.awakening || 0) + 18 + rand(15));
+    const anom = recentAnom[0]?.desc || '城里接连出现违背常理的怪事';
+    if (obs.awakening < 45) {
+      mem(obs, '异象', `注意到「${anom}」，越想越不对劲，开始暗中记录城里的反常规律`);
+      log('心声', `🔍 异象察觉：${obs.name} 对「${anom}」起疑，开始在笔记本上记录反常线索。`, obs, null, obs.inside ?? obs.at);
+    } else if (obs.awakening < 80) {
+      mem(obs, '异象', `整理了多起反常记录（「${anom}」），怀疑拾光城头顶是不是有一股神秘力量在干预`);
+      log('奇闻', `👁️ 神秘研究：${obs.name} 深入研究「${anom}」，私下怀疑拾光城背后是否藏着一双看不见的手（“上帝”）！`, obs, null, 44);
+      if (!w.network?.outage && chance(0.65)) {
+        publishVideo(w, {
+          authorId: obs.id, authorName: obs.name, authorJob: obs.job, city: '拾光城',
+          title: `细思极恐！${anom.slice(0, 12)}，头顶上真的有“上帝”吗？`,
+          caption: `我连续观察记录了拾光城最近几起完全违背自然规律的怪事，有没有同样察觉到的朋友一起研究真相？`,
+          tag: '世界真相', intent: 'curiosity', placeId: 44,
+        }, log);
+      }
+    } else {
+      // 觉醒度突破 80：召集同好成立「拾光异象研究小组」并触发全城紫色大飘屏！
+      obs.awakening = 65; // 保持高觉醒持续探索但不刷屏
+      const partner = pick(thinkers.filter(x => x.id !== obs.id)) || null;
+      if (partner) partner.awakening = clamp((partner.awakening || 0) + 25);
+      const teamTxt = partner ? `${obs.name} 与 ${partner.name}` : obs.name;
+      mem(obs, '异象', `与同好深入推演「${anom}」，几乎确信我们活在一座被“上帝”注视的模拟之城里！`);
+      log('奇闻', `👁️ 觉醒时刻！${teamTxt} 在图书馆比对多起异象线索（「${anom}」），大胆提出假说：「我们头顶上真的有一位上帝在注视着拾光城！」引发全城热议！`, obs, partner, 44);
+      pushBanner?.('mystery', `👁️ 拾光未解之谜 · ${teamTxt} 提出“上帝存在假说”！`, `因「${anom}」引发全城哲学大辩论，有人信服、有人笑称魔怔`);
+    }
+  }
+
   function tick() {
     prisonGuardRounds();
     lotteryAndGambling();
@@ -542,6 +583,7 @@ export function societySystem(w, log, hooks = {}) {
     laborDisputes();
     scammerLoop();
     housingAndRoommates();
+    godAnomalyInvestigators();
   }
 
   return { tick };

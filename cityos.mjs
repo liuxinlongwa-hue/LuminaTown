@@ -292,6 +292,9 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
           w.network.bottleneckHits = 0;
           w.network.congested = false;
           log('政务', `📡 宽带基建升级：因全城上网与短视频流量遇瓶颈，市政府拨款 ¥${nextCost} 将全城宽带升级 +20M（${oldBw}M → ${w.network.bandwidth}M），国库余额 ¥${S[53].cash}！`, null, null, 53);
+          w.banners ??= []; w.bannerSeq = (w.bannerSeq || 0) + 1;
+          w.banners.push({ id: w.bannerSeq, theme: 'gov', title: `📡 市政府宽带基建升级 · ${oldBw}M → ${w.network.bandwidth}M (+20M)`, detail: `财政拨款 ¥${nextCost} 扩容全城通信网络，彻底缓解刷片卡顿！`, t });
+          if (w.banners.length > 12) w.banners.shift();
         }
       } else {
         w.network.bottleneckHits = Math.max(0, (w.network.bottleneckHits || 0) - 1);

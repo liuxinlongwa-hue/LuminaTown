@@ -328,12 +328,67 @@ export function engine(w,save,ask=()=>{},live=false){
    appearance(np,P);educate(np);ensureEmotions(np);P.push(np);reflect(np,P,w.t,log)
   }
  }
+ const pushBanner=(theme,title,detail)=>{
+  w.banners??=[]
+  w.bannerSeq=(w.bannerSeq||0)+1
+  w.banners.push({id:w.bannerSeq,theme,title,detail,t:w.t})
+  if(w.banners.length>12)w.banners.shift()
+ }
  const sentenceToPrison=(offender,crime,hours,fine=0)=>{
   const prisonInst=(w.institutions||[]).find(x=>x.kind==='prison')
   const courtInst=(w.institutions||[]).find(x=>x.kind==='court')
   const judge=courtInst?.staffIds?.length?P[courtInst.staffIds[0]]:null
-  const paid=fine>0?Math.min(offender.cash,fine):0
-  if(paid>0){offender.cash-=paid;if(S[53])S[53].cash+=paid}
+  // 1) 入狱没收名下全部超额现金（仅留 ¥100 生活费），全部充公入国库！
+  let confiscatedCash=0
+  if((offender.cash||0)>100){
+   confiscatedCash=Math.round(offender.cash-100)
+   offender.cash=100
+   if(S[53])S[53].cash+=confiscatedCash
+  }
+  // 2) 名下所有房产由拾光法院依法拍卖，所得款项全部充公！
+  const ownedHouses=Object.entries(w.owners||{}).filter(([,oid])=>oid===offender.id).map(([hid])=>Number(hid))
+  let auctionHouseIncome=0,soldHouseNames=[]
+  for(const hid of ownedHouses){
+   const hName=B[hid]?.name||`房产#${hid}`
+   const buyer=P.find(x=>x.id!==offender.id&&!x.dead&&!x.prison&&x.age>=20&&(x.cash||0)>=220)
+   if(buyer){
+    const bid=200+rand(60)
+    buyer.cash-=bid
+    if(S[53])S[53].cash+=bid
+    w.owners[hid]=buyer.id
+    auctionHouseIncome+=bid
+    soldHouseNames.push(`${hName}(被${buyer.name}拍得¥${bid})`)
+   }else{
+    const baseVal=160
+    if(S[53])S[53].cash+=baseVal
+    delete w.owners[hid]
+    auctionHouseIncome+=baseVal
+    soldHouseNames.push(`${hName}(法院收储拍卖¥${baseVal})`)
+   }
+   if(offender.home===hid)offender.home=null
+  }
+  // 3) 名下所有商铺查封法拍，店铺资金充公！
+  let closedShops=0,shopCashConf=0
+  for(const l of w.plots||[]){
+   if(l&&l.owner===offender.id&&l.open&&!l.closed&&l.kind>=3){
+    l.closed=true;l.owner=null;closedShops++
+    if(S[l.id]&&S[l.id].cash>0){
+     const sc=Math.round(S[l.id].cash)
+     S[l.id].cash=0
+     if(S[53])S[53].cash+=sc
+     shopCashConf+=sc
+    }
+   }
+  }
+  const totalPublic=confiscatedCash+auctionHouseIncome+shopCashConf
+  // 4) 深刻写入个人永久记忆与 confiscation 档案，供在狱中与出狱后 AI 深度懊悔反思！
+  if(totalPublic>0||ownedHouses.length>0||closedShops>0){
+   const detailTxt=`因「${crime}」入狱，名下财产被法院依法没收充公（充公现金 ¥${confiscatedCash+shopCashConf}、拍卖房产 ${ownedHouses.length} 套、查封商铺 ${closedShops} 家，合计充公 ¥${totalPublic}），仅留 ¥100！为了这点事丢光了一切！`
+   offender.confiscation={cash:confiscatedCash+shopCashConf,houses:ownedHouses.length,shops:closedShops,total:totalPublic,crime,t:w.t,text:detailTxt}
+   offender.memory??=[]
+   offender.memory.push({t:w.t,kind:'财产没收',msg:detailTxt})
+   offender.key=detailTxt
+  }
   // 越狱逃犯抓捕归案：原剩余刑期直接翻倍（×2）！
   const wasEscaped=!!offender.prison?.escaped
   const extraDoubleMin=wasEscaped?Math.max(240,(offender.prison.remainWhenEscaped||360)*2):0
@@ -344,9 +399,13 @@ export function engine(w,save,ask=()=>{},live=false){
   if(prisonInst){offender.x=prisonInst.x;offender.y=prisonInst.y+12}
   offender.action=`🔒 在拾光监狱服刑（${offender.prison.crime}）`
   for(const wt of w.wanted||[])if(wt.id===offender.id&&wt.active)wt.active=false
-  log('法治',`⚖ 拾光人民法院${judge?'法官 '+judge.name+' ':''}公开宣判：${offender.name} 犯「${offender.prison.crime}」，判处拾光监狱服刑 ${totalHours} 小时${wasEscaped?'（越狱逃跑被抓，刑期依法翻倍！）':''}${paid?'，并处罚金 ¥'+paid+' 入国库':''}！`,offender,judge,53)
+  const assetMsg=totalPublic>0||ownedHouses.length||closedShops
+   ?` · 没收充公 ¥${totalPublic}（留 ¥100）${ownedHouses.length?` · 法拍房产 ${ownedHouses.length} 套`:''}${closedShops?` · 查封商铺 ${closedShops} 家`:''}`
+   :' · 名下无大额财产（保留现有余额）'
+  log('法治',`⚖ 拾光人民法院${judge?'法官 '+judge.name+' ':''}公开宣判：${offender.name} 犯「${offender.prison.crime}」，判处拾光监狱服刑 ${totalHours} 小时${wasEscaped?'（越狱逃跑刑期翻倍！）':''}${assetMsg}！${soldHouseNames.length?' 拍卖明细：'+soldHouseNames.join('、'):''}`,offender,judge,53)
+  pushBanner('law',`⚖ 法院宣判与财产充公 · ${offender.name} 入狱服刑 ${totalHours}h`,`罪名「${offender.prison.crime}」${assetMsg}`)
  }
- const soc=societySystem(w,log,{go,relation,sendToPrison:sentenceToPrison})
+ const soc=societySystem(w,log,{go,relation,sendToPrison:sentenceToPrison,pushBanner})
  for(const p of P)if(p.remoteCity)delete p.remoteCity
   function addRumor(kind,msg,subject,deltaTrust=0){
    const list=w.rumors??=[]
@@ -1764,6 +1823,7 @@ function leisure(p,m){
     w.policies.unshift({id:nextPol.id,title:nextPol.title,desc:nextPol.desc,since:t,active:true})
     if(w.policies.length>5)w.policies.length=5
     log('政务',`政务大厅正式颁布新政策《${nextPol.title}》：${nextPol.desc}`,null,null,53)
+    pushBanner('gov',`🏛️ 市政府重磅新政 · 《${nextPol.title}》`,nextPol.desc)
    }
   }
   // 5) 线上组队开黑打游戏（关联城市网络/停电）+ 结伴健身运动真闭环
@@ -2509,6 +2569,16 @@ function leisure(p,m){
    delete p.activity;delete p.order;delete p.forced;delete p.idea;delete p.meeting
    p.revision=(p.revision||0)+1
    if(op==='sleep'&&p.dream)enterDream(p)
+  }
+  if(p&&['oracle','dream','revive','money','weather','sick','heal'].includes(op)){
+   w.anomalies??=[]
+   w.anomalies.unshift({t:w.t,op,targetId:p?.id??null,desc:op==='weather'?'天空天气突然反常剧变':op==='revive'?`${p.name} 竟起死回生`:op==='money'?`${p.name} 兜里凭空出现巨额资金变动`:`城内出现难以解释的神秘异象(${op})`})
+   if(w.anomalies.length>15)w.anomalies.length=15
+  }
+  if(op==='weather'){
+   w.anomalies??=[]
+   w.anomalies.unshift({t:w.t,op:'weather',targetId:null,desc:'天空天气在毫无征兆下瞬间异变'})
+   if(w.anomalies.length>15)w.anomalies.length=15
   }
   for(const d of dialogues.slice())if(!valid(d))stopOne(d)
   if(p)save({t:w.t,kind:'干预',msg:'上帝干预了 '+p.name+' 的生活',a:p.id,place:p.inside??p.at})
