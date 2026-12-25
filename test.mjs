@@ -710,3 +710,44 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  }
  console.log('通过 · 公园防拥挤：到达分散到全园草坪并避开池塘')
 }
+{
+ const w=create(),events=[],sim=engine(w,e=>events.push(e))
+ const mother=w.people[14],father=w.people[15]
+ assert.equal(mother.partner,father.id)
+ const sib=w.people.find(x=>x.parents.includes(mother.id))
+ const countBefore=w.people.length
+ Object.assign(mother,{inside:mother.home,at:mother.home,path:null,food:95,health:100,energy:95,due:w.t})
+ mother.pregnancy={father:father.id,start:w.t,dueAt:w.t+9*1440,checked:false}
+ // 产检阶段
+ w.t=mother.pregnancy.start+4*1440+1
+ mother.inside=1;mother.at=1;mother.due=w.t
+ sim.step()
+ assert.equal(mother.pregnancy.checked,true,'孕中期应完成医院产检')
+ assert.ok(events.some(e=>e.kind==='健康'&&e.msg.includes('产检')))
+ // 医院分娩
+ w.t=mother.pregnancy.dueAt
+ mother.inside=1;mother.at=1;mother.due=w.t
+ sim.step()
+ assert.equal(w.people.length,countBefore+1,'到预产期应在医院生下孩子')
+ const baby=w.people.at(-1)
+ assert.equal(baby.birthPlace,1);assert.equal(baby.inside,1)
+ assert.ok(baby.name.startsWith(mother.name[0])||baby.name.startsWith(father.name[0]),'婴儿应随父或母姓: '+baby.name)
+ assert.equal(mother.pregnancy,undefined)
+ assert.ok(mother.postpartumUntil>w.t)
+ assert.ok(mother.rel[baby.id].like>=60&&father.rel[baby.id].like>=60)
+ if(sib)assert.ok(sib.rel[baby.id].like>=20,'兄姐应与新生儿建立亲属关系')
+ // 遗产继承
+ const house=father.home
+ w.owners[house]=father.id
+ father.cash=500
+ const beforeCash=mother.cash
+ const heirs=w.people.filter(x=>!x.dead&&x.parents?.includes(father.id))
+ const totalHeirs=1+heirs.length
+ const share=Math.floor(500/totalHeirs),rem=500-share*totalHeirs
+ sim.control({op:'kill',id:father.id})
+ assert.equal(father.cash,0,'逝者现金应全部继承')
+ assert.equal(mother.cash,beforeCash+share+rem,'伴侣应继承应得份额')
+ assert.equal(w.owners[house],mother.id,'房产应由伴侣继承')
+ assert.ok(events.some(e=>e.kind==='住房'&&e.msg.includes('继承')))
+ console.log('通过 · 真实生命循环：孕期产检、医院分娩、随父母姓、亲属网与房产存款遗产继承')
+}

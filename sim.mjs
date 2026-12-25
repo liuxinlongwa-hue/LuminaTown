@@ -38,6 +38,34 @@ export function eligible(p,q,people){
  let family=ancestors(p)
  return ![...ancestors(q)].some(id=>family.has(id))
 }
+const givenChars='安宁乐晨晴星阳月禾木然溪朵舟晚羽嘉泽语澄川书言夏雨清遥知书'
+function babyName(a,b,P){
+ const sur=(chance(.5)?a.name:b.name).slice(0,1)
+ for(let k=0;k<20;k++){
+  const n=sur+pick([...givenChars])+(chance(.35)?pick([...givenChars]):'')
+  if(!P.some(x=>x.name===n))return n
+ }
+ return sur+pick([...givenChars])+P.length
+}
+function linkFamily(c,mother,father,P,t){
+ for(const par of [mother,father])if(par){
+  Object.assign(relation(par,c),{like:60,trust:50,contact:t})
+  Object.assign(relation(c,par),{like:60,trust:50,contact:t})
+ }
+ const pids=new Set([mother?.id,father?.id].filter(x=>x!=null))
+ for(const sib of P){
+  if(sib===c||sib.dead)continue
+  if(sib.parents?.some(i=>pids.has(i))){
+   Object.assign(relation(sib,c),{like:Math.max(relation(sib,c).like,20),trust:Math.max(relation(sib,c).trust,15),contact:t})
+   Object.assign(relation(c,sib),{like:Math.max(relation(c,sib).like,20),trust:Math.max(relation(c,sib).trust,15),contact:t})
+  }
+ }
+ for(const par of [mother,father])for(const gpId of par?.parents||[]){
+  const gp=P[gpId];if(!gp||gp.dead)continue
+  Object.assign(relation(gp,c),{like:Math.max(relation(gp,c).like,30),trust:Math.max(relation(gp,c).trust,20),contact:t})
+  Object.assign(relation(c,gp),{like:Math.max(relation(c,gp).like,30),trust:Math.max(relation(c,gp).trust,20),contact:t})
+ }
+}
 function person(id,job,home,t,years){
  let trait=pick(traits),age=years??(job==='婴儿'?0:20+rand(36)),goal=age<6?'和家人一起玩':pick(goals)
  let name=names[id]||pick('林陈周李')+pick('乐星晴木安')+pick('宝月山天')+id
@@ -279,13 +307,63 @@ export function engine(w,save,ask=()=>{},live=false){
   if(d.waiting||w.t<d.next)return
   if(d.done||turn(d)===false)stopTalk()
  }
+ function inherit(p){
+  const partner=p.partner!=null&&P[p.partner]&&!P[p.partner].dead?P[p.partner]:null
+  const kids=P.filter(x=>!x.dead&&x.parents?.includes(p.id))
+  const pars=p.parents.map(i=>P[i]).filter(x=>x&&!x.dead)
+  const heirs=partner?[partner,...kids]:kids.length?kids:pars
+  if(!heirs.length)return
+  const primary=heirs.find(x=>x.age>=18)||heirs[0]
+  if(p.cash>0){
+   const total=p.cash,share=Math.floor(total/heirs.length),rem=total-share*heirs.length
+   heirs.forEach((h,i)=>{h.cash+=share+(i===0?rem:0)})
+   p.cash=0
+   log('家庭',p.name+' 留下的 '+total+' 元存款由 '+heirs.map(h=>h.name).join('、')+' 继承。',p,primary,p.at,heirs)
+  }
+  if(w.owners)for(const [hid,oid] of Object.entries(w.owners)){
+   if(oid===p.id){
+    const hNum=Number(hid)
+    w.owners[hid]=primary.id
+    if(primary.home==null)primary.home=hNum
+    log('住房',B[hNum].name+' 由 '+primary.name+' 继承。',p,primary,hNum)
+   }
+  }
+  for(let i=0;i<S.length;i++)if(S[i].boss===p.id){S[i].boss=primary.id}
+ }
+ function deliverBaby(mother){
+  const pr=mother.pregnancy
+  if(!pr||mother.dead)return false
+  const father=P[pr.father]
+  const h=mother.home??father?.home??12
+  const c=person(P.length,'婴儿',h,w.t,0)
+  c.name=babyName(mother,father||mother,P)
+  c.prompt=c.prompt.replace(/^你叫[^，]+/,'你叫'+c.name)
+  c.parents=father&&father!==mother?[mother.id,father.id]:[mother.id]
+  c.inside=1;c.at=1;c.x=B[1].x;c.y=B[1].y+26;c.action='在医院刚出生';c.birthPlace=1;c.due=w.t+120
+  appearance(c,P)
+  if(mother.look&&father?.look){
+   c.look.skin=chance(.5)?mother.look.skin:father.look.skin
+   c.look.hair=chance(.5)?mother.look.hair:father.look.hair
+  }
+  educate(c);P.push(c);reflect(c,P,w.t,log)
+  linkFamily(c,mother,father,P,w.t)
+  delete mother.pregnancy
+  mother.postpartumUntil=w.t+2*1440
+  mother.mood=clamp(mother.mood+20);mother.energy=Math.max(mother.energy,60)
+  mother.action='照看刚出生的'+c.name;mother.due=w.t+30
+  if(father&&!father.dead){father.mood=clamp(father.mood+20);father.since=w.t}
+  mother.since=w.t
+  log('家庭',mother.name+' 在镇医院顺利生下了'+(c.sex==='女'?'女儿':'儿子')+'「'+c.name+'」'+(father?'（父亲：'+father.name+'）':'')+'。',mother,father,1,[c])
+  return c
+ }
  function die(p,cause='去世'){
-  delete p.activity;delete p.order;delete p.forced;delete p.plan;delete p.idea;delete p.reply;delete p.date;delete p.oracleBeat;p.hold=0;p.dead=true;p.died=w.t;p.cause=cause;p.health=0;p.action='已离世 · '+cause;p.path=null;p.until=0
+  delete p.activity;delete p.order;delete p.forced;delete p.plan;delete p.idea;delete p.reply;delete p.date;delete p.oracleBeat;delete p.pregnancy;p.hold=0;p.dead=true;p.died=w.t;p.cause=cause;p.health=0;p.action='已离世 · '+cause;p.path=null;p.until=0
   delete p.deathAt;delete p.dream;delete p.dreamRecall
   delete p.emergency;delete p.mourning;road.funeral(p)
   schedule.cancel(p)
+  inherit(p)
   log('生死',p.name+' '+cause+'。',p,P[p.partner])
-  for(let x of P)if(x.rel[p.id])x.mood=clamp(x.mood-25)
+  for(let x of P)if(x.rel[p.id])x.mood=clamp(x.mood-(x.id===p.partner?45:p.parents?.includes(x.id)||x.parents?.includes(p.id)?38:22))
  }
  function phenomenon(msg,target){
   log('异常',msg)
@@ -762,12 +840,32 @@ function leisure(p,m){
    if(foods.some(x=>buy(p,x)))return
    if(p.paid===day||p.site===11||p.age<18||(p.site===42?m<1020||m>=1320:m<540||m>=1020))return beg(p)
   }
+  if(p.pregnancy){
+   const pr=p.pregnancy,father=P[pr.father]
+   if(t>=pr.dueAt){
+    if(p.inside!==1&&t<pr.dueAt+360){
+     if(father&&!father.dead&&!father.path&&father.inside!==1&&!father.emergency)go(father,1,t,'陪'+p.name+'待产 · ')
+     return go(p,1,t,'去医院待产 · ')
+    }
+    deliverBaby(p);return
+   }
+   if(!pr.checked&&t>=pr.start+4*1440){
+    if(p.inside!==1)return go(p,1,t,'去医院产检 · ')
+    pr.checked=true;p.action='在医院做产检';p.mood=clamp(p.mood+6);p.due=t+25
+    log('健康',p.name+' 在镇医院完成了产检，宝宝状态平稳。',p,father,1)
+    return
+   }
+  }
   if(p.partner!=null){
    let q=P[p.partner]
    if(!q.dead&&p.id<q.id&&m>1120)intimate(p,q)
-   if(p.home!=null&&!q.dead&&p.inside===h&&q.inside===h&&t-p.since>4320&&p.id<q.id&&P.length<120&&p.cash+q.cash>250&&p.age<50&&q.age<50&&chance(.05)){
-    let c=person(P.length,'婴儿',h,t);c.parents=[p.id,q.id];appearance(c,P);educate(c);P.push(c);reflect(c,P,t,log);p.since=q.since=t
-    log('家庭',p.name+' 与 '+q.name+' 迎来了孩子 '+c.name,p,q)
+   if(p.home!=null&&!q.dead&&p.inside===h&&q.inside===h&&t-p.since>4320&&p.id<q.id&&P.length<120&&p.cash+q.cash>250&&p.age>=20&&p.age<46&&q.age>=20&&q.age<46&&!p.pregnancy&&!q.pregnancy&&!(p.postpartumUntil>t)&&!(q.postpartumUntil>t)&&chance(.05)){
+    const mother=p.sex==='女'?p:q.sex==='女'?q:p,father=mother===p?q:p
+    mother.pregnancy={father:father.id,start:t,dueAt:t+9*1440,checked:false}
+    mother.mood=clamp(mother.mood+12);father.mood=clamp(father.mood+12)
+    relation(mother,father).trust=clamp(relation(mother,father).trust+3)
+    relation(father,mother).trust=clamp(relation(father,mother).trust+3)
+    log('家庭',mother.name+' 发现自己怀孕了，和 '+father.name+' 期待新生命的到来。',mother,father,h)
    }
   }
   let child=P.find(c=>!c.dead&&c.parents.includes(p.id)&&c.age<6&&c.care!==day)
@@ -1027,5 +1125,5 @@ function leisure(p,m){
   if(dialogue&&!valid(dialogue))stopTalk()
   if(p)save({t:w.t,kind:'干预',msg:'上帝干预了 '+p.name+' 的生活',a:p.id,place:p.inside??p.at})
  }
- return {step,control,log,think,say,meet,city,road,voice,stopTalk,valid,get dialogue(){return dialogue}}
+  return {step,control,log,think,say,meet,city,road,voice,stopTalk,valid,deliverBaby,get dialogue(){return dialogue}}
 }

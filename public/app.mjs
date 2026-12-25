@@ -179,6 +179,7 @@ function replay(p){
 function person(p){
  let a=`<div class="resident">${face(p,58)}<div><b>${p.name}</b> · ${p.age} 岁 · ${p.sex}<small id="occupation">${p.trait} · ${p.job} · ¥${p.cash}</small><small id="doing">${esc(p.action)}</small></div></div>`
  if(p.look)a+='<small>'+outfit(p,w.t,w.weather).wear+' · '+(p.age<3?'婴幼儿':p.age<6?'幼儿':p.age<13?'儿童':p.age<18?'少年':p.age<36?'青年':p.age<60?'中年':'老年')+'</small>'
+ if(p.pregnancy)a+='<div class="box">孕期中 · '+(p.pregnancy.checked?'已完成产检':'待去医院产检')+' · 预产期 '+stamp(p.pregnancy.dueAt)+'</div>'
  if(p.angling){
   const sp=p.angling.species||{}
   const got=Object.keys(sp).filter(k=>sp[k]>0)
@@ -192,7 +193,7 @@ function person(p){
   a+='<h3>长久记得的事</h3>'+((p.memories||[]).slice().reverse().map(e=>`<div class="box"><small>${stamp(e.t)} · ${esc(e.kind)}</small><br>${esc(e.msg)}</div>`).join('')||empty)+'<h3>完整经历</h3>'
  }
  if(tab==='控制')return a+controls(p)
- if(tab==='关系')return a+friends(p)+(p.age>=18?'<div class="row">'+btn('私密记录','private')+'</div>':'')+'<h3>家人</h3>'+w.people.filter(q=>p.partner===q.id||p.parents.includes(q.id)||q.parents.includes(p.id)).map(q=>row(q,p.partner===q.id?'伴侣':p.parents.includes(q.id)?'父母':'孩子')).join('')+'<h3>点选关系查看共同记录</h3>'+ (Object.entries(p.rel).map(([i,r])=>`<button class="resident" data-act="pair" data-v="${i}">${face(w.people[i])}<div>${w.people[i].name} · 交谈 ${r.talks} 次<small>${esc(outlook(p,w.people[i],w.t))}${r.avoidUntil>w.t?' · '+stamp(r.avoidUntil)+' 前不再邀约':''}</small><small>好感 ${r.like}　信任 ${r.trust}　爱慕 ${r.love}${r.intimacy?' · '+r.historyType+' '+r.intimacy+' 次':''}</small></div>›</button>`).join('')||empty)
+ if(tab==='关系')return a+friends(p)+(p.age>=18?'<div class="row">'+btn('私密记录','private')+'</div>':'')+'<h3>家人</h3>'+w.people.filter(q=>q!==p&&(p.partner===q.id||p.parents.includes(q.id)||q.parents.includes(p.id)||p.parents.length&&q.parents.some(i=>p.parents.includes(i)))).map(q=>row(q,p.partner===q.id?'伴侣':p.parents.includes(q.id)?'父母':q.parents.includes(p.id)?'孩子':'兄弟姐妹')).join('')+'<h3>点选关系查看共同记录</h3>'+ (Object.entries(p.rel).map(([i,r])=>`<button class="resident" data-act="pair" data-v="${i}">${face(w.people[i])}<div>${w.people[i].name} · 交谈 ${r.talks} 次<small>${esc(outlook(p,w.people[i],w.t))}${r.avoidUntil>w.t?' · '+stamp(r.avoidUntil)+' 前不再邀约':''}</small><small>好感 ${r.like}　信任 ${r.trust}　爱慕 ${r.love}${r.intimacy?' · '+r.historyType+' '+r.intimacy+' 次':''}</small></div>›</button>`).join('')||empty)
  if(tab==='记忆')return a+(filter==='私密'?'<h3>私密记录 · 仅上帝可查看</h3>':'')+(other!==''?'<h3>与'+w.people[other].name+'的共同记录</h3>':'')+archive()
  return a+`<div class="row">${(p.dead?btn('查看墓碑','tomb'):btn('跟随','follow'))+(p.inside!=null||p.home!=null?link('room',p.inside??p.home,p.inside!=null?'进入当前房间':'查看住所'):'')+btn('干预','filter','控制')}</div>
  <div class="stat">${['健康','心情','饱腹','体力','卫生'].map((s,i)=>{let v=p[['health','mood','food','energy','hygiene'][i]]??100;return '<b>'+s+'　'+v+'<meter value="'+v+'" max="100"></meter></b>'}).join('')}</div>
