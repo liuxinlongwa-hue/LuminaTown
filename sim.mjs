@@ -1159,7 +1159,19 @@ function leisure(p,m){
    }
    return
   }
-  if(p.action==='睡觉'){p.action='起床';ask(p,'醒来了，安排今天');p.bed=1260+rand(150);p.wake=360+rand(110)}
+  if(p.action==='睡觉'){
+   p.action='起床'
+   if(p.age>=18&&!(p.prison&&p.prison.until>t)&&(p.lastReviewAt==null||t-p.lastReviewAt>=1200)){
+    const prevCash=p.lastDayCash??p.cash
+    const delta=Math.round(p.cash-prevCash)
+    p.lastDayCash=p.cash
+    p.lastReviewAt=t
+    const deltaTxt=delta>=0?`净增 +¥${delta}`:`净亏 -¥${Math.abs(delta)}`
+    const planTxt=p.survivalPlan?`，原打算「${p.survivalPlan}」`:''
+    ask(p,`清晨醒来做生存复盘：昨日现金${deltaTxt}（当前余额 ¥${Math.round(p.cash)}，职业：${p.job}${planTxt}）。结合现状想想今天怎么活下去、怎么赚钱或改善生活，可用 strategy 更新一句个人计划，并按需调用 actionTool。`)
+   }else ask(p,'醒来了，安排今天')
+   p.bed=1260+rand(150);p.wake=360+rand(110)
+  }
   if(p.order){let a=p.order;delete p.order;if(buy(p,a))return}
   if(p.energy<12&&p.age>2&&p.food>=15){
    if(!here(p,h))return go(p,h,t)
@@ -1373,7 +1385,40 @@ function leisure(p,m){
    p.reaction={t,kind:'生死',text:'神谕预告的生命期限已到。'}
    die(p,'神谕期限已到，离世')
   }
-  city.tick();os.tick();transit.tick();we.tick();videos.tick();life.tick();road.tick();talkStep()
+ function survivalCrisisCheck(){
+  if(w.t%15!==0||w.speed>5)return
+  let best=null,bestScore=0,bestTask=''
+  const closedCount=(w.plots||[]).filter(l=>l&&l.open&&l.closed).length
+  for(const p of P){
+   if(!p||p.dead||p.age<18||p.emergency||p.duty||p.chat||p.chatWith!=null||p.action==='睡觉'||p.action==='午睡')continue
+   if(p.prison&&p.prison.until>w.t)continue
+   if(p.lastCrisisThink&&w.t-p.lastCrisisThink<360)continue
+   let score=0,prompt=''
+   const ownedShop=(w.shops||[]).find(s=>s&&s.boss===p.id)
+   if(p.cash<8&&((p.reliefCount||0)>=3||p.food<36)){
+    score=100+(36-Math.min(36,p.food))
+    prompt=`【生存绝境】你现在只剩 ¥${Math.round(p.cash)}、饱腹度 ${Math.round(p.food)}，政府救急补贴已领 ${p.reliefCount||0}/3 次！必须立刻想办法活下去：你可以调用 actionTool（part_time 打零工、find_job 求职、bank_loan 贷款、或极度绝望时 dark_act 铤而走险），也可发短视频求助，并写下 strategy。`
+   }else if(p.ill&&p.inside!==1&&p.cash>=8){
+    score=84
+    prompt=`【健康警报】你正患「${p.ill}」且还没去医院，再硬撑可能加重或晕倒！请权衡身体和钱包（¥${Math.round(p.cash)}），决定是否立刻用 actionTool.see_doctor 去医院看病或回家休养。`
+   }else if((p.job==='自由职业'||p.job==='无业'||p.home==null)&&p.cash<55){
+    score=68
+    prompt=`【立足困境】你目前${p.home==null?'没有固定住所':'租/住处不稳定'}且职业为「${p.job}」（余额 ¥${Math.round(p.cash)}），认真盘算如何在拾光城扎根活下去：打零工(part_time)、求职进店(find_job)、租房(rent_home)或发短视频找机会？请给出 thought、strategy 并按需调用 actionTool。`
+   }else if(ownedShop&&ownedShop.cash<25){
+    score=60
+    prompt=`【经营告急】你经营的店铺资金只剩 ¥${Math.round(ownedShop.cash)}，面临亏空倒闭风险！盘算如何自救：银行贷款周转(bank_loan)、发短视频引流/投流(postVideo)还是兼职贴补(part_time)？`
+   }else if(p.cash>=180&&closedCount>0&&!ownedShop&&chance(0.18)){
+    score=52
+    prompt=`【创业机遇】你手头攒了 ¥${Math.round(p.cash)}，城里正好有 ${closedCount} 家低价法拍空铺！结合你的性格，决定是继续稳健攒钱，还是调用 actionTool.open_shop 抄底开一家自己的店创业？`
+   }
+   if(score>bestScore){bestScore=score;best=p;bestTask=prompt}
+  }
+  if(best&&bestTask){
+   best.lastCrisisThink=w.t
+   ask(best,bestTask)
+  }
+ }
+  city.tick();os.tick();transit.tick();we.tick();videos.tick();life.tick();road.tick();survivalCrisisCheck();talkStep()
   // 已彻底移除无意义的本地硬编码假闲聊：所有居民对话均由真实 DeepSeek AI 驱动，不被假台词干扰！
   if(t%1440===0)for(const p of P)reflect(p,P,t,log)
   schedule.tick()

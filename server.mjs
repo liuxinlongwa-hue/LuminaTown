@@ -56,6 +56,14 @@ const ai=brain(db,w,(p,o,target,task,d)=>{
 
   const inPrison=!!(p.prison&&p.prison.until>w.t)
   game.think(p,o.thought,'DeepSeek')
+  if(!inPrison&&typeof o.strategy==='string'&&o.strategy.trim()){
+   const st=o.strategy.trim().slice(0,26)
+   if(st!==p.survivalPlan){
+    p.survivalPlan=st
+    p.memory?.push({t:w.t,kind:'规划',msg:'定下新求生策略：'+st})
+    game.log('心声',`🧭 ${p.name} 思索后定下生存打算：「${st}」`,p,null,p.inside??p.at)
+   }
+  }
   if(!inPrison&&o.postVideo&&typeof o.postVideo==='object'&&typeof o.postVideo.title==='string'&&o.postVideo.title.trim()){
    const pv=o.postVideo
    const validIntents=['business','romance','comedy','curiosity','life','rescue','compete']
