@@ -1983,6 +1983,18 @@ export function map(canvas,get,select){
       }
      }
     }
+    // 监狱管教巡监 3D 可视化 + 广场活跃地摊小摊位 3D 渲染
+    if(w.society?.activeGuardVisit&&w.society.activeGuardVisit.until>w.t){
+     const gv=w.society.activeGuardVisit
+     const gWalk=Math.sin(sec*1.4)*22
+     actor(pen,{age:34,sex:'男',mood:65,wear:'制服',job:'民警',look:{top:'#1f3f6b',pants:'#182a42',shoes:'#222',hair:'#241d19',skin:'#e9bc99',style:1,accessory:6,shape:2}},gv.x+gWalk,gv.y+12,gWalk>0?0:Math.PI,'work',sec,w.weather)
+    }
+    for(const st of w.society?.stalls||[]){
+     if(st.until<=w.t)continue
+     pen.box(st.x,st.y,3.2,13,7,6.4,'#a66d3f')
+     pen.rod(st.x,st.y,6.4,st.x,st.y,15.5,0.5,'#5e432c')
+     pen.ball(st.x,st.y,15.8,7.5,7.5,2.2,st.kind.includes('卖艺')?'#e68a4c':'#d95748')
+    }
     for(const b of B){
      if(!visible(b))continue
      const isCommercial=/娱乐|影院|游乐|夜市|KTV|商业街|商城|大厦|公司|科技|电子|信息|中心|售楼|车行|4S/.test(b.name||'')
@@ -2369,7 +2381,8 @@ export function map(canvas,get,select){
    for(const inst of w.institutions||[]){
     const icol=inst.kind==='fire'?'#c9382ee6':inst.kind==='court'?'#8a4f2ce6':inst.kind==='prison'?'#4a4e54e6':inst.kind==='army'?'#3f593ae6':inst.kind==='clinic_sub'?'#2b7a78e6':'#244b7ae6'
     const cnt=inst.kind==='prison'?(w.people||[]).filter(p=>!p.dead&&p.prison?.until>w.t).length:(inst.staffIds||[]).length
-    const suffix=inst.kind==='prison'?` · 在押${cnt}人`:(cnt?` · ${cnt}人`:'')
+    const guardTag=inst.kind==='prison'&&w.society?.activeGuardVisit?.until>w.t?' · 👮管教巡监中':''
+    const suffix=inst.kind==='prison'?` · 在押${cnt}人${guardTag}`:(cnt?` · ${cnt}人`:'')
     card(inst,-(depth?54:38)*scale,inst.name+suffix,'',icol)
    }
    for(const inc of w.incidents||[]){

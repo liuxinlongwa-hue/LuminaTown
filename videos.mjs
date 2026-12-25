@@ -334,7 +334,8 @@ function buildComment(p, v, w) {
       pool.push(`看着挺红火的，等发了工资一定去捧场！`, `祝生意兴隆，拾光城越来越热闹了！`);
     }
   } else if (v.intent === 'romance') {
-    if (p.age >= 18 && p.partner == null && chance(0.68)) {
+    const auth = v.authorId != null ? w.people?.[v.authorId] : null;
+    if (p.age >= 18 && p.partner == null && (!auth || p.sex !== auth.sex) && chance(0.68)) {
       matchesIntent = true;
       pool.push(
         `你聊的这个感情观我太赞同了！我也是单身，方便互关私信聊聊吗？`,

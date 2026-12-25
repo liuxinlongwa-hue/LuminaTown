@@ -8,6 +8,7 @@ import {transitSystem,ensureTransit} from './transit.mjs'
 import {worldEngine,ensureWorldEngine} from './world_engine.mjs'
 import {videoSystem,ensureVideos,publishVideo} from './videos.mjs'
 import {lifeEvents,ensureLifeState,settleInheritance,executeAgentTool} from './life_events.mjs'
+import {societySystem} from './society.mjs'
 import {getIndustry,inferIndustryKey,scoreCustomerFit} from './industries.mjs'
 import {calendar,remember,working} from './agenda.mjs'
 import {educate} from './civic.mjs'
@@ -72,7 +73,7 @@ function habits(age){
   interests:Object.fromEntries(['运动','阅读','社交','自然','音乐','美食','经营'].map(k=>[k,rand(10)]))}
 }
 export function eligible(p,q,people){
- if(p===q||p.dead||q.dead||p.age<18||q.age<18)return false
+ if(p===q||p.dead||q.dead||p.age<18||q.age<18||p.sex===q.sex)return false
  const ancestors=x=>{
   let ids=new Set([x.id])
   for(let id of ids)for(let i of people[id]?.parents||[])ids.add(i)
@@ -296,6 +297,7 @@ export function engine(w,save,ask=()=>{},live=false){
  const videos=videoSystem(w,log,{go,city,schedule})
  ensureLifeState(w)
  const life=lifeEvents(w,log,{go,die,call120:road.call120,dispatch120:road.dispatch120})
+ const soc=societySystem(w,log,{go,relation,sendToPrison})
  // 初始化道德值与坏人倾向（确保 150 人里有天生偏执/贪婪的少数派，也有受挫黑化的可能）
  w.wanted??=[];w.coldCases??=[];w.listings??=[];w.insurancePool??=800
  if(!P.some(x=>x.moral!=null)){
@@ -1429,7 +1431,7 @@ function leisure(p,m){
    ask(best,bestTask)
   }
  }
-  city.tick();os.tick();transit.tick();we.tick();videos.tick();life.tick();road.tick();survivalCrisisCheck();talkStep()
+  city.tick();os.tick();transit.tick();we.tick();videos.tick();life.tick();soc.tick();road.tick();survivalCrisisCheck();talkStep()
   // 已彻底移除无意义的本地硬编码假闲聊：所有居民对话均由真实 DeepSeek AI 驱动，不被假台词干扰！
   if(t%1440===0)for(const p of P)reflect(p,P,t,log)
   schedule.tick()
