@@ -125,7 +125,8 @@ export function village(pen, B, night, season = 0) {
     const type = kind >= 3 ? factory : landmarks[id] ?? dynHome;
     if (!type) continue;
     const [style, wall, accent] = type;
-    const glass = night ? palette.lit : palette.glass;
+    // 静态窗户保持通透玻璃；夜间亮灯由 map.mjs 按“家里有人且未睡着 / 商铺营业中 / 医院警局值守”实时动态开关！
+    const glass = palette.glass;
     const window = (u, z, w, h, v = 24.16, rot = 0) => {
       if (rot === 0) {
         box(u, v, z, w + 2.2, 0.75, h + 2.2, palette.trim);
@@ -143,22 +144,25 @@ export function village(pen, B, night, season = 0) {
       }
     };
     const lushTree = (u, v, s = 1, side = 1, seed = id) => {
-      // 柔和接地树影 + 四季鲜明树冠（春樱粉嫩绿 / 夏苍翠 / 秋金黄枫红 / 冬覆雪松柏）
-      ball(u + 1.5, v - 1.5, 0.16, 10.5 * s, 9.2 * s, 0.08, palette.shadow);
+      // 低多边形几何切面树（饱满二十面体粉樱云团 / 高大水滴形抹茶树）
       box(u, v, 1.2 * s, 3.6 * s, 3.6 * s, 2.4 * s, '#5b4230');
-      rod([u, v, 0.4], [u + side * 0.6 * s, v, 11 * s], 1.35 * s, palette.wood);
-      rod([u + side * 0.3 * s, v, 7.5 * s], [u - 4.2 * s, v + 1.6 * s, 14.5 * s], 0.85 * s, palette.wood);
-      rod([u + side * 0.3 * s, v, 8.2 * s], [u + 4.4 * s, v - 1.8 * s, 15.2 * s], 0.85 * s, palette.wood);
+      rod([u, v, 0.4], [u + side * 0.5 * s, v, 13 * s], 1.5 * s, '#664733');
       const springCherry = season === 0 && (seed % 3 === 0);
       const autumnMaple = season === 2 && (seed % 3 === 0);
-      const c1 = springCherry ? '#e58ca8' : season === 2 ? (autumnMaple ? '#c95a44' : '#d6a042') : season === 3 ? '#6d877c' : '#58904e';
-      const c2 = springCherry ? '#f5b0c6' : season === 2 ? (autumnMaple ? '#e67652' : '#ebc058') : season === 3 ? '#98b0a7' : palette.leaf;
-      const c3 = springCherry ? '#ffd6e4' : season === 2 ? (autumnMaple ? '#f79c6a' : '#fae078') : season === 3 ? '#f0f6f8' : palette.tip;
-      ball(u, v, 15.5 * s, 7.4 * s, 6.8 * s, 7.2 * s, c1);
-      ball(u - 4.4 * s, v + 1.4 * s, 15.2 * s, 5.4 * s, 5.0 * s, 5.2 * s, c2);
-      ball(u + 4.4 * s, v - 1.6 * s, 16.0 * s, 5.2 * s, 4.8 * s, 5.0 * s, c2);
-      ball(u - 1.5 * s, v - 2.2 * s, 20.0 * s, 5.4 * s, 4.8 * s, 5.2 * s, c3);
-      ball(u + 1.6 * s, v + 1.8 * s, 20.8 * s, 4.2 * s, 3.8 * s, 4.2 * s, c3);
+      if (springCherry) {
+        rod([u, v, 8.2 * s], [u - 4.2 * s, v + 1.8 * s, 15.2 * s], 0.9 * s, '#664336');
+        rod([u, v, 8.8 * s], [u + 4.2 * s, v - 1.8 * s, 15.8 * s], 0.9 * s, '#664336');
+        ball(u, v, 18.8 * s, 9.8 * s, 9.6 * s, 8.8 * s, '#e87ca0');
+        ball(u - 5.2 * s, v + 2.4 * s, 17.5 * s, 7.0 * s, 6.8 * s, 6.4 * s, '#f59eb9');
+        ball(u + 5.0 * s, v - 2.2 * s, 18.2 * s, 6.6 * s, 6.4 * s, 6.0 * s, '#ffc2d6');
+        ball(u - 0.8 * s, v - 1.2 * s, 24.0 * s, 6.2 * s, 6.0 * s, 5.6 * s, '#ffc2d6');
+      } else {
+        const c1 = season === 2 ? (autumnMaple ? '#c95a44' : '#d6a042') : season === 3 ? '#6d877c' : '#5c9944';
+        const c2 = season === 2 ? (autumnMaple ? '#e67652' : '#ebc058') : season === 3 ? '#98b0a7' : '#78b556';
+        ball(u, v, 20.5 * s, 9.2 * s, 9.0 * s, 12.2 * s, c1);
+        ball(u - 3.6 * s, v + 2.0 * s, 17.2 * s, 6.4 * s, 6.2 * s, 7.6 * s, c2);
+        ball(u + 3.4 * s, v - 1.8 * s, 22.8 * s, 5.4 * s, 5.2 * s, 6.2 * s, c2);
+      }
     };
 
     box(0, 0, 0.06, 108, 62, 0.12, palette.grass);

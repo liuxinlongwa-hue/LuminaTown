@@ -1,7 +1,7 @@
 import {outings} from './activities.mjs'
 import {appearance,fabrics} from './public/resident.mjs'
 import {decree,response} from './divine.mjs'
-import {buildings as B,items,jobs,work,roles,weather,windDirs,diurnalTemp,walkRoute,sidewalk,walkX,walkY,outdoors,baseCount,townMap,crossing,near as canTalk,affordable,reserve,distant,friends,seasonOf,seasonWeather,isWeekend} from './public/world.mjs'
+import {buildings as B,items,jobs,work,roles,weather,windDirs,diurnalTemp,walkRoute,sidewalk,doorPoint,walkX,walkY,outdoors,baseCount,townMap,crossing,near as canTalk,affordable,reserve,distant,friends,seasonOf,seasonWeather,isWeekend} from './public/world.mjs'
 import {reflect,support,ensureEmotions,feel,decayEmotions,topEmotion} from './life.mjs'
 import {cityOS,ensureCityOS} from './cityos.mjs'
 import {transitSystem,ensureTransit} from './transit.mjs'
@@ -185,11 +185,16 @@ export function go(p,id,t,why='前往'){
  if(p.inside===id){p.due=t+2;return}
  delete p.chat;delete p.chatWith
  if(id!==47)delete p.date
- if(p.inside!=null){p.x=a.x;p.y=a.y+26}
+ const wasInside=p.inside!=null
+ if(wasInside){const [dx,dy]=doorPoint(a,30);p.x=dx;p.y=dy}
  p.inside=null
  if(p.plan?.id!==id){delete p.plan;delete p.reason}
  p.velocity=p.plan?.run?19+rand(6):p.plan?.action==='在公园慢走'?4+rand(3):Math.max(4,p.pace+rand(5)-2-(p.energy<30?2:0))
  p.path=walkRoute(p,b)
+ if(wasInside&&a&&!outdoors.includes(a.id)&&p.path?.length){
+  const [ex,ey]=doorPoint(a,42)
+  p.path.unshift([ex,ey])
+ }
  p.dest=id;p.action=why+b.name;p.due=t+2
 }
 export function upgrade(w,deathTime){
@@ -213,7 +218,8 @@ export function upgrade(w,deathTime){
  for(let p of w.people){
   if(old)Object.assign(p,habits(p.age))
   const b=B[p.at]
-  p.x=b.x+(p.inside==null?rand(41)-20:0);p.y=p.inside==null?b.road.y+walkY-2+rand(5):b.y+26
+  const [dx,dy]=doorPoint(b,28)
+ p.x=p.inside==null?b.x+rand(41)-20:dx;p.y=p.inside==null?b.road.y+walkY-2+rand(5):dy
   if(p.path){p.path=walkRoute(p,B[p.dest]);p.velocity=p.pace}
   if(p.dead&&p.died==null)p.died=deathTime(p.id)
  }

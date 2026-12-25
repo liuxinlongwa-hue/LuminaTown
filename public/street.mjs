@@ -22,44 +22,64 @@ function wheel(pen, x, y, a, lx, ly) {
 export function car(pen, x, y, angle, type, color, t, night = false) {
   const a = angle || 0, ti = (((color | 0) % CAR_COLORS.length) + CAR_COLORS.length) % CAR_COLORS.length;
   const kind = type === 'ambulance' || type === 'police' || type === 'fire' ? type : 'auto';
-  const base = kind === 'ambulance' ? '#fbfcfd' : kind === 'police' ? '#f4f7fb' : kind === 'fire' ? '#e34b42' : CAR_COLORS[ti];
-  const stripe = kind === 'ambulance' ? '#e0483e' : kind === 'police' ? '#2c5da1' : kind === 'fire' ? '#f7d859' : null;
-  // 车底柔和阴影
-  place(pen, x, y, 0.18, 31.2, 14.0, 0.12, '#4a524e', a);
-  for (const lx of [9.5, -9.5]) for (const ly of [6.1, -6.1]) wheel(pen, x, y, a, lx, ly);
-  place(pen, x, y, 4.7, 30, 12.8, 4.6, base, a);
-  place(pen, x, y, 2.3, 29, 12.4, 0.7, '#3b424a', a);
-  place(pen, x, y, 8.1, 15.2, 11.2, 2.5, base, a, -1.5, 0);
-  place(pen, x, y, 9.5, 13.4, 9.6, 0.65, base, a, -1.5, 0);
-  place(pen, x, y, 8.1, 0.5, 9.5, 1.9, '#b2ddf5', a, 5.9, 0);
-  place(pen, x, y, 8.1, 0.5, 9.5, 1.9, '#b2ddf5', a, -8.9, 0);
-  for (const sy of [5.62, -5.62]) for (const wx of [1.6, -4.8])
-    place(pen, x, y, 8.1, 4.6, 0.3, 1.8, '#b2ddf5', a, wx, sy);
-  for (const sy of [4.3, -4.3]) {
-    place(pen, x, y, 5.9, 0.6, 2.4, 1.3, night ? '#fff7c2' : '#ffe9a6', a, 14.8, sy);
-    place(pen, x, y, 5.9, 0.6, 2.4, 1.3, night ? '#ff3b30' : '#e8453c', a, -14.8, sy);
-    if (night) {
-      // 夜间柔和车头前照光束带
-      place(pen, x, y, 0.38, 18, 4.4, 0.12, '#f5e8a8', a, 24.5, sy * 1.05);
-    }
+  const base = kind === 'ambulance' ? '#f7f8fa' : kind === 'police' ? '#eef3f8' : kind === 'fire' ? '#dc453c' : CAR_COLORS[ti];
+  const stripe = kind === 'ambulance' ? '#df433a' : kind === 'police' ? '#2c5da1' : kind === 'fire' ? '#f5cf4c' : null;
+  const ballAt = (lx, ly, z, rx, ry, rz, c, mat = 'gloss') => {
+    const [px, py] = pt(x, y, a, lx, ly);
+    pen.ball(px, py, z, rx, ry, rz, c, mat);
+  };
+  // 四轮与亮银轮毂
+  for (const lx of [8.2, -8.2]) for (const ly of [6.0, -6.0]) wheel(pen, x, y, a, lx, ly);
+  // 圆润底盘与前后保险杠（告别尖锐方盒）
+  place(pen, x, y, 2.5, 25.5, 12.2, 1.0, '#363c44', a);
+  place(pen, x, y, 4.7, 22.5, 12.6, 4.2, base, a);
+  // 圆弧车头与圆润车尾（椭圆体倒角，侧面看呈 Q 萌微缩模型轮廓）
+  ballAt(11.2, 0, 4.7, 4.2, 6.2, 2.3, base, 'gloss');
+  ballAt(-11.2, 0, 4.7, 3.8, 6.2, 2.3, base, 'gloss');
+  // 金属镀铬小保险杠
+  place(pen, x, y, 3.3, 1.1, 10.6, 1.1, '#d6dce2', a, 14.4, 0);
+  place(pen, x, y, 3.3, 1.1, 10.6, 1.1, '#d6dce2', a, -14.0, 0);
+
+  if (kind === 'ambulance' || kind === 'fire') {
+    // 微缩圆顶厢式救护车 / 消防车
+    place(pen, x, y, 8.6, 18.5, 11.4, 4.6, base, a, -2.4, 0);
+    ballAt(-2.4, 0, 10.8, 9.6, 5.7, 1.2, base, 'gloss');
+    ballAt(7.2, 0, 7.6, 2.6, 5.4, 2.6, '#9cd2f0', 'glass'); // 圆弧前风挡
+    for (const sy of [5.75, -5.75]) place(pen, x, y, 8.6, 12.5, 0.3, 2.2, '#9cd2f0', a, -2.6, sy);
+  } else {
+    // 圆润流线型马卡龙小车座舱（椭圆弧顶 + 倾斜高反光玻璃）
+    ballAt(-1.2, 0, 7.6, 8.6, 5.7, 3.4, base, 'gloss');
+    place(pen, x, y, 7.9, 10.8, 10.6, 2.6, base, a, -1.2, 0);
+    ballAt(-1.2, 0, 9.4, 6.4, 5.1, 1.1, base, 'gloss');
+    // 圆润前/后挡风玻璃与侧窗（自动命中 glass 高反光 PBR 材质）
+    ballAt(4.9, 0, 7.8, 2.4, 4.9, 1.9, '#9cd2f0', 'glass');
+    ballAt(-7.2, 0, 7.8, 2.2, 4.9, 1.8, '#9cd2f0', 'glass');
+    for (const sy of [5.45, -5.45]) for (const wx of [1.4, -4.0])
+      place(pen, x, y, 7.9, 4.2, 0.35, 1.8, '#9cd2f0', a, wx, sy);
   }
-  place(pen, x, y, 4.7, 0.4, 5.2, 1.2, '#2e323a', a, 14.82, 0);
+
+  // 精致圆形前大灯与红尾灯（夜间扇形前照灯光锥已在 map.mjs 氛围光层以柔和渐变绘制）
+  for (const sy of [4.1, -4.1]) {
+    ballAt(14.5, sy, 5.1, 0.9, 1.25, 1.15, night ? '#fff7c2' : '#ffe9a6', night ? 'emissive' : 'gloss');
+    ballAt(-14.2, sy, 5.1, 0.85, 1.2, 1.05, night ? '#ff3b30' : '#e44b42', night ? 'emissive' : 'gloss');
+  }
   if (kind === 'auto' && ti === 2) {
-    // 黄色出租车顶部 TAXI 灯箱
-    place(pen, x, y, 10.1, 2.2, 4.8, 1.2, night ? '#ffe666' : '#f2c94c', a, -1.2, 0);
+    // 黄色出租车圆润 TAXI 顶灯
+    place(pen, x, y, 10.6, 2.2, 4.4, 1.2, night ? '#ffe666' : '#f2c94c', a, -1.2, 0);
   }
-  if (stripe) for (const sy of [6.44, -6.44]) place(pen, x, y, 5.3, 22, 0.28, 1.5, stripe, a, 0, sy);
+  if (stripe) for (const sy of [6.42, -6.42]) place(pen, x, y, 5.0, 20.5, 0.28, 1.5, stripe, a, 0, sy);
   if (kind !== 'auto') {
-    place(pen, x, y, 9.72, 2.1, 9, 0.36, '#2f333a', a, -1.4, 0);
+    const zTop = (kind === 'ambulance' || kind === 'fire') ? 11.7 : 10.3;
+    place(pen, x, y, zTop, 2.1, 8.6, 0.4, '#2f333a', a, -1.0, 0);
     const ph = sin((t || 0) * 14) > 0;
     const red = ph ? '#ff3830' : '#6b2420';
     const blue = ph ? '#1e2d6b' : '#388bff';
-    place(pen, x, y, 9.95, 2.5, 3.0, 0.65, red, a, -1.4, -2.65);
-    place(pen, x, y, 9.95, 2.5, 3.0, 0.65, kind === 'police' ? blue : (kind === 'ambulance' ? blue : red), a, -1.4, 2.65);
+    place(pen, x, y, zTop + 0.4, 2.4, 2.9, 0.7, red, a, -1.0, -2.5);
+    place(pen, x, y, zTop + 0.4, 2.4, 2.9, 0.7, kind === 'police' ? blue : (kind === 'ambulance' ? blue : red), a, -1.0, 2.5);
   }
   if (kind === 'ambulance') {
-    place(pen, x, y, 9.58, 2.8, 0.7, 0.18, '#d9413a', a, 2.7, 0);
-    place(pen, x, y, 9.58, 0.7, 2.4, 0.18, '#d9413a', a, 2.7, 0);
+    place(pen, x, y, 11.8, 3.0, 0.75, 0.22, '#df433a', a, -4.5, 0);
+    place(pen, x, y, 11.8, 0.75, 2.6, 0.22, '#df433a', a, -4.5, 0);
   }
 }
 export function pet(pen, x, y, angle, cat, t) {

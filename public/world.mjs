@@ -73,12 +73,25 @@ export function near(p,q,w){
  }
 // 行人沿路北侧、东侧通行，最后一步仍走到真实门口。车辆继续走中心线。
 export const walkX=25,walkY=-24
+// 按建筑实际朝向 b.yaw 计算正门入口点（village.mjs 门在局部 (0, +25)，再向外 4px 落在门前台阶上，绝不穿墙！）
+export function doorPoint(b,dist=29){
+ if(!b)return [0,0]
+ const y=b.yaw||0
+ return [Math.round(b.x-dist*Math.sin(y)),Math.round(b.y+dist*Math.cos(y))]
+}
 export function walkRoute(p,b){
  const start={x:p.x-walkX,y:p.y-walkY}
  return sidewalk(route(start,b),b)
 }
 export function sidewalk(path,b){
- return path.map(([x,y],i)=>i===path.length-1?[b.x,b.y+26]:[x+walkX,y+walkY])
+ const [dx,dy]=doorPoint(b,29)
+ const [ax,ay]=doorPoint(b,40)
+ const pts=path.map(([x,y],i)=>i===path.length-1?[dx,dy]:[x+walkX,y+walkY])
+ if(pts.length>=2){
+  // 在进入正门前插入门前小径对准点，避免斜向穿过建筑侧墙
+  pts.splice(pts.length-1,0,[ax,ay])
+ }
+ return pts
 }
 export function route(p,b){
  if(!b||!b.road)return []
@@ -87,7 +100,7 @@ export function route(p,b){
   let d=distance(n,p)
   if(d<best){best=d;start=n}
  }
- if(!start)return [[b.x,b.y+26]]
+ if(!start)return [doorPoint(b,29)]
  let key=start.x+','+start.y+':'+b.id
  if(paths.has(key))return paths.get(key).slice()
  let pending=new Set(nodes.values()),dist=new Map([[start,0]]),prev=new Map()
@@ -101,7 +114,7 @@ export function route(p,b){
    if(d<(dist.get(n)??Infinity)){dist.set(n,d);prev.set(n,a)}
   }
  }
- let path=[[b.x,b.y+26]]
+ let path=[doorPoint(b,29)]
  for(let n=b.road;n;n=prev.get(n))path.unshift([n.x,n.y])
  paths.set(key,path.slice())
  return path

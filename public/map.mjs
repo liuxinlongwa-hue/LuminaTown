@@ -374,14 +374,14 @@ function ground(plots,night,w=null){
  const GX=-3200,GY=-2200,GW=7800,GH=5600
  let canvas=document.createElement('canvas');canvas.width=3900;canvas.height=2800;c=canvas.getContext('2d')
  c.scale(0.5,0.5);c.translate(-GX,-GY)
- r(GX,GY,GW,GH,depth?'#92b56e':'#a1cd69')
+ r(GX,GY,GW,GH,depth?'#7c9f58':'#a1cd69')
  for(let i=0;i<18000;i++){
   let x=GX+random(GW),y=GY+random(GH)
-  r(x,y,4+random(10),4,i%2?'#84a960':'#a3c47d')
-  if(i%8===0){r(x,y,4,5,'#6f994f');r(x+5,y-3,4,6,'#7ea85a');r(x,y-3,5,5,i%3?'#fff2bd':'#f4a4ba')}
+  r(x,y,4+random(10),4,i%2?'#6f944d':'#8aad64')
+  if(i%8===0){r(x,y,4,5,'#5f8541');r(x+5,y-3,4,6,'#6d944b');r(x,y-3,5,5,i%3?'#f2e2a4':'#e695ae')}
  }
- for(let y=GY;y<GY+GH;y+=10){
-  // 拾光河 + 两侧红砖滨河步道与浅石堤岸（河水色满足 WebGL 动态反光波纹着色器阈值）
+ if(!depth)for(let y=GY;y<GY+GH;y+=10){
+  // 2D 模式下画河流与岸边；3D 模式下由 Three.js 6px 超密 3D 连续平滑水体与护坡全权渲染，杜绝 2D 锯齿透出！
   let x=740+Math.round(11*Math.sin(y/90)+5*Math.sin(y/32))
   r(x-64,y,130,10,'#dcd4c2')
   r(x-60,y,122,10,'#cf8d7e')
@@ -432,33 +432,32 @@ function ground(plots,night,w=null){
   }
  }
  const allRoads=[...roads,...extraConnectors]
- // 现代微缩城市道路 + 全部接驳支路：柔和浅石路缘 + 奶油石材人行道 + 柔暖石板灰沥青 + 清晰双黄线与白虚线
- c.lineJoin=c.lineCap='round'
- for(let [width,color] of [[78,'#b5ae9f'],[72,'#ddd6c5'],[46,'#f2eee4'],[42,depth?'#4d545e':'#606870']]){
-  for(let road of allRoads){
-   c.beginPath()
-   for(let n of road)c.lineTo(n.x,n.y)
-   c.strokeStyle=color;c.lineWidth=width;c.stroke()
+ // 3D 模式下道路与标线全部由纯 3D 矢量几何体渲染（零模糊贴图重影）；仅 2D 模式在底图 Canvas 上绘制道路
+ if(!depth){
+  c.lineJoin=c.lineCap='round'
+  for(let [width,color] of [[78,'#b5ae9f'],[72,'#ddd6c5'],[46,'#f2eee4'],[42,'#606870']]){
+   for(let road of allRoads){
+    c.beginPath()
+    for(let n of road)c.lineTo(n.x,n.y)
+    c.strokeStyle=color;c.lineWidth=width;c.stroke()
+   }
   }
- }
- // 双向中心黄线与白色虚线车道
- for(let road of allRoads)for(let [i,a] of road.entries()){
-  if(!i)continue
-  let b=road[i-1]
-  let len=Math.hypot(a.x-b.x,a.y-b.y)
-  if(len<24)continue
-  const ux=(a.x-b.x)/len,uy=(a.y-b.y)/len,nx=-uy,ny=ux
-  // 连续双黄中线
-  for(const off of [-2.2,2.2]){
-   c.strokeStyle='rgba(244,209,104,0.88)';c.lineWidth=1.5
-   c.beginPath();c.moveTo(b.x+ux*18+nx*off,b.y+uy*18+ny*off);c.lineTo(a.x-ux*18+nx*off,a.y-uy*18+ny*off);c.stroke()
+  for(let road of allRoads)for(let [i,a] of road.entries()){
+   if(!i)continue
+   let b=road[i-1]
+   let len=Math.hypot(a.x-b.x,a.y-b.y)
+   if(len<24)continue
+   const ux=(a.x-b.x)/len,uy=(a.y-b.y)/len,nx=-uy,ny=ux
+   for(const off of [-2.2,2.2]){
+    c.strokeStyle='rgba(244,209,104,0.88)';c.lineWidth=1.5
+    c.beginPath();c.moveTo(b.x+ux*18+nx*off,b.y+uy*18+ny*off);c.lineTo(a.x-ux*18+nx*off,a.y-uy*18+ny*off);c.stroke()
+   }
+   c.strokeStyle='rgba(252,250,245,0.72)';c.lineWidth=1.5;c.setLineDash([12,14])
+   for(const laneOff of [-12,12]){
+    c.beginPath();c.moveTo(b.x+ux*24+nx*laneOff,b.y+uy*24+ny*laneOff);c.lineTo(a.x-ux*24+nx*laneOff,a.y-uy*24+ny*laneOff);c.stroke()
+   }
+   c.setLineDash([])
   }
-  // 白色车道虚线
-  c.strokeStyle='rgba(252,250,245,0.72)';c.lineWidth=1.5;c.setLineDash([12,14])
-  for(const laneOff of [-12,12]){
-   c.beginPath();c.moveTo(b.x+ux*24+nx*laneOff,b.y+uy*24+ny*laneOff);c.lineTo(a.x-ux*24+nx*laneOff,a.y-uy*24+ny*laneOff);c.stroke()
-  }
-  c.setLineDash([])
  }
  // 2D 模式下保留木板桥贴图；3D 模式下改用真实立体双塔斜拉跨河大桥，避免桥下露出橙黄色假木板
  if(!depth)for(let y of [354,613].map(south)){
@@ -829,30 +828,41 @@ export function map(canvas,get,select){
    layout=signature+'|'+room
    if(changed)bg=ground(w.plots,night,w)
    if(depth)gpu.bake(bg,pen=>{
-    // 与拾光镇 100% 同源的高精沥青道路绘制器（护栏灰边 + 浅灰人行道 + 白边线 + 双黄中线 + 白色虚线车道）
-    const flatRoad=(x1,y1,x2,y2,rw=34)=>{
+    // 严格分层防 Z-fighting 的纯 3D 矢量道路系统（全部使用 decal 不投自阴影材质，标线精准退让路口绝不重叠！）
+    const drawQuad=(a1,b1,a2,b2,hw,z,col,nx,ny)=>{
+     const p1=[a1+nx*hw,b1+ny*hw,z],p2=[a1-nx*hw,b1-ny*hw,z],p3=[a2-nx*hw,b2-ny*hw,z],p4=[a2+nx*hw,b2+ny*hw,z]
+     pen.tri(p1,p2,p3,col,'decal');pen.tri(p1,p3,p4,col,'decal')
+    }
+    const flatRoad=(x1,y1,x2,y2,rw=42,trimA=44,trimB=44)=>{
      const dx=x2-x1,dy=y2-y1,len=Math.hypot(dx,dy);if(len<1)return
      const ux=dx/len,uy=dy/len,nx=-uy,ny=ux
-     const strip=(hw,z,col,a1=x1,b1=y1,a2=x2,b2=y2)=>{
-      const p1=[a1+nx*hw,b1+ny*hw,z],p2=[a1-nx*hw,b1-ny*hw,z],p3=[a2-nx*hw,b2-ny*hw,z],p4=[a2+nx*hw,b2+ny*hw,z]
-      pen.tri(p1,p2,p3,col);pen.tri(p1,p3,p4,col)
-     }
-     strip(rw/2+11,0.08,'#b5ae9f')
-     strip(rw/2+8,0.12,'#ddd6c5')
-     strip(rw/2+1.2,0.16,'#f2eee4')
-     strip(rw/2,0.20,'#4d545e')
-     // 双黄中心线
-     for(const off of [-1.5,1.5]){
-      const ox=nx*off,oy=ny*off
-      strip(0.65,0.26,'#f4d168',x1+ox,y1+oy,x2+ox,y2+oy)
-     }
-     // 白色车道虚线
-     if(rw>=26&&len>48){
-      for(const off of [-rw*0.26,rw*0.26]){
-       const ox=nx*off,oy=ny*off
-       for(let d=24;d<len-24;d+=34){
-        const d2=Math.min(len-20,d+14)
-        strip(0.55,0.25,'#fcfaf5',x1+ux*d+ox,y1+uy*d+oy,x1+ux*d2+ox,y1+uy*d2+oy)
+     const horiz=Math.abs(dx)>=Math.abs(dy)
+     // 严格分级 Z 高度：路缘石(0.05) < 人行道(0.09) < 沥青(0.14/0.148) < 白边线(0.24) < 双黄/虚线(0.27)
+     drawQuad(x1,y1,x2,y2,rw/2+15,0.05,'#aba392',nx,ny)
+     drawQuad(x1,y1,x2,y2,rw/2+12,0.09,'#d4cdbc',nx,ny)
+     drawQuad(x1,y1,x2,y2,rw/2,horiz?0.14:0.148,'#454c56',nx,ny)
+     if(len>trimA+trimB+8){
+      const sx=x1+ux*trimA,sy=y1+uy*trimA,ex=x2-ux*trimB,ey=y2-uy*trimB
+      const usable=len-trimA-trimB
+      // 道路两侧清晰白实边线（退让路口斑马线，绝不交叉）
+      for(const edge of [-(rw/2-1.2),rw/2-1.2]){
+       drawQuad(sx+nx*edge,sy+ny*edge,ex+nx*edge,ey+ny*edge,0.65,0.24,'#f0ede4',nx,ny)
+      }
+      // 精准对齐的双黄中心线（退让路口斑马线与停止线，零重叠）
+      for(const off of [-1.7,1.7]){
+       drawQuad(sx+nx*off,sy+ny*off,ex+nx*off,ey+ny*off,0.65,0.27,'#efc654',nx,ny)
+      }
+      // 居中对齐的白色虚线车道
+      if(rw>=26&&usable>24){
+       const step=28,dash=13
+       const count=Math.max(1,Math.floor((usable-10)/step))
+       const startOff=(usable-(count*step-step+dash))/2
+       for(const laneOff of [-rw*0.26,rw*0.26]){
+        const ox=nx*laneOff,oy=ny*laneOff
+        for(let k=0;k<count;k++){
+         const d1=startOff+k*step,d2=d1+dash
+         drawQuad(sx+ux*d1+ox,sy+uy*d1+oy,sx+ux*d2+ox,sy+uy*d2+oy,0.58,0.27,'#f4f1e8',nx,ny)
+        }
        }
       }
      }
@@ -909,15 +919,44 @@ export function map(canvas,get,select){
       pen.box(ix+44,iy+24,6,11,11,12,'#3c4a36')
      }
     }
-    // 唯一统一大城「拾光城」：外围为无缝广阔草地，超出核心贴图范围(-3150..4550, -2150..3350)的新修扩展道路自动以同款高精柏油路无缝渲染！
-    for(const rd of roads)for(let i=1;i<rd.length;i++){
-     const a=rd[i-1],b=rd[i]
-     const out=x=>x.x<-3120||x.x>4520||x.y<-2120||x.y>3320
-     if(out(a)||out(b)){
-      flatRoad(a.x,a.y,b.x,b.y,40)
-      const mx=(a.x+b.x)/2,my=(a.y+b.y)/2
-      pen.rod(mx+26,my+26,0.2,mx+26,my+26,26,0.65,'#3a444b')
-      pen.ball(mx+26,my+26,26.8,2.2,2.2,1.8,night?'#fff6cc':'#98a2a6')
+    // 唯一统一大城「拾光城」：全城主干道 + 机构/机场接驳支路全部以纯 3D 分层矢量渲染（节点度数判别真路口，精准对齐斑马线与双黄线！）
+    const deg=new Map()
+    const nKey=n=>Math.round(n.x)+','+Math.round(n.y)
+    for(const rd of roads)for(let i=0;i<rd.length;i++){
+     const k=nKey(rd[i])
+     const add=(i>0?1:0)+(i<rd.length-1?1:0)
+     deg.set(k,(deg.get(k)||0)+add)
+    }
+    // 先铺设所有圆滑路口底盘（严格分层：路缘石 0.055 < 人行道 0.095 < 沥青 0.155，全部使用 decal 不投自阴影）
+    const drawnNode=new Set()
+    for(const rd of roads)for(const n of rd){
+     const k=nKey(n);if(drawnNode.has(k))continue;drawnNode.add(k)
+     pen.ball(n.x,n.y,0.055,36,36,0.01,'#aba392','decal')
+     pen.ball(n.x,n.y,0.095,33,33,0.01,'#d4cdbc','decal')
+     pen.ball(n.x,n.y,0.155,21,21,0.01,'#454c56','decal')
+    }
+    for(const rd of roads){
+     for(let i=1;i<rd.length;i++){
+      const a=rd[i-1],b=rd[i]
+      const isJuncA=(deg.get(nKey(a))||0)>=3,isJuncB=(deg.get(nKey(b))||0)>=3
+      const trimA=isJuncA?44:22,trimB=isJuncB?44:22
+      flatRoad(a.x,a.y,b.x,b.y,42,trimA,trimB)
+      // 仅在真正三叉/十字路口绘制垂直对齐的唯一一套清晰斑马线 + 停止线（退让路口中心 33/40.5，绝不重叠！）
+      const dxR=b.x-a.x,dyR=b.y-a.y,lenR=Math.hypot(dxR,dyR)
+      const isBridgeSeg=Math.abs((a.x+b.x)/2-east(740))<125&&Math.abs(dyR)<12
+      if(lenR>104&&!isBridgeSeg){
+       const ux=dxR/lenR,uy=dyR/lenR,nx=-uy,ny=ux
+       if(isJuncA){
+        const cxZ=a.x+ux*33,cyZ=a.y+uy*33
+        for(let s=-15;s<=15;s+=5)drawQuad(cxZ-ux*4.5+nx*s,cyZ-uy*4.5+ny*s,cxZ+ux*4.5+nx*s,cyZ+uy*4.5+ny*s,1.3,0.28,'#f4f1e8',nx,ny)
+        drawQuad(a.x+ux*40.5+nx*1.8,a.y+uy*40.5+ny*1.8,a.x+ux*40.5+nx*19.2,a.y+uy*40.5+ny*19.2,0.85,0.28,'#f4f1e8',-ux,-uy)
+       }
+       if(isJuncB){
+        const cxZ=b.x-ux*33,cyZ=b.y-uy*33
+        for(let s=-15;s<=15;s+=5)drawQuad(cxZ-ux*4.5+nx*s,cyZ-uy*4.5+ny*s,cxZ+ux*4.5+nx*s,cyZ+uy*4.5+ny*s,1.3,0.28,'#f4f1e8',nx,ny)
+        drawQuad(b.x-ux*40.5-nx*1.8,b.y-uy*40.5-ny*1.8,b.x-ux*40.5-nx*19.2,b.y-uy*40.5-ny*19.2,0.85,0.28,'#f4f1e8',ux,uy)
+       }
+      }
      }
     }
     village(pen,B.filter(b=>b.id!==room&&(b.id<baseCount||w.plots[b.id-baseCount]?.open)),night,season)
@@ -935,63 +974,70 @@ export function map(canvas,get,select){
      pen.box(ax,ay,36.4,8.8,104,2.6,season===3?'#e8eef0':'#324a42')
      pen.box(ax+2.9,ay,30.5,0.6,58,5.2,'#fff3d4')
     }
-    // 拾光河两岸 3D 立体红砖护坡河堤 + 洁白金属栏杆 + 复古小路灯 + 粉樱/抹茶滨河景观树（自动避让两座跨河大桥）
+    // 拾光河两岸精致护栏立柱 + 复古小路灯 + 粉樱/抹茶景观树（连续护坡、砖红步道与平滑扶手已在 mesh.mjs 中用 3D 连续样条网格生成）
     const bridgeYs=[south(354),south(613)]
-    const riverX=y=>740+Math.round(11*Math.sin(y/90)+5*Math.sin(y/32))
+    const riverX=y=>740+11*Math.sin(y/90)+5*Math.sin(y/32)
     for(let ry=-320;ry<=1400;ry+=36){
      const nearBridge=bridgeYs.some(by=>Math.abs(ry-by)<46)
-     const nextNearBridge=bridgeYs.some(by=>Math.abs(ry+36-by)<46)
      if(nearBridge)continue
-     const rx=riverX(ry),rx2=riverX(ry+36)
+     const rx=riverX(ry)
      for(const side of [-1,1]){
-      // 立体石质护岸墙 + 抬升红砖步道（让水面呈现真实下沉立体感）
-      const bankX=rx+side*41.5,walkX=rx+side*51
-      pen.box(bankX,ry+18,1.1,4.5,38,2.2,'#ddd6c6')
-      pen.box(walkX,ry+18,0.85,16,38,1.7,'#cc8676')
-      const ux=rx+side*43,ux2=rx2+side*43
-      pen.box(ux,ry,3.8,1.6,1.6,5.2,'#f4f1e8')
-      if(!nextNearBridge&&ry+36<=1400){
-       pen.rod(ux,ry,5.8,ux2,ry+36,5.8,0.55,'#f0ece2')
-       pen.rod(ux,ry,3.6,ux2,ry+36,3.6,0.4,'#dfd9cc')
-      }
+      const ux=rx+side*40.9
+      pen.box(ux,ry,3.9,1.3,1.3,4.8,'#ebe6dc')
       // 滨河复古小路灯
       if((Math.abs(ry)%180)===0){
-       const lx=rx+side*58
-       pen.rod(lx,ry,1.5,lx,ry,18,0.65,'#404852')
-       pen.ball(lx,ry,18.8,2.0,2.0,2.0,night?'#ffe4a3':'#f4f1e8')
+       const lx=rx+side*56
+       pen.rod(lx,ry,1.8,lx,ry,18,0.62,'#3c434d')
+       pen.ball(lx,ry,18.8,1.9,1.9,1.9,night?'#ffe4a3':'#f0ece2')
       }
-      // 每隔一段在滨河步道外侧点缀柔和粉樱或抹茶小树
-      if((Math.abs(ry)%144)===0){
-       const tx=rx+side*70,ty=ry
-       const hitB=B.some(b=>b&&Math.hypot(b.x-tx,b.y-ty)<62)
+      // 每隔一段在滨河步道外侧点缀高大饱满的低多边形粉樱或抹茶树
+      if((Math.abs(ry)%108)===0){
+       const tx=rx+side*74,ty=ry
+       const hitB=B.some(b=>b&&Math.hypot(b.x-tx,b.y-ty)<64)
        if(!hitB){
-        const isSakura=season===0||((ry/144+side)%2===0)
-        pen.rod(tx,ty,0.2,tx,ty,11,1.25,'#7f5c44')
-        pen.ball(tx,ty,15.5,7.8,7.8,7.2,isSakura?'#ea97b1':'#69a358')
-        pen.ball(tx-3.2,ty+2.2,18.5,5.2,5.2,5.0,isSakura?'#f7b8cc':'#8bc26c')
-        pen.ball(tx+2.8,ty-1.8,19.8,4.4,4.4,4.2,isSakura?'#ffd6e3':'#a9d684')
+        const isSakura=season===0||((ry/108+side)%2===0)
+        if(isSakura){
+         pen.rod(tx,ty,0.2,tx,ty,13.5,1.5,'#664336')
+         pen.rod(tx,ty,8.5,tx-4.2,ty+2.0,15.5,0.9,'#664336')
+         pen.rod(tx,ty,9.2,tx+4.0,ty-1.8,16.0,0.9,'#664336')
+         pen.ball(tx,ty,19.0,10.2,10.2,9.2,'#e87ca0')
+         pen.ball(tx-5.5,ty+2.8,17.5,7.2,7.2,6.8,'#f59eb9')
+         pen.ball(tx+5.2,ty-2.5,18.2,6.8,6.8,6.4,'#ffc2d6')
+         pen.ball(tx-0.8,ty-1.5,24.2,6.4,6.4,5.8,'#ffc2d6')
+        }else{
+         pen.rod(tx,ty,0.2,tx,ty,12.5,1.55,'#664733')
+         pen.ball(tx,ty,20.5,9.4,9.4,12.2,'#5c9944')
+         pen.ball(tx+4.0,ty-2.5,16.8,6.4,6.4,7.8,'#78b556')
+        }
        }
       }
      }
     }
-    // 洁白现代斜拉跨河大桥（精准对齐 south(354) 与 south(613) 地面桥面，呈现微缩模型陶瓷白质感）
+    // 洁白现代斜拉跨河大桥：与主干道 100% 同源沥青(#454c56)/人行道(#d4cdbc)/双黄线/白边线无缝衔接，桥塔落在人行道外沿 ±34 绝不突兀！
     for(const by of bridgeYs){
-     const bx=east(740)
-     pen.box(bx,by,0.9,224,42,1.8,'#606873') // 柔暖灰桥面沥青
-     pen.box(bx,by-20,5.2,224,2.4,4.8,'#f3f0e8')
-     pen.box(bx,by+20,5.2,224,2.4,4.8,'#f3f0e8')
-     for(const px of [-82,82]){
-      pen.box(bx+px,by-19,31,7.4,5.4,62,'#f7f5f0')
-      pen.box(bx+px,by+19,31,7.4,5.4,62,'#f7f5f0')
-      pen.box(bx+px,by,59,7.6,42,4.2,'#eef1f4')
-      pen.box(bx+px,by,34,5.2,40,3.2,'#e5e9ed')
-      for(const dx of [-58,-38,-18,18,38,58]){
+     const bx=east(740),xL=bx-112,xR=bx+112
+     // 桥下混凝土结构板（压在水面之上、紧贴道路标高，与两岸路面零高度断层）
+     pen.box(bx,by,-1.0,210,68,2.2,'#c7c1b4')
+     // 与道路完全同材质的桥面人行道 + 沥青 + 连续双黄线 + 两侧白实边线
+     drawQuad(xL,by,xR,by,34,0.12,'#d4cdbc',0,1)
+     drawQuad(xL,by,xR,by,21,0.16,'#454c56',0,1)
+     for(const edge of [-19.8,19.8])drawQuad(xL,by+edge,xR,by+edge,0.65,0.25,'#f0ede4',0,1)
+     for(const off of [-1.7,1.7])drawQuad(xL,by+off,xR,by+off,0.65,0.28,'#efc654',0,1)
+     // 洁白桥侧防撞护栏（精准对齐道路外沿 ±34）
+     pen.box(bx,by-34,4.0,214,2.4,5.6,'#f3f0e8')
+     pen.box(bx,by+34,4.0,214,2.4,5.6,'#f3f0e8')
+     for(const px of [-74,74]){
+      pen.box(bx+px,by-33,31,7.4,5.4,62,'#f7f5f0')
+      pen.box(bx+px,by+33,31,7.4,5.4,62,'#f7f5f0')
+      pen.box(bx+px,by,59,7.6,70,4.2,'#eef1f4')
+      pen.box(bx+px,by,35,5.2,68,3.2,'#e5e9ed')
+      for(const dx of [-54,-34,-16,16,34,54]){
        const tx=bx+px+dx*0.95
-       pen.rod(bx+px,by-19,56,tx,by-19,5.5,0.48,'#e5ecf0')
-       pen.rod(bx+px,by+19,56,tx,by+19,5.5,0.48,'#e5ecf0')
+       pen.rod(bx+px,by-33,56,tx,by-33,5.5,0.48,'#e5ecf0')
+       pen.rod(bx+px,by+33,56,tx,by+33,5.5,0.48,'#e5ecf0')
       }
-      pen.box(bx+px,by-13,-4,17,13,12,'#a4abae')
-      pen.box(bx+px,by+13,-4,17,13,12,'#a4abae')
+      pen.box(bx+px,by-24,-5,17,13,12,'#a4abae')
+      pen.box(bx+px,by+24,-5,17,13,12,'#a4abae')
      }
     }
     // 美化外围大世界自然风貌：湖泊与麦田严格做动态避让（凡与任何道路、建筑、公共机构、规划片区重叠一律跳过，绝不断路/淹楼！）
@@ -1270,13 +1316,21 @@ export function map(canvas,get,select){
       if(Math.abs(gx-740)<62||nearRoad(gx,gy)||nearInfra(gx,gy)||B.some(b=>Math.abs(gx-b.x)<74&&gy>b.y-60&&gy<b.road.y+42))continue
       const sc=c?s*0.72:s
       if(tr(3)===0){
-       pen.rod(gx,gy,0.2,gx,gy,10*sc,1.35*sc,'#6b4c34')
-       for(let j=0;j<3;j++)pen.ball(gx,gy,(10+j*7.5)*sc,(10.5-j*2.1)*sc,(10.5-j*2.1)*sc,4.4*sc,pinePal[j])
+       pen.rod(gx,gy,0.2,gx,gy,12*sc,1.45*sc,'#664733')
+       pen.ball(gx,gy,20*sc,9.2*sc,9.2*sc,12.5*sc,pinePal[0])
+       pen.ball(gx+3.2*sc,gy-2.0*sc,16.5*sc,6.2*sc,6.2*sc,7.5*sc,pinePal[1])
+      }else if(season===0&&tr(3)===0){
+       // 饱满低多边形切面粉樱树
+       pen.rod(gx,gy,0.2,gx,gy,13*sc,1.45*sc,'#664336')
+       pen.rod(gx,gy,8.5*sc,gx-3.8*sc,gy+1.8*sc,15*sc,0.85*sc,'#664336')
+       pen.ball(gx,gy,18.5*sc,9.8*sc,9.8*sc,8.8*sc,'#e87ca0')
+       pen.ball(gx-5.0*sc,gy+2.5*sc,17.2*sc,6.8*sc,6.8*sc,6.4*sc,'#f59eb9')
+       pen.ball(gx+4.8*sc,gy-2.2*sc,18.0*sc,6.4*sc,6.4*sc,6.0*sc,'#ffc2d6')
       }else{
-       pen.rod(gx,gy,0.2,gx,gy,11*sc,1.25*sc,'#74533c')
-       pen.ball(gx,gy,15*sc,7.8*sc,7.4*sc,7.5*sc,leafPal[0])
-       pen.ball(gx-3.2*sc,gy+2.2*sc,19*sc,5.0*sc,4.6*sc,5.0*sc,leafPal[1])
-       pen.ball(gx+3.2*sc,gy-2.2*sc,20*sc,4.4*sc,4.0*sc,4.4*sc,tr(4)===0?leafPal[2]:leafPal[1])
+       // 饱满低多边形切面抹茶大树
+       pen.rod(gx,gy,0.2,gx,gy,12.5*sc,1.45*sc,'#664733')
+       pen.ball(gx,gy,20.5*sc,9.2*sc,9.2*sc,12.0*sc,'#5c9944')
+       pen.ball(gx-3.8*sc,gy+2.2*sc,17.5*sc,6.4*sc,6.4*sc,7.6*sc,'#78b556')
       }
       if(!c&&tr(2)===0)pen.ball(gx+7*sc,gy+5*sc,2.6*sc,4.5*sc,4.0*sc,2.8*sc,leafPal[0])
      }
@@ -1514,19 +1568,7 @@ export function map(canvas,get,select){
      const ph=(w.t+l.offset)%18
      const hyellow=ph===8,vyellow=ph===17
      const hleft=ph>=6&&ph<8,vleft=ph>=15&&ph<17
-     // 全向清晰 3D 斑马线、停车线与白色左转待转区方框
-     for(let i=-10;i<=10;i+=5){
-      pen.box(l.x+i,l.y-23,.18,2.6,8,.2,'#fff8e0')
-      pen.box(l.x+i,l.y+23,.18,2.6,8,.2,'#fff8e0')
-      pen.box(l.x-23,l.y+i,.18,8,2.6,.2,'#fff8e0')
-      pen.box(l.x+23,l.y+i,.18,8,2.6,.2,'#fff8e0')
-     }
-     pen.box(l.x-29,l.y,.2,1.2,28,.2,'#f7e29a')
-     pen.box(l.x+29,l.y,.2,1.2,28,.2,'#f7e29a')
-     pen.box(l.x,l.y-29,.2,28,1.2,.2,'#f7e29a')
-     pen.box(l.x,l.y+29,.2,28,1.2,.2,'#f7e29a')
-     // 左转待转区（路口中央虚线引导框）
-     for(const [bx,by] of [[-11,-5],[11,5],[-5,11],[5,-11]])pen.box(l.x+bx,l.y+by,.21,3.2,3.2,.18,'#eaf2f5')
+     // （斑马线与停止线已统一由高精度 3D 矢量路网沿真实道路方向绘制，此处仅渲染红绿灯柱与信号灯）
      // 横向（东西向）信号灯杆：三色（红/黄/绿）+ 独立左转箭头灯
      const hx=l.x-22,hy=l.y+21
      pen.box(hx,hy,11,1.6,1.6,22,'#324343');pen.box(hx,hy,24,5.8,4.8,15.5,'#1e2b2d')
@@ -1896,6 +1938,39 @@ export function map(canvas,get,select){
       pen.ball(sx+f*11,sy+Math.sin(sec+i)*2.5,sz+f*26,scale*(2.2+f*4.2),scale*(2.0+f*3.8),scale*(1.8+f*2.6),f>.6?'#dfe4e6':'#c5cdd1')
      }
     }
+    // 真实动态万家灯火：仅当室内有人且未睡着（或医院/警局24h值守）时才点亮暖黄灯窗，出门/入睡/停业自动熄灯！
+    if(env.lamp>0.12){
+     const awakeMap=new Set()
+     for(const p of w.people){
+      if(!p.dead&&p.inside!=null&&!['睡觉','午睡'].includes(p.action))awakeMap.add(p.inside)
+     }
+     for(const b of B){
+      if(!b||b.id===room||outdoors.includes(b.id)||b.kind===-1||!visible(b))continue
+      const lot=b.id>=baseCount?w.plots[b.id-baseCount]:null
+      if(lot&&(!lot.open||lot.closed))continue
+      const alwaysOn=b.id===1||b.id===9||b.id===53||b.id===54
+      if(!alwaysOn&&!awakeMap.has(b.id))continue
+      const isFlat=b.kind===2||/桂花/.test(`${b.district??''} ${b.name??''}`)
+      const isHome=(b.id>=12&&b.id<=41&&!isFlat)||b.kind===0||b.kind===1
+      const half=isHome?27:b.kind>=3?36:33
+      const floors=isFlat?3:1
+      const cyB=Math.cos(b.yaw||0),syB=Math.sin(b.yaw||0)
+      const putWin=(u,v,z,w0,d0,h0)=>{
+       const wx=b.x+u*cyB-v*syB,wy=b.y+u*syB+v*cyB
+       pen.box(wx,wy,z,w0,d0,h0,'#ffd88a',b.yaw||0,'emissive')
+      }
+      for(let fl=0;fl<floors;fl++){
+       const z=12+fl*17,ww=isHome?9.6:16.4
+       for(const u of [-half*0.61,half*0.61]){
+        putWin(u,24.65,z,ww,0.45,10.6)
+        putWin(u,-22.95,z,isHome?8.6:13.6,0.45,9.6)
+       }
+       putWin(-half-0.65,1,z,0.45,10.6,8.6)
+       putWin(half+0.65,1,z,0.45,10.6,8.6)
+       if(fl>0)putWin(0,24.65,z,9.6,0.45,10.6)
+      }
+     }
+    }
     for(const b of B){
      if(!visible(b))continue
      const isCommercial=/娱乐|影院|游乐|夜市|KTV|商业街|商城|大厦|公司|科技|电子|信息|中心|售楼|车行|4S/.test(b.name||'')
@@ -1984,6 +2059,44 @@ export function map(canvas,get,select){
     pg.addColorStop(0,`rgba(255,226,148,${(0.20*la).toFixed(3)})`)
     pg.addColorStop(1,'rgba(255,215,120,0)')
     c.fillStyle=pg;c.beginPath();c.ellipse(px,py,pr,pr*0.68,0,0,Math.PI*2);c.fill()
+   }
+   // 夜间车辆柔和扇形前照灯光锥 + 淡红尾灯光晕（彻底替代生硬黄色长方形）
+   if(povBlend<=.45){
+    const drawHeadlight=(vx,vy,yaw)=>{
+     const fx=vx+Math.cos(yaw)*14,fy=vy+Math.sin(yaw)*14
+     const tx=vx+Math.cos(yaw)*56,ty=vy+Math.sin(yaw)*56
+     const [sx,sy]=project({x:fx,y:fy}),[ex,ey]=project({x:tx,y:ty})
+     if(Math.max(sx,ex)<-80||Math.min(sx,ex)>W+80||Math.max(sy,ey)<-80||Math.min(sy,ey)>H+80)return
+     const dxL=ex-sx,dyL=ey-sy,lenL=Math.hypot(dxL,dyL)||1
+     const nxL=-dyL/lenL,nyL=dxL/lenL
+     const wNear=Math.max(4,6*scale),wFar=Math.max(14,22*scale)
+     const cg=c.createLinearGradient(sx,sy,ex,ey)
+     cg.addColorStop(0,`rgba(255,248,214,${(0.42*la).toFixed(3)})`)
+     cg.addColorStop(0.55,`rgba(255,236,178,${(0.16*la).toFixed(3)})`)
+     cg.addColorStop(1,'rgba(255,224,150,0)')
+     c.fillStyle=cg
+     c.beginPath()
+     c.moveTo(sx+nxL*wNear,sy+nyL*wNear)
+     c.lineTo(ex+nxL*wFar,ey+nyL*wFar)
+     c.lineTo(ex-nxL*wFar,ey-nyL*wFar)
+     c.lineTo(sx-nxL*wNear,sy-nyL*wNear)
+     c.closePath();c.fill()
+     const [rx,ry]=project({x:vx-Math.cos(yaw)*14,y:vy-Math.sin(yaw)*14})
+     const rr=Math.max(7,12*scale)
+     const rg=c.createRadialGradient(rx,ry,1,rx,ry,rr)
+     rg.addColorStop(0,`rgba(255,68,58,${(0.32*la).toFixed(3)})`)
+     rg.addColorStop(1,'rgba(255,48,48,0)')
+     c.fillStyle=rg;c.beginPath();c.arc(rx,ry,rr,0,Math.PI*2);c.fill()
+    }
+    for(let i=0;i<(w.cars?.length||0);i++){
+     const pt=vehicles.get('auto'+i);if(!pt)continue
+     const yaw=pt.yaw??(w.cars[i].vertical?Math.PI/2:0)
+     drawHeadlight(pt.x-Math.sin(yaw)*7.5,pt.y+Math.cos(yaw)*7.5,yaw)
+    }
+    for(const k of ['car','ambulance','ambulance2']){
+     const pt=vehicles.get(k);if(!pt||pt.yaw==null)continue
+     drawHeadlight(pt.x,pt.y,pt.yaw)
+    }
    }
    c.restore()
   }
