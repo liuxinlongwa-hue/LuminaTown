@@ -374,11 +374,26 @@ function ground(plots,night,w=null){
  const GX=-3200,GY=-2200,GW=7800,GH=5600
  let canvas=document.createElement('canvas');canvas.width=3900;canvas.height=2800;c=canvas.getContext('2d')
  c.scale(0.5,0.5);c.translate(-GX,-GY)
- r(GX,GY,GW,GH,depth?'#7c9f58':'#a1cd69')
+ r(GX,GY,GW,GH,depth?'#82b456':'#a1cd69')
  for(let i=0;i<18000;i++){
   let x=GX+random(GW),y=GY+random(GH)
-  r(x,y,4+random(10),4,i%2?'#6f944d':'#8aad64')
-  if(i%8===0){r(x,y,4,5,'#5f8541');r(x+5,y-3,4,6,'#6d944b');r(x,y-3,5,5,i%3?'#f2e2a4':'#e695ae')}
+  r(x,y,4+random(10),4,i%2?'#75a74b':'#91c064')
+  if(i%8===0){r(x,y,4,5,'#64963e');r(x+5,y-3,4,6,'#73a44a');r(x,y-3,5,5,i%3?'#f8e8a8':'#f29eb9')}
+ }
+ // 微缩黏土沙盘接触阴影（Contact AO）：给每栋建筑底座铺柔和冷灰绿暗影，彻底消除贴纸漂浮感！
+ if(depth){
+  c.save()
+  for(const b of B){
+   if(!b||b.id===7||b.id===10||b.id===11||b.id===43)continue
+   const rw=b.kind>=3?58:44,rh=b.kind>=3?42:32
+   const g=c.createRadialGradient(b.x+4,b.y+4,6,b.x+4,b.y+4,Math.max(rw,rh)*1.15)
+   g.addColorStop(0,'rgba(36,56,42,0.34)')
+   g.addColorStop(0.62,'rgba(36,56,42,0.16)')
+   g.addColorStop(1,'rgba(36,56,42,0)')
+   c.fillStyle=g
+   c.beginPath();c.ellipse(b.x+4,b.y+4,rw*1.1,rh*1.05,0,0,Math.PI*2);c.fill()
+  }
+  c.restore()
  }
  if(!depth)for(let y=GY;y<GY+GH;y+=10){
   // 2D 模式下画河流与岸边；3D 模式下由 Three.js 6px 超密 3D 连续平滑水体与护坡全权渲染，杜绝 2D 锯齿透出！
@@ -1481,7 +1496,7 @@ export function map(canvas,get,select){
    env.hail=lerp(env.hail,wx===8?1:0,Math.min(1,dtFrame/1400))
    env.fog=lerp(env.fog,wx===5?1:0,Math.min(1,dtFrame/1600))
    const sky=env.sky.slice()
-   gpu.draw({cx,cy,scale,width:W,height:H,angle,light:env.light,persp:povBlend,eyeZ:34,sky},pen=>{
+   gpu.draw({cx,cy,scale,width:W,height:H,angle,light:env.light,persp:povBlend,eyeZ:34,sky,weather:w.weather||0},pen=>{
     // 四城共用同一套实时火情火焰浓烟 + 3D 消防车/警车/救护车出警渲染器
     const drawIncidents3D=(list)=>{
      for(const inc of list||[]){

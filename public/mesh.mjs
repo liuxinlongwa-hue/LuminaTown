@@ -7,6 +7,7 @@ import { EffectComposer } from './vendor/three/addons/postprocessing/EffectCompo
 import { RenderPass } from './vendor/three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from './vendor/three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from './vendor/three/addons/postprocessing/OutputPass.js';
+import { createSkyIsland, buildIslandTopGeometry } from './sky_island.mjs';
 
 // 3D 拾光河动态反光水体着色器（浅滩青绿渐变 + 双层自然波纹 + 黄金时刻暖金镜面高光）
 const WATER_VS = `
@@ -268,11 +269,18 @@ export function renderer(canvas) {
   const orthoCam = new THREE.OrthographicCamera(-500, 500, 350, -350, 10, 9000);
   const perspCam = new THREE.PerspectiveCamera(58, 16 / 9, 4, 2400);
 
-  // 电影级后处理管线：RenderPass + 高阈值 UnrealBloomPass（只给霓虹/灯窗加柔光）+ OutputPass
+  // 融合方案（微缩黏土浮空岛 + 吉卜力暖阳云海）核心场景组件
+  const skyIsland = createSkyIsland(scene);
+
+  // 电影级后处理管线：全屏天空渐变背景 Pass + 主场景 RenderPass + 高阈值 UnrealBloomPass + OutputPass
   const composer = new EffectComposer(webglRenderer);
+  const skyPass = new RenderPass(skyIsland.skyScene, skyIsland.skyCam);
   const renderPass = new RenderPass(scene, orthoCam);
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(1280, 720), 0.26, 0.48, 0.94);
+  renderPass.clear = false;
+  renderPass.clearDepth = true;
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(1280, 720), 0.28, 0.50, 0.92);
   const outputPass = new OutputPass();
+  composer.addPass(skyPass);
   composer.addPass(renderPass);
   composer.addPass(bloomPass);
   composer.addPass(outputPass);
@@ -300,30 +308,20 @@ export function renderer(canvas) {
     }),
   };
 
-  // 地面底图 PBR 平面（接收全部 3D 软阴影）
+  // 圆角雕塑感浮空岛顶面（1:1 映射 4K 地面底图，彻底移除无限平铺外围平面，呈现真正漂浮在云海中的空中小岛！）
   const groundMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.96,
+    roughness: 0.94,
     metalness: 0.0,
-    envMapIntensity: 0.08,
+    envMapIntensity: 0.10,
     polygonOffset: true,
     polygonOffsetFactor: 2,
     polygonOffsetUnits: 2,
   });
-  const groundGeo = new THREE.PlaneGeometry(7800, 5600);
+  const groundGeo = buildIslandTopGeometry();
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
-  groundMesh.position.set(700, -600, 0);
   groundMesh.receiveShadow = true;
   scene.add(groundMesh);
-
-  // 外围无缝扩展草地基座（避免超出 7800×5600 贴图边界时出现黑边）
-  const outerGroundMat = new THREE.MeshStandardMaterial({
-    color: 0x7b9f56, roughness: 0.96, metalness: 0.0, envMapIntensity: 0.08,
-  });
-  const outerGround = new THREE.Mesh(new THREE.PlaneGeometry(24000, 18000), outerGroundMat);
-  outerGround.position.set(700, -600, -0.35);
-  outerGround.receiveShadow = true;
-  scene.add(outerGround);
 
   // 3D 拾光河动态反光水体 + 连续平滑弯曲护坡与砖红滨河步道
   const waterUniforms = { uTime: { value: 0 }, uLight: { value: 1.0 } };
@@ -571,24 +569,24 @@ export function renderer(canvas) {
       const dayFactor = Math.max(0, Math.min(1, (L - 0.54) / 0.42));
       const duskFactor = Math.sin(dayFactor * Math.PI);
 
-      // 真实昼夜动态光照：夜晚呈现清晰柔和的「电影蓝调月光夜景」（既看清全城建筑道路，又突出暖窗与路灯光晕！）
-      scene.environmentIntensity = 0.22 + dayFactor * 0.70;
-      webglRenderer.toneMappingExposure = 0.62 + dayFactor * 0.14;
-      sunLight.intensity = 0.36 + dayFactor * 0.94;
+      // 真实昼夜动态光照（融合方案：受光面暖金清透 + 阴影面柔和冷蓝紫，夜晚蓝调星夜衬托暖窗光晕）
+      scene.environmentIntensity = 0.24 + dayFactor * 0.72;
+      webglRenderer.toneMappingExposure = 0.65 + dayFactor * 0.15;
+      sunLight.intensity = 0.38 + dayFactor * 1.02;
       sunLight.color.setRGB(
-        0.52 + dayFactor * 0.48 + duskFactor * 0.10,
-        0.64 + dayFactor * 0.26 - duskFactor * 0.06,
-        0.92 - dayFactor * 0.16 - duskFactor * 0.22
+        0.52 + dayFactor * 0.48 + duskFactor * 0.12,
+        0.64 + dayFactor * 0.27 - duskFactor * 0.05,
+        0.94 - dayFactor * 0.18 - duskFactor * 0.22
       );
-      hemiLight.intensity = 0.18 + dayFactor * 0.18;
-      hemiLight.color.setRGB(0.24 + dayFactor * 0.36, 0.36 + dayFactor * 0.40, 0.58 + dayFactor * 0.34);
-      hemiLight.groundColor.setRGB(0.14 + dayFactor * 0.16, 0.19 + dayFactor * 0.21, 0.27 + dayFactor * 0.02);
-      rimLight.intensity = 0.08 + dayFactor * 0.06;
-      bloomPass.strength = 0.14 + (1 - dayFactor) * 0.34;
-      bloomPass.threshold = 0.76 + dayFactor * 0.18;
+      hemiLight.intensity = 0.20 + dayFactor * 0.20;
+      hemiLight.color.setRGB(0.24 + dayFactor * 0.36, 0.38 + dayFactor * 0.42, 0.62 + dayFactor * 0.34);
+      hemiLight.groundColor.setRGB(0.16 + dayFactor * 0.16, 0.20 + dayFactor * 0.22, 0.30 + dayFactor * 0.04);
+      rimLight.intensity = 0.10 + dayFactor * 0.08;
+      bloomPass.strength = 0.16 + (1 - dayFactor) * 0.34;
+      bloomPass.threshold = 0.76 + dayFactor * 0.16;
 
       // 太阳阴影视锥动态贴合镜头中心（支持拉远全景阴影不截断）
-      const sunRange = Math.max(460, Math.min(3600, Math.max(width, height) / Math.max(0.18, scale) * 0.75));
+      const sunRange = Math.max(460, Math.min(4400, Math.max(width, height) / Math.max(0.14, scale) * 0.78));
       sunLight.position.set(cx - sunRange * 0.95, -cy + sunRange * 0.92, sunRange * 1.18);
       sunLight.target.position.set(cx, -cy, 0);
       sunLight.target.updateMatrixWorld();
@@ -600,38 +598,38 @@ export function renderer(canvas) {
       sunLight.shadow.camera.bottom = -sunRange;
       sunLight.shadow.camera.updateProjectionMatrix();
 
-      // 水面动画与昼夜同步
-      waterUniforms.uTime.value = performance.now() * 0.001;
+      // 水面、悬崖飞瀑、天空穹顶、三层云海与悬浮碎石实时动画同步
+      const nowSec = performance.now() * 0.001;
+      waterUniforms.uTime.value = nowSec;
       waterUniforms.uLight.value = L;
+      skyIsland.update(nowSec, L, view.weather || 0);
 
+      scene.background = null;
       if (persp > 0.5) {
-        // 第一人称过肩街道透视模式（带柔和天空雾效融合远景，街道平视视角更自然沉浸）
+        // 第一人称过肩街道透视模式（柔和天空雾效融合远景）
         const skyCol = new THREE.Color(sky[0], sky[1], sky[2]);
-        scene.background = skyCol;
-        if (!scene.fog) scene.fog = new THREE.FogExp2(skyCol.getHex(), 0.00072);
+        if (!scene.fog) scene.fog = new THREE.FogExp2(skyCol.getHex(), 0.00058);
         else scene.fog.color.copy(skyCol);
         perspCam.fov = 56;
         perspCam.aspect = width / height;
         perspCam.near = 4;
-        perspCam.far = 2600;
+        perspCam.far = 3600;
         perspCam.updateProjectionMatrix();
         perspCam.position.set(cx + s * 48, -(cy + c * 48), eyeZ + 2);
         perspCam.up.set(0, 0, 1);
         perspCam.lookAt(cx - s * 220, -(cy - c * 220), Math.max(8, eyeZ - 14));
         renderPass.camera = perspCam;
       } else {
-        // 正交微缩沙盘模式（关闭雾效保持通透，动态拉远相机与裁剪面绝不裁切）
+        // 正交微缩沙盘模式（关闭雾效保持通透，动态拉远相机绝不裁切浮空岛崖底与云海）
         scene.fog = null;
-        const bgR = 0.07 + dayFactor * 0.36, bgG = 0.10 + dayFactor * 0.47, bgB = 0.17 + dayFactor * 0.13;
-        scene.background = new THREE.Color(bgR, bgG, bgB);
         const hw = width / (2 * scale), hh = height / (2 * scale);
-        const dist = Math.max(7500, Math.max(hw, hh) * 2.4);
+        const dist = Math.max(9500, Math.max(hw, hh) * 2.5);
         orthoCam.left = -hw;
         orthoCam.right = hw;
         orthoCam.top = hh;
         orthoCam.bottom = -hh;
         orthoCam.near = 10;
-        orthoCam.far = dist * 3.5;
+        orthoCam.far = dist * 4.0;
         orthoCam.updateProjectionMatrix();
         orthoCam.position.set(cx + 0.694 * s * dist, -(cy + 0.694 * c * dist), 0.72 * dist);
         orthoCam.up.set(-0.72 * s, 0.72 * c, 0.694);
