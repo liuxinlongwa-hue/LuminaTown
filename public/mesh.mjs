@@ -569,21 +569,21 @@ export function renderer(canvas) {
       const dayFactor = Math.max(0, Math.min(1, (L - 0.54) / 0.42));
       const duskFactor = Math.sin(dayFactor * Math.PI);
 
-      // 真实昼夜动态光照（融合方案：受光面暖金清透 + 阴影面柔和冷蓝紫，夜晚蓝调星夜衬托暖窗光晕）
-      scene.environmentIntensity = 0.24 + dayFactor * 0.72;
-      webglRenderer.toneMappingExposure = 0.65 + dayFactor * 0.15;
-      sunLight.intensity = 0.38 + dayFactor * 1.02;
+      // 真实昼夜动态光照（清新治愈色调：白天明亮清透暖金阳光 + 柔和晴空冷蓝阴影，绝不发黄发灰；夜晚蓝调星夜暖窗光晕）
+      scene.environmentIntensity = 0.28 + dayFactor * 0.78;
+      webglRenderer.toneMappingExposure = 0.68 + dayFactor * 0.24;
+      sunLight.intensity = 0.40 + dayFactor * 1.12;
       sunLight.color.setRGB(
-        0.52 + dayFactor * 0.48 + duskFactor * 0.12,
-        0.64 + dayFactor * 0.27 - duskFactor * 0.05,
-        0.94 - dayFactor * 0.18 - duskFactor * 0.22
+        0.54 + dayFactor * 0.46 + duskFactor * 0.12,
+        0.66 + dayFactor * 0.28 - duskFactor * 0.04,
+        0.96 - dayFactor * 0.14 - duskFactor * 0.22
       );
-      hemiLight.intensity = 0.20 + dayFactor * 0.20;
-      hemiLight.color.setRGB(0.24 + dayFactor * 0.36, 0.38 + dayFactor * 0.42, 0.62 + dayFactor * 0.34);
-      hemiLight.groundColor.setRGB(0.16 + dayFactor * 0.16, 0.20 + dayFactor * 0.22, 0.30 + dayFactor * 0.04);
-      rimLight.intensity = 0.10 + dayFactor * 0.08;
-      bloomPass.strength = 0.16 + (1 - dayFactor) * 0.34;
-      bloomPass.threshold = 0.76 + dayFactor * 0.16;
+      hemiLight.intensity = 0.22 + dayFactor * 0.28;
+      hemiLight.color.setRGB(0.28 + dayFactor * 0.40, 0.42 + dayFactor * 0.44, 0.68 + dayFactor * 0.30);
+      hemiLight.groundColor.setRGB(0.18 + dayFactor * 0.18, 0.24 + dayFactor * 0.26, 0.34 + dayFactor * 0.04);
+      rimLight.intensity = 0.12 + dayFactor * 0.10;
+      bloomPass.strength = 0.18 + (1 - dayFactor) * 0.34;
+      bloomPass.threshold = 0.78 + dayFactor * 0.16;
 
       // 太阳阴影视锥动态贴合镜头中心（支持拉远全景阴影不截断）
       const sunRange = Math.max(460, Math.min(4400, Math.max(width, height) / Math.max(0.14, scale) * 0.78));
@@ -620,10 +620,12 @@ export function renderer(canvas) {
         perspCam.lookAt(cx - s * 220, -(cy - c * 220), Math.max(8, eyeZ - 14));
         renderPass.camera = perspCam;
       } else {
-        // 正交微缩沙盘模式（关闭雾效保持通透，动态拉远相机绝不裁切浮空岛崖底与云海）
+        // 正交微缩沙盘模式（支持自由上下调节俯仰角 pitch，清晰展现浮空岛厚重立体石壁与云海！）
         scene.fog = null;
         const hw = width / (2 * scale), hh = height / (2 * scale);
         const dist = Math.max(9500, Math.max(hw, hh) * 2.5);
+        const sinE = Math.max(0.26, Math.min(0.92, view.pitch ?? 0.50));
+        const cosE = Math.sqrt(Math.max(0.05, 1 - sinE * sinE));
         orthoCam.left = -hw;
         orthoCam.right = hw;
         orthoCam.top = hh;
@@ -631,8 +633,8 @@ export function renderer(canvas) {
         orthoCam.near = 10;
         orthoCam.far = dist * 4.0;
         orthoCam.updateProjectionMatrix();
-        orthoCam.position.set(cx + 0.694 * s * dist, -(cy + 0.694 * c * dist), 0.72 * dist);
-        orthoCam.up.set(-0.72 * s, 0.72 * c, 0.694);
+        orthoCam.position.set(cx + cosE * s * dist, -(cy + cosE * c * dist), sinE * dist);
+        orthoCam.up.set(-sinE * s, sinE * c, cosE);
         orthoCam.lookAt(cx, -cy, 0);
         renderPass.camera = orthoCam;
       }

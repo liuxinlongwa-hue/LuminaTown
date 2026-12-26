@@ -25,14 +25,14 @@ function mulberry32(seed) {
   };
 }
 
-// 圆润超椭圆岛屿轮廓点（完整包住四角街区与外围建筑，并在南北河口处平滑收平，确保瀑布无缝衔接）
-function islandOutline(segs = 96, inset = 0, jitterAmp = 0, seed = 42) {
+// 粗犷自然浮空岛岸线轮廓点（带多频有机崖湾/岬角凹凸，告别生硬平滑直边，并在南北河口平滑收平衔接瀑布）
+function islandOutline(segs = 112, inset = 0, jitterAmp = 0, seed = 42) {
   const rand = mulberry32(seed);
   const pts = [];
   const rx = RX - inset;
   const ry = RY - inset;
-  // 超椭圆指数 n=7.5：四角更饱满，既保住圆润岛屿感又绝不裁切外围街区
-  const p = 2 / 7.5;
+  // 超椭圆指数 n=5.8：保留饱满四角安全余量，同时叠加大幅度自然岬角/海湾凹凸
+  const p = 2 / 5.8;
   for (let i = 0; i < segs; i++) {
     const a = (i / segs) * Math.PI * 2;
     const ca = Math.cos(a), sa = Math.sin(a);
@@ -40,13 +40,14 @@ function islandOutline(segs = 96, inset = 0, jitterAmp = 0, seed = 42) {
     const sy = Math.sign(sa) * Math.pow(Math.abs(sa), p);
     const rawX = CX + sx * rx;
     // 在南北河口（x ≈ 740）附近将边缘起伏平滑归零，让瀑布与河岸 100% 严丝合缝
-    const riverCalm = Math.min(1, Math.abs(rawX - 740) / 280);
-    const wave = jitterAmp * riverCalm * (
-      Math.sin(a * 7 + 0.6) * 0.45 +
-      Math.sin(a * 13 + 2.1) * 0.35 +
-      (rand() - 0.5) * 0.35
-    );
-    pts.push([CX + sx * (rx + wave), CY + sy * (ry + wave * 0.75), a]);
+    const riverCalm = Math.min(1, Math.abs(rawX - 740) / 290);
+    const organic =
+      Math.sin(a * 5 + 0.4) * 0.42 +
+      Math.sin(a * 9 + 1.9) * 0.30 +
+      Math.sin(a * 17 + 0.7) * 0.18 +
+      (rand() - 0.5) * 0.28;
+    const wave = jitterAmp * riverCalm * organic;
+    pts.push([CX + sx * (rx + wave), CY + sy * (ry + wave * 0.85), a]);
   }
   return pts;
 }
@@ -98,37 +99,37 @@ function buildStratumRing(ringTop, zTop, colTop, ringBot, zBot, colBot, flat = t
   return mesh;
 }
 
-// 构造雕塑感岛底倒锥封底（多环递进收尖，形成厚实有层次的浮空岩底）
+// 构造厚重雕塑感岛底石壁（阶梯状外凸岩壁 + 鲜嫩草檐 + 暖焦糖土层 + 多层雕凿棕岩锥底，斜视视角下立体石壁清晰震撼！）
 function buildIslandUnderside() {
   const group = new THREE.Group();
-  const segs = 72;
-  const r0 = islandOutline(segs, -18, 36, 101); // 略微外挑的圆润草坪盖缘
-  const r1 = islandOutline(segs, 10, 44, 102);  // 草皮下沿
-  const r2 = islandOutline(segs, 110, 88, 103); // 焦糖土层下沿
-  const r3 = islandOutline(segs, 540, 180, 104);// 上岩壁腰线
-  const r4 = islandOutline(segs, 1380, 220, 105);// 中岩壁收束
-  const r5 = islandOutline(segs, 2450, 160, 106);// 深岩锥底
+  const segs = 112;
+  const r0 = islandOutline(segs, -22, 165, 101);  // 粗犷自然草皮外挑檐
+  const r1 = islandOutline(segs, -40, 175, 102);  // 草皮圆润下翻外缘（略微外鼓，立体厚实！）
+  const r2 = islandOutline(segs, 55, 200, 103);   // 暖焦糖土层下沿
+  const r3 = islandOutline(segs, 220, 250, 104);  // 外凸粗犷上岩台
+  const r4 = islandOutline(segs, 860, 280, 105);  // 中层雕凿石壁
+  const r5 = islandOutline(segs, 1880, 220, 106); // 深岩倒锥
 
-  // 1) 鲜嫩圆润草皮外挑边（方案 B 核心标志）
-  group.add(buildStratumRing(r0, 1.5, '#7eb852', r1, -52, '#5c933b', false));
-  // 2) 暖焦糖土层过渡带
-  group.add(buildStratumRing(r1, -52, '#b97e4c', r2, -195, '#965d35', true));
-  // 3) 凿面低多边形棕岩悬崖（逐层向深处收拢并加深阴影色）
-  group.add(buildStratumRing(r2, -195, '#865b3e', r3, -520, '#6b4733', true));
-  group.add(buildStratumRing(r3, -520, '#694633', r4, -920, '#50362a', true));
-  group.add(buildStratumRing(r4, -920, '#4f352a', r5, -1320, '#3a2722', true));
+  // 1) 鲜嫩春日翠绿圆润草皮檐（与顶面草坪清新呼应）
+  group.add(buildStratumRing(r0, 4.0, '#78c760', r1, -78, '#4f9e42', false));
+  // 2) 暖焦糖陶土过渡层（明亮温暖，层次分明）
+  group.add(buildStratumRing(r1, -78, '#d48d53', r2, -265, '#ad6838', true));
+  // 3) 多层粗犷凿面棕岩悬崖（直坠云海深处）
+  group.add(buildStratumRing(r2, -265, '#9d6b47', r3, -640, '#7c5239', true));
+  group.add(buildStratumRing(r3, -640, '#7a5138', r4, -1120, '#5c3d2e', true));
+  group.add(buildStratumRing(r4, -1120, '#5a3c2d', r5, -1580, '#412b24', true));
 
   // 最底端岩尖封口
   const tipPos = [];
   const tipCol = [];
-  const cTip = new THREE.Color('#32211e');
-  const cEdge = new THREE.Color('#3e2a24');
+  const cTip = new THREE.Color('#35231e');
+  const cEdge = new THREE.Color('#442e26');
   for (let i = 0; i < segs; i++) {
     const j = (i + 1) % segs;
     tipPos.push(
-      r5[i][0], r5[i][1], -1320,
-      CX, CY, -1580,
-      r5[j][0], r5[j][1], -1320
+      r5[i][0], r5[i][1], -1580,
+      CX, CY, -1860,
+      r5[j][0], r5[j][1], -1580
     );
     tipCol.push(
       cEdge.r, cEdge.g, cEdge.b,
@@ -141,38 +142,40 @@ function buildIslandUnderside() {
   tipGeo.setAttribute('color', new THREE.Float32BufferAttribute(tipCol, 3));
   tipGeo.computeVertexNormals();
   const tipMesh = new THREE.Mesh(tipGeo, new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.94, metalness: 0.02, flatShading: true, envMapIntensity: 0.12,
+    vertexColors: true, roughness: 0.94, metalness: 0.02, flatShading: true, envMapIntensity: 0.14,
   }));
   group.add(tipMesh);
 
-  // 4) 沿悬崖四周点缀雕塑感外凸岩块与吉卜力垂坠青苔藤蔓
+  // 4) 沿悬崖四周密集点缀大型外凸雕凿岩柱、阶梯岩块与垂坠青苔藤蔓，彻底打破光滑边缘！
   const rand = mulberry32(2026);
-  const rockMatA = new THREE.MeshStandardMaterial({ color: 0x8b6043, roughness: 0.92, metalness: 0.02, flatShading: true, envMapIntensity: 0.16 });
-  const rockMatB = new THREE.MeshStandardMaterial({ color: 0x6f4b36, roughness: 0.94, metalness: 0.02, flatShading: true, envMapIntensity: 0.14 });
-  const vineMat  = new THREE.MeshStandardMaterial({ color: 0x5c9646, roughness: 0.85, metalness: 0.0, flatShading: true, envMapIntensity: 0.18 });
+  const rockMatA = new THREE.MeshStandardMaterial({ color: 0xa6734d, roughness: 0.90, metalness: 0.02, flatShading: true, envMapIntensity: 0.18 });
+  const rockMatB = new THREE.MeshStandardMaterial({ color: 0x82563c, roughness: 0.92, metalness: 0.02, flatShading: true, envMapIntensity: 0.16 });
+  const rockMatC = new THREE.MeshStandardMaterial({ color: 0x674432, roughness: 0.94, metalness: 0.02, flatShading: true, envMapIntensity: 0.14 });
+  const vineMat  = new THREE.MeshStandardMaterial({ color: 0x5ab34c, roughness: 0.84, metalness: 0.0, flatShading: true, envMapIntensity: 0.20 });
   const cliffGeo = new THREE.DodecahedronGeometry(1, 0);
 
-  for (let i = 0; i < 40; i++) {
-    const idx = Math.floor((i / 40) * segs);
-    const [rx, ry] = r2[idx];
+  for (let i = 0; i < 64; i++) {
+    const idx = Math.floor((i / 64) * segs);
+    const [rx, ry] = r1[idx];
     // 避开南/北瀑布口，避免岩块挡住瀑布
-    if (Math.abs(rx - 740) < 150) continue;
-    const m = new THREE.Mesh(cliffGeo, i % 2 ? rockMatA : rockMatB);
-    const sx = 85 + rand() * 115;
-    const sy = 75 + rand() * 95;
-    const sz = 110 + rand() * 170;
+    if (Math.abs(rx - 740) < 170) continue;
+    const mat = i % 3 === 0 ? rockMatA : i % 3 === 1 ? rockMatB : rockMatC;
+    const m = new THREE.Mesh(cliffGeo, mat);
+    const sx = 120 + rand() * 155;
+    const sy = 105 + rand() * 135;
+    const sz = 180 + rand() * 280;
     m.scale.set(sx, sy, sz);
-    m.position.set(rx + (rand() - 0.5) * 80, ry + (rand() - 0.5) * 80, -155 - rand() * 240);
-    m.rotation.set(rand() * 0.6, rand() * 0.6, rand() * Math.PI);
+    m.position.set(rx + (rand() - 0.5) * 90, ry + (rand() - 0.5) * 90, -210 - rand() * 340);
+    m.rotation.set(rand() * 0.5, rand() * 0.5, rand() * Math.PI);
     m.receiveShadow = true;
     group.add(m);
 
-    // 部分向阳崖壁垂落几缕青苔藤蔓（方案 A 吉卜力韵味）
+    // 部分向阳崖壁垂落几缕清新青苔藤蔓
     if (i % 3 === 0) {
-      const len = 140 + rand() * 220;
-      const vine = new THREE.Mesh(new THREE.CylinderGeometry(8, 3, len, 5), vineMat);
+      const len = 180 + rand() * 280;
+      const vine = new THREE.Mesh(new THREE.CylinderGeometry(10, 4, len, 5), vineMat);
       vine.rotation.x = Math.PI / 2;
-      vine.position.set(rx + (rand() - 0.5) * 40, ry + (rand() - 0.5) * 40, -35 - len / 2);
+      vine.position.set(rx + (rand() - 0.5) * 45, ry + (rand() - 0.5) * 45, -55 - len / 2);
       group.add(vine);
     }
   }
@@ -180,10 +183,10 @@ function buildIslandUnderside() {
   return group;
 }
 
-// 构造圆角剪裁后的岛屿顶面（直接复用地面 4K 贴图，UV 1:1 精准对应，边缘完美贴合草皮外挑缘！）
+// 构造自然起伏岸线剪裁后的岛屿顶面（直接复用地面 4K 贴图，UV 1:1 精准对应，与粗犷草皮檐严丝合缝！）
 export function buildIslandTopGeometry() {
-  const segs = 72;
-  const ring = islandOutline(segs, -16, 36, 101);
+  const segs = 112;
+  const ring = islandOutline(segs, -22, 165, 101);
   const pos = [];
   const uvs = [];
   const idx = [];
@@ -606,14 +609,14 @@ export function createSkyIsland(scene) {
 
   scene.add(islandGroup);
 
-  const _cDayTop = new THREE.Color('#4b9be0'), _cDayMid = new THREE.Color('#9cd1f2'), _cDayBot = new THREE.Color('#fae5cd');
-  const _cDuskTop = new THREE.Color('#4d5ea0'), _cDuskMid = new THREE.Color('#df8d7b'), _cDuskBot = new THREE.Color('#ffd3a1');
-  const _cNightTop = new THREE.Color('#0c1730'), _cNightMid = new THREE.Color('#182a4f'), _cNightBot = new THREE.Color('#273e69');
+  const _cDayTop = new THREE.Color('#3796e8'), _cDayMid = new THREE.Color('#8cd3fb'), _cDayBot = new THREE.Color('#ffeed8');
+  const _cDuskTop = new THREE.Color('#5362b0'), _cDuskMid = new THREE.Color('#ea9480'), _cDuskBot = new THREE.Color('#ffdcb0');
+  const _cNightTop = new THREE.Color('#0c1732'), _cNightMid = new THREE.Color('#192c54'), _cNightBot = new THREE.Color('#2a4270');
   const _cStormTop = new THREE.Color('#3b4a5e'), _cStormMid = new THREE.Color('#64768a'), _cStormBot = new THREE.Color('#8a9aaa');
 
-  const _cCloudDayTop = new THREE.Color('#fffaf0'), _cCloudDayBot = new THREE.Color('#b6c8e4'), _cCloudDayRim = new THREE.Color('#ffdba4');
-  const _cCloudDuskTop = new THREE.Color('#ffe0c2'), _cCloudDuskBot = new THREE.Color('#9e88b5'), _cCloudDuskRim = new THREE.Color('#ffaa70');
-  const _cCloudNightTop = new THREE.Color('#475c82'), _cCloudNightBot = new THREE.Color('#21304f'), _cCloudNightRim = new THREE.Color('#7a9ad0');
+  const _cCloudDayTop = new THREE.Color('#ffffff'), _cCloudDayBot = new THREE.Color('#c8daf2'), _cCloudDayRim = new THREE.Color('#ffe5b4');
+  const _cCloudDuskTop = new THREE.Color('#ffe6cc'), _cCloudDuskBot = new THREE.Color('#a890be'), _cCloudDuskRim = new THREE.Color('#ffb27a');
+  const _cCloudNightTop = new THREE.Color('#4a6088'), _cCloudNightBot = new THREE.Color('#223252'), _cCloudNightRim = new THREE.Color('#7fa0d6');
   const _cCloudStormTop = new THREE.Color('#73808f'), _cCloudStormBot = new THREE.Color('#3e4a59'), _cCloudStormRim = new THREE.Color('#99abbd');
 
   let lastSec = performance.now() * 0.001;

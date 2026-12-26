@@ -890,6 +890,7 @@ document.addEventListener('click',async e=>{
  if(op==='pov'){povId=id;town.enterPOV(id);renderPOV();return}
  if(op==='exitpov'){povId=null;town.exitPOV();renderPOV();return}
  if(op==='rotate')return town.rotate()
+ if(op==='pitch')return town.cyclePitch?.()
  if(op==='cinema'){town.cinema();return}
  if(op==='switchcity'){activeCity=v||'shiguang';town.setCity?.(activeCity);renderCityBar();if(['live','people','homes','cityroom','cityperson'].includes(page))render();toast(activeCity==='all'?'已拉远至四城无缝全景':'已飞往「'+(CITY_LIST.find(x=>x.id===activeCity)?.name||activeCity)+'」区域');return}
  if(op==='flycity'){const ct=w.cities?.find(c=>c.id===v);if(ct&&ct.x!=null){town.flyTo?.(ct.x,ct.y,1.15);toast('已飞往 '+ct.name)}return}

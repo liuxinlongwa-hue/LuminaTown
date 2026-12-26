@@ -1,6 +1,6 @@
 import {buildings as B,roads as R,walkY,projects,items,baseCount,route,townMap,houseId,reserve,distant,east,south} from './public/world.mjs'
 import {educate,civic} from './civic.mjs'
-import {boxHitsRoad,hitsWorldInfra,footprintOfBuilding} from './world_engine.mjs'
+import {boxHitsRoad,hitsWorldInfra,footprintOfBuilding,insideIsland} from './world_engine.mjs'
 import {getIndustry,inferIndustryKey,generateBrandName,pickScarceIndustry,scoreCustomerFit} from './industries.mjs'
 const rand=n=>Math.floor(Math.random()*n),pick=a=>a[rand(a.length)],chance=n=>Math.random()<n
 export function populate(w,fresh=false){
@@ -88,13 +88,14 @@ export function town(w,log,say,go,trade,relation){
   let spec=divine&&kind===-1?{title:"新路口",price:0}:projects[kind]
   if(!spec||p.dead||p.age<18||(kind>=3&&IS_PUBLIC_ROLE(p.job))||!divine&&(p.cash<spec.price||w.plots.some(l=>l.owner===p.id&&!l.open)))return false
   let options=[]
-  // 彻底放开拾光城红框内外无限自由修路与扩建范围（一直向外围广阔草地生长！）
-  const minX=-6200,maxX=7000,minY=-4400,maxY=4600
+  // 严格遵守浮空岛安全红线（绝不越界悬空）+ 40px 规整街区网格对齐 + 零重叠零穿透！
   for(let root of B){
+   if(!root?.road||!insideIsland(root.x,root.y,260))continue
    let x=root.x,y=root.road.y
    for(let [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]]){
-    let u=x+dx*(290+rand(90))+rand(25)-12,v=y+dy*(290+rand(90))+rand(37)-18
-    if(Math.abs(u-740)<180||(x-740)*(u-740)<0||u<minX||u>maxX||v<minY||v>maxY)continue
+    let u=Math.round((x+dx*(300+rand(60)))/40)*40
+    let v=Math.round((y+dy*(300+rand(60)))/40)*40
+    if(Math.abs(u-740)<190||(x-740)*(u-740)<0||!insideIsland(u,v,320))continue
     const candBox={x1:u-96,x2:u+96,y1:v-162,y2:v+52}
     // 使用真实旋转外接包络盒（±96px）与所有既有建筑（含扩大版墓园/森林）零重叠，道路净空 64px
     if(B.some(b=>{

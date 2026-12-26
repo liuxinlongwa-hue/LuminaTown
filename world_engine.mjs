@@ -128,19 +128,41 @@ export function hitsWorldInfra(box, w, pad = 24) {
   return false;
 }
 
-// 螺旋外扩搜索最近合法空地
+// 浮空岛安全建设红线（严格落在草坪地皮内部，距离悬崖边缘留足安全缓冲，绝不越界悬空）
+export function insideIsland(x, y, margin = 320) {
+  const rx = 3900 - margin;
+  const ry = 2800 - margin;
+  const dx = Math.abs(x - 700) / rx;
+  const dy = Math.abs(y - 600) / ry;
+  return Math.pow(dx, 5.5) + Math.pow(dy, 5.5) <= 1.0;
+}
+
+// 螺旋外扩搜索最近合法空地（严格在浮空岛安全范围内 + 零重合 + 零压路 + 40px 规整网格对齐）
 export function findClearSpot(idealX, idealY, makeBox, opts = {}) {
   const step = opts.step || 80;
-  const maxRadius = opts.maxRadius || 2800;
-  const candidates = [[idealX, idealY]];
+  const maxRadius = opts.maxRadius || 3400;
+  const margin = opts.islandMargin ?? 320;
+  // 若理想点本身在岛外，先拉回岛内边界附近再螺旋找最近的规整净空地块
+  let sx = idealX, sy = idealY;
+  if (!insideIsland(sx, sy, margin)) {
+    const scaleX = (3900 - margin - 80) / Math.max(1, Math.abs(sx - 700));
+    const scaleY = (2800 - margin - 80) / Math.max(1, Math.abs(sy - 600));
+    const k = Math.min(1, scaleX, scaleY) * 0.92;
+    sx = Math.round((700 + (sx - 700) * k) / 40) * 40;
+    sy = Math.round((600 + (sy - 600) * k) / 40) * 40;
+  }
+  const candidates = [[Math.round(sx / 40) * 40, Math.round(sy / 40) * 40]];
   for (let r = step; r <= maxRadius; r += step) {
     const segs = Math.max(8, Math.round((2 * Math.PI * r) / step));
     for (let i = 0; i < segs; i++) {
       const ang = (i / segs) * Math.PI * 2;
-      candidates.push([Math.round(idealX + Math.cos(ang) * r), Math.round(idealY + Math.sin(ang) * r)]);
+      const cx = Math.round((sx + Math.cos(ang) * r) / 40) * 40;
+      const cy = Math.round((sy + Math.sin(ang) * r) / 40) * 40;
+      candidates.push([cx, cy]);
     }
   }
   for (const [cx, cy] of candidates) {
+    if (!insideIsland(cx, cy, margin)) continue;
     const box = makeBox(cx, cy);
     if (isClearBox(box, opts)) return { x: cx, y: cy, box };
   }
@@ -363,13 +385,14 @@ export function repairWorldLayout(w, log) {
       const ry = b.id === 11 ? 64 : b.id === 43 ? 76 : b.id === 10 ? 96 : 44;
       return boxHitsRoad({ x1: b.x - rx, x2: b.x + rx, y1: b.y - ry, y2: b.y + ry }, [[{ x: fx, y: fy }, { x: tx, y: ty }]], 22);
     });
+    const outOfIsland = !insideIsland(plot.x, plot.y, 320);
     const hitsBranch = !fromB?.road || segHitsAny(fromB.road.x, fromB.road.y, plot.x, plot.y);
-    if (!hitsBase && !hitsPlaced && !hitsRoad && !hitsBranch) {
+    if (!outOfIsland && !hitsBase && !hitsPlaced && !hitsRoad && !hitsBranch) {
       placedBoxes.push(pBox);
       continue;
     }
-    // 优先尝试换一个不穿任何建筑的最近直通父节点（不移动建筑本身）
-    if (!hitsBase && !hitsPlaced && !hitsRoad && hitsBranch) {
+    // 优先尝试换一个不穿任何建筑的最近直通父节点（仅当建筑本身已在岛内时）
+    if (!outOfIsland && !hitsBase && !hitsPlaced && !hitsRoad && hitsBranch) {
       const cleanParent = B.filter(b => b && b.id < 55 && b.road && !segHitsAny(b.road.x, b.road.y, plot.x, plot.y))
         .sort((a, b) => Math.hypot(a.road.x - plot.x, a.road.y - plot.y) - Math.hypot(b.road.x - plot.x, b.road.y - plot.y))[0];
       if (cleanParent) {
@@ -384,14 +407,17 @@ export function repairWorldLayout(w, log) {
       plot.x,
       plot.y,
       (x, y) => ({ x1: x - 96, x2: x + 96, y1: y - 162, y2: y + 52 }),
-      { buildings: B.filter(b => b && b.id < 55), roads: otherRoads, placedBoxes: [...placedBoxes, { x1: 1880 - 66, x2: 1880 + 66, y1: -153 - 52, y2: -153 + 52 }], roadMargin: 60, pad: 22, step: 96 },
+      { buildings: B.filter(b => b && b.id < 55), roads: otherRoads, placedBoxes: [...placedBoxes, { x1: 1880 - 66, x2: 1880 + 66, y1: -153 - 52, y2: -153 + 52 }], roadMargin: 60, pad: 22, step: 96, islandMargin: 320 },
     );
     if (found) {
       plot.x = found.x;
       plot.y = found.y;
+      const bestParent = B.filter(b => b && b.id < 55 && b.road)
+        .sort((a, b) => Math.hypot(a.road.x - found.x, a.road.y - found.y) - Math.hypot(b.road.x - found.x, b.road.y - found.y))[0];
+      if (bestParent) plot.from = bestParent.id;
       placedBoxes.push(found.box);
       moved++;
-      if (log) log('政务', `规划局责令整改：「${plot.name}」原址压占道路或重叠冲突，已迁至纯净地块 (${found.x}, ${found.y})。`, null, null, plot.id);
+      if (log) log('政务', `规划局红线整改：「${plot.name}」原址超出浮空岛范围或冲突，已规整迁至岛内地块 (${found.x}, ${found.y})。`, null, null, plot.id);
     } else {
       placedBoxes.push(pBox);
     }
@@ -423,11 +449,11 @@ export function repairWorldLayout(w, log) {
   for (const inst of w.institutions) {
     const mk = (x, y) => ({ x1: x - 92, x2: x + 92, y1: y - 72, y2: y + 72 });
     const box = mk(inst.x, inst.y);
-    if (isClearBox(box, { buildings: B, roads: R, placedBoxes, roadMargin: 56, pad: 22 })) {
+    if (insideIsland(inst.x, inst.y, 340) && isClearBox(box, { buildings: B, roads: R, placedBoxes, roadMargin: 56, pad: 22 })) {
       placedBoxes.push(box);
       continue;
     }
-    const found = findClearSpot(inst.x, inst.y, mk, { buildings: B, roads: R, placedBoxes, roadMargin: 56, pad: 22, step: 90 });
+    const found = findClearSpot(inst.x, inst.y, mk, { buildings: B, roads: R, placedBoxes, roadMargin: 56, pad: 22, step: 90, islandMargin: 340 });
     if (found) {
       inst.x = found.x; inst.y = found.y;
       placedBoxes.push(found.box);
@@ -436,9 +462,24 @@ export function repairWorldLayout(w, log) {
       placedBoxes.push(box);
     }
   }
+  // 5) 确保所有高铁站/地铁站/机场均严格落在浮空岛地皮内部
+  for (const rt of w.routes || []) {
+    const isAir = rt.kind === 'air';
+    const margin = isAir ? 420 : 340;
+    for (const st of rt.stops || []) {
+      if (insideIsland(st.x, st.y, margin)) continue;
+      const mk = (x, y) => isAir ? ({ x1: x - 180, x2: x + 180, y1: y - 90, y2: y + 90 }) : ({ x1: x - 75, x2: x + 75, y1: y - 55, y2: y + 55 });
+      const found = findClearSpot(st.x, st.y, mk, { buildings: B, roads: R, placedBoxes, roadMargin: 48, pad: 20, step: 100, islandMargin: margin });
+      if (found) {
+        st.x = found.x; st.y = found.y;
+        placedBoxes.push(found.box);
+        moved++;
+      }
+    }
+  }
   ensureInstitutionStaff(w);
 
-  w.layoutVersion = 13;
+  w.layoutVersion = 14;
   if (moved > 0) townMap(w.plots || []);
   return moved;
 }

@@ -374,11 +374,11 @@ function ground(plots,night,w=null){
  const GX=-3200,GY=-2200,GW=7800,GH=5600
  let canvas=document.createElement('canvas');canvas.width=3900;canvas.height=2800;c=canvas.getContext('2d')
  c.scale(0.5,0.5);c.translate(-GX,-GY)
- r(GX,GY,GW,GH,depth?'#82b456':'#a1cd69')
+ r(GX,GY,GW,GH,depth?'#78c760':'#a1cd69')
  for(let i=0;i<18000;i++){
   let x=GX+random(GW),y=GY+random(GH)
-  r(x,y,4+random(10),4,i%2?'#75a74b':'#91c064')
-  if(i%8===0){r(x,y,4,5,'#64963e');r(x+5,y-3,4,6,'#73a44a');r(x,y-3,5,5,i%3?'#f8e8a8':'#f29eb9')}
+  r(x,y,4+random(10),4,i%2?'#6cb954':'#8ad36e')
+  if(i%8===0){r(x,y,4,5,'#5da848');r(x+5,y-3,4,6,'#6cb954');r(x,y-3,5,5,i%3?'#fff3b8':'#ffadc6')}
  }
  // 微缩黏土沙盘接触阴影（Contact AO）：给每栋建筑底座铺柔和冷灰绿暗影，彻底消除贴纸漂浮感！
  if(depth){
@@ -562,9 +562,10 @@ export function map(canvas,get,select){
  const cinemaNextBtn=document.getElementById('cinema-next')
  const layer=document.createElement('canvas'),indoor=new Map()
  layer.id='scene';canvas.before(layer)
- let gpu,angle=.32,clock=0,cut=null
+ let gpu,angle=.32,pitch=.50,clock=0,cut=null
  try{gpu=renderer(layer)}catch{depth=false;document.querySelector('[data-act=mode]').textContent='2D'}
- const tilt=()=>depth?.72:1
+ const tilt=()=>depth?pitch:1
+ const elevCos=()=>depth?Math.sqrt(Math.max(0.08,1-pitch*pitch)):0.694
  const cos=()=>depth?Math.cos(angle):1,sin=()=>depth?Math.sin(angle):0
  const project=a=>[ox+(cos()*a.x-sin()*a.y)*scale,oy+(sin()*a.x+cos()*a.y)*scale*tilt()]
  const dx=(x,y)=>(cos()*x+sin()*y/tilt())/scale
@@ -784,7 +785,7 @@ export function map(canvas,get,select){
  canvas.onpointerdown=e=>{
   canvas.setPointerCapture(e.pointerId)
   if(e.shiftKey||e.button===2||e.button===1){
-   rotStart=[e.clientX,e.clientY,angle]
+   rotStart=[e.clientX,e.clientY,angle,pitch]
    start=null
    return
   }
@@ -792,7 +793,10 @@ export function map(canvas,get,select){
  }
  canvas.onpointermove=e=>{
   if(rotStart){
-   if(depth)angle=(rotStart[2]+(e.clientX-rotStart[0])*0.0068+Math.PI*2)%(Math.PI*2)
+   if(depth){
+   angle=(rotStart[2]+(e.clientX-rotStart[0])*0.0068+Math.PI*2)%(Math.PI*2)
+   pitch=Math.max(0.28,Math.min(0.88,(rotStart[3]??pitch)+(e.clientY-rotStart[1])*0.0032))
+  }
    return
   }
   if(start&&Math.hypot(e.clientX-start[0],e.clientY-start[1])>=6){let [l,r,u,d]=bounds();stopCinema();stopPOV(false);follow=null;cut=null;cx=Math.min(r,Math.max(l,start[2]+dx(start[0]-e.clientX,start[1]-e.clientY)));cy=Math.min(d,Math.max(u,start[3]+dy(start[0]-e.clientX,start[1]-e.clientY)))}
@@ -1365,7 +1369,7 @@ export function map(canvas,get,select){
   }
   let W=canvas.clientWidth,H=canvas.clientHeight,d=Math.min(2,devicePixelRatio)
   const animatingPOV=Math.abs(povBlend-(povOn?1:0))>.004
-  let view=[room,angle,depth,plot,cx,cy,z,follow,cinemaOn,povOn,povBlend.toFixed(2),labels,hover,W,H,d,w.t,w.events[0]?.id,w.weather,w.speed].join()
+  let view=[room,angle,pitch.toFixed(3),depth,plot,cx,cy,z,follow,cinemaOn,povOn,povBlend.toFixed(2),labels,hover,W,H,d,w.t,w.events[0]?.id,w.weather,w.speed].join()
   if(!w.speed&&!animatingPOV&&previousView===view)return
   previousView=view
   if(w.speed){
@@ -1496,7 +1500,7 @@ export function map(canvas,get,select){
    env.hail=lerp(env.hail,wx===8?1:0,Math.min(1,dtFrame/1400))
    env.fog=lerp(env.fog,wx===5?1:0,Math.min(1,dtFrame/1600))
    const sky=env.sky.slice()
-   gpu.draw({cx,cy,scale,width:W,height:H,angle,light:env.light,persp:povBlend,eyeZ:34,sky,weather:w.weather||0},pen=>{
+   gpu.draw({cx,cy,scale,width:W,height:H,angle,pitch,light:env.light,persp:povBlend,eyeZ:34,sky,weather:w.weather||0},pen=>{
     // 四城共用同一套实时火情火焰浓烟 + 3D 消防车/警车/救护车出警渲染器
     const drawIncidents3D=(list)=>{
      for(const inc of list||[]){
@@ -2085,7 +2089,7 @@ export function map(canvas,get,select){
    const la=Math.max(0,Math.min(1,env.lamp))
    for(const lm of glowLampsRef){
     const [gx,gy]=project({x:lm.x,y:lm.y})
-    const ly=gy-lm.z*0.694*scale,r=Math.max(18,54*scale)
+    const ly=gy-lm.z*elevCos()*scale,r=Math.max(18,54*scale)
     if(gx<-r||gx>W+r||ly<-r||ly>H+r)continue
     const g=c.createRadialGradient(gx,ly,1,gx,ly,r)
     g.addColorStop(0,`rgba(255,244,196,${(0.60*la).toFixed(3)})`)
@@ -2441,6 +2445,6 @@ export function map(canvas,get,select){
 
  }
  requestAnimationFrame(frame)
-  return {rotate(){if(depth)angle=(angle+Math.PI/4)%(2*Math.PI)},mode(){depth=!!gpu&&!depth;return depth},home(){stopCinema();stopPOV(false);home()},setCity(id){stopCinema();stopPOV(false);follow=null;cut=null;activeCity=id||'shiguang';if(activeCity==='all'){cx=200;cy=120;z=.095}else if(activeCity==='shiguang'){cx=east(520);cy=south(333);z=.92}else{const off=CITY_OFFSETS[activeCity]||{x:0,y:0};cx=off.x;cy=off.y+160;z=.52}},flyTo(fx,fy,fz=1.15){stopCinema();stopPOV(false);follow=null;cut=null;cx=fx;cy=fy;z=fz},zoom,locate(id){stopCinema();stopPOV(false);locate(id)},focus(id,sector=0){stopCinema();stopPOV(false);focus(id,sector)},toggle(){labels=!labels},stop(){stopCinema();stopPOV(true);follow=null},cinema:setCinema,cinemaNext:nextCinemaShot,cinemaHold:toggleCinemaHold,cinemaState(){return {active:cinemaOn,hold:cinemaHold,target:follow,reason:cinemaReason,tier:cinemaTier,angle}},enterPOV,exitPOV(){stopPOV(true)},povState(){return {active:povOn,target:follow}},
+  return {rotate(){if(depth)angle=(angle+Math.PI/4)%(2*Math.PI)},cyclePitch(){if(!depth)return;pitch=pitch<0.40?0.50:pitch<0.66?0.76:0.32},mode(){depth=!!gpu&&!depth;return depth},home(){stopCinema();stopPOV(false);home()},setCity(id){stopCinema();stopPOV(false);follow=null;cut=null;activeCity=id||'shiguang';if(activeCity==='all'){cx=200;cy=120;z=.095}else if(activeCity==='shiguang'){cx=east(520);cy=south(333);z=.92}else{const off=CITY_OFFSETS[activeCity]||{x:0,y:0};cx=off.x;cy=off.y+160;z=.52}},flyTo(fx,fy,fz=1.15){stopCinema();stopPOV(false);follow=null;cut=null;cx=fx;cy=fy;z=fz},zoom,locate(id){stopCinema();stopPOV(false);locate(id)},focus(id,sector=0){stopCinema();stopPOV(false);focus(id,sector)},toggle(){labels=!labels},stop(){stopCinema();stopPOV(true);follow=null},cinema:setCinema,cinemaNext:nextCinemaShot,cinemaHold:toggleCinemaHold,cinemaState(){return {active:cinemaOn,hold:cinemaHold,target:follow,reason:cinemaReason,tier:cinemaTier,angle}},enterPOV,exitPOV(){stopPOV(true)},povState(){return {active:povOn,target:follow}},
    screenOf(id){const a=pos.get(id)||indoor.get(id);if(!a)return null;const [x,y]=project(a);return {x,y,scale,pose:a.pose||null}}}
 }
