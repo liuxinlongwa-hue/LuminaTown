@@ -1,9 +1,14 @@
+import { getIndustry, inferIndustryKey, INDUSTRY_CATALOG } from './industries.mjs'
+import { affordable, clearFootpath, wallAt } from './public/world.mjs'
+import { islandAt, isInWater, nearestRoadInfo } from './public/geography.mjs'
+
 // 拾光镇市政闭环、供应链、热线占线、环卫、科研与政府招标引擎（纯逻辑，零依赖）
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const rand = n => Math.floor(Math.random() * n);
 const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
 
 export const TRADES = [
+  { key: 'vehicle_dealer', industryKey: 'vehicle_dealer', title: '拾光综合车行（汽摩电驴与婴儿车）', kind: 4, need: { 木材: 2, 混凝土: 3, 玻璃: 3, 灯具: 2 }, price: 360, next: '全城出行与婴儿车配套' },
   { key: 'food', title: '食品加工厂', kind: 3, need: { 木材: 2, 混凝土: 3, 玻璃: 1, 灯具: 2 }, price: 320, next: '超市配送链' },
   { key: 'wood', title: '木材加工厂', kind: 5, need: { 木材: 2, 混凝土: 2, 玻璃: 1, 灯具: 1 }, price: 280, next: '家具制造坊' },
   { key: 'concrete', title: '混凝土建材厂', kind: 4, need: { 木材: 1, 混凝土: 3, 玻璃: 1, 灯具: 2 }, price: 340, next: '预制构件厂' },
@@ -12,6 +17,11 @@ export const TRADES = [
   { key: 'tech', title: '电子科技大厦', kind: 4, need: { 木材: 2, 混凝土: 4, 玻璃: 4, 灯具: 3 }, price: 460, next: '网络通信与科研' },
   { key: 'mall', title: '综合商业街', kind: 3, need: { 木材: 3, 混凝土: 3, 玻璃: 3, 灯具: 3 }, price: 420, next: '餐饮与娱乐门店' },
   { key: 'arcade', title: '休闲娱乐城', kind: 3, need: { 木材: 2, 混凝土: 2, 玻璃: 3, 灯具: 4 }, price: 360, next: '夜市与演出' },
+  ...['coal_mine','steel_mill','hardware_store','menswear','womenswear','shaxian','hulatang','beef_soup','barbecue'].map(key=>{
+    const ind=getIndustry(key);
+    return {key,industryKey:key,title:key==='coal_mine'?'拾光煤矿':ind.label,kind:ind.baseKind,price:360,
+      next:ind.product,need:{木材:2,混凝土:3,玻璃:2,灯具:2}};
+  })
 ];
 
 export const TECH_TREE = [
@@ -37,12 +47,20 @@ export function ensureCityOS(w) {
     stability: 92,
   };
   w.network ??= {
-    bandwidth: 100,
-    used: 12,
+    bandwidth: 20,
+    used: 4,
     outage: false,
+    congested: false,
     onlineGamers: 0,
+    videoTraffic: 0,
+    bottleneckHits: 0,
+    upgrades: 0,
     stability: 90,
   };
+  w.network.videoTraffic ??= 0;
+  w.network.bottleneckHits ??= 0;
+  w.network.upgrades ??= 0;
+  w.network.congested ??= false;
   w.hotlines ??= {
     power: { name: '电力局热线', lines: 2, active: [], queue: [], handled: 0, busyHits: 0 },
     net: { name: '网络公司热线', lines: 1, active: [], queue: [], handled: 0, busyHits: 0 },
@@ -114,13 +132,14 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
   function tickConstruction() {
     const prefabBoost = w.research.unlocked.includes('prefab') ? 1.25 : 1;
     for (const plot of w.plots || []) {
-      if (plot.open || plot.kind < 0) continue;
+      if (plot.open || plot.kind < 0 || (plot.approval ?? 0) > w.t) continue;
       if (!plot.need) {
         plot.need = { 木材: 2, 混凝土: 3, 玻璃: 1, 灯具: 2 };
         plot.delivered = { 木材: 0, 混凝土: 0, 玻璃: 0, 灯具: 0 };
         plot.progress = plot.progress || 0;
         plot.state = '开垦清场';
       }
+      plot.delivered ??= {};
       // 阶段 1：开垦清场（0–20%），砍树清障并反哺可用木材
       if ((plot.progress || 0) < 20) {
         plot.state = '开垦清场';
@@ -136,89 +155,153 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
         log('建设', `${plot.name || '在建工地'} 正在平整土地并浇筑地基（${plot.progress}%）。`, null, null, plot.id);
         continue;
       }
-      // 阶段 3：运送建材并主体施工（缺料自动订购补货）
       let missing = false;
       for (const [mat, qty] of Object.entries(plot.need)) {
         const have = plot.delivered[mat] || 0;
-        if (have < qty) {
-          if ((w.materials[mat] || 0) > 0) {
-            w.materials[mat] -= 1;
-            plot.delivered[mat] = have + 1;
-            log('建设', `${plot.name || '在建工地'} 收到配送材料：${mat}（${plot.delivered[mat]}/${qty}）。`, null, null, plot.id);
-          } else {
-            missing = true;
-            if (Math.random() < 0.25) {
-              w.materials[mat] = (w.materials[mat] || 0) + 2;
-              log('交易', `${plot.name || '在建工地'} 发现缺少 ${mat}，已紧急订购补货。`, null, null, plot.id);
-            }
-          }
+        if (have >= qty) continue;
+        if (!(w.materials[mat] > 0)) {
+          const price = ({木材:8,混凝土:12,玻璃:10,灯具:8})[mat];
+          const supplier = w.shops.find(sh=>sh.stock?.[mat]>0);
+          const budget = plot.contractReserve ?? w.shops[53].cash;
+          if (!price || budget < price) { missing=true; continue; }
+          if (plot.contractReserve != null) plot.contractReserve -= price;
+          else w.shops[53].cash -= price;
+          if (supplier) { supplier.stock[mat]--; supplier.cash+=price; }
+          else w.materialImports = (w.materialImports||0) + price;
+          log('交易', `${plot.name} 采购 1 份${mat}，支付 ¥${price}`, P[plot.owner], null, plot.id);
+        } else {
+          w.materials[mat]--;
         }
+        plot.delivered[mat] = have + 1;
+        if (plot.delivered[mat] < qty) missing = true;
+        log('建设', `${plot.name} 收到${mat}（${plot.delivered[mat]}/${qty}）`, null, null, plot.id);
       }
-      if (missing) { plot.state = '缺料等待'; continue; }
+      if (missing) { plot.state = '备料'; continue; }
       plot.state = '主体施工';
       plot.progress = Math.min(100, (plot.progress || 0) + Math.round(18 * prefabBoost));
-      if (plot.progress >= 100) {
-        plot.state = '竣工';
-        plot.open = true;
-        log('建设', `${plot.name || '新建筑'} 顺利竣工开业！`, null, null, plot.id);
+      if (plot.progress < 100) continue;
+      plot.state = '竣工';
+      plot.ready = w.t;
+      plot.open = true;
+      const owner = P[plot.owner];
+      const tender = w.tenders.find(td=>td.plotId===plot.id);
+      if (tender) { tender.status='已竣工';tender.completedAt=w.t; }
+      if (plot.contractReserve) {
+        if(plot.kind>=3){
+          const seed=Math.min(100,plot.contractReserve);
+          w.shops[plot.id].cash+=seed;
+          plot.contractReserve-=seed;
+        }
+        if (owner&&!owner.dead) owner.cash+=plot.contractReserve;
+        else w.shops[53].cash+=plot.contractReserve;
+        plot.contractReserve=0;
       }
+      if (plot.kind<3) {
+        w.owners[plot.id]=owner&&!owner.dead?owner.id:null;
+        if (owner&&!owner.dead&&owner.home==null) owner.home=plot.id;
+      }
+      log('建设', `${plot.name} 竣工${plot.kind<3?'交付':'开业'}`, owner, null, plot.id);
     }
   }
 
-  // 4) 每日城市需求分析（支持 DeepSeek 智囊自由策划）→ 政府招标 → NPC 竞标拿地
-  function dailyTender(aiProposal = null) {
-    const existingNames = new Set((w.plots || []).map(x => String(x.name || '')));
-    const missing = TRADES.filter(tr => !existingNames.has(tr.title) && !w.tenders.some(td => td.title === tr.title && td.status === '招标中'));
-    const fallback = missing.length ? pick(missing) : pick(TRADES);
-    const picked = aiProposal && aiProposal.title
-      ? { key: 'ai', title: String(aiProposal.title).slice(0, 14), kind: aiProposal.kind === 5 ? 5 : aiProposal.kind === 4 ? 4 : 3, need: { 木材: 2, 混凝土: 3, 玻璃: 2, 灯具: 2 }, price: 380, next: String(aiProposal.next || '配套商业服务').slice(0, 14) }
-      : fallback;
-    w.lastAnalysis = { t: w.t, source: aiProposal ? 'AI 智囊' : '本地分析', summary: `人口 ${P.filter(x => !x.dead).length} · 待业 ${P.filter(x => !x.dead && x.job === '待业').length} · 推荐建设「${picked.title}」` };
-    const tender = {
-      id: (w.tenders[0]?.id || 0) + 1,
-      title: picked.title,
-      key: picked.key,
-      kind: picked.kind,
-      need: { ...picked.need },
-      budget: picked.price,
-      next: picked.next,
-      status: '招标中',
-      winner: null,
-      createdAt: w.t,
-    };
-    w.tenders.unshift(tender);
-    if (w.tenders.length > 10) w.tenders.length = 10;
-    log('政务', `政务大厅发布招标：「${tender.title}」（预算 ¥${tender.budget}），完成后可带动「${tender.next}」。`, null, null, 53);
-
-    // 有存款且有进取心的成年人参与竞标
-    const bidders = P.filter(x => !x.dead && x.age >= 18 && x.cash >= 160 && (x.values?.进取 || 0) >= 45).sort((a, b) => (b.cash + (b.values?.进取 || 0) * 2) - (a.cash + (a.values?.进取 || 0) * 2));
-    if (bidders.length) {
-      const winner = bidders[0];
-      tender.status = '已中标';
-      tender.winner = winner.id;
-      tender.winnerName = winner.name;
-      w.shops[53].cash = Math.max(0, (w.shops[53].cash || 0) - 60);
-      winner.cash += 60;
-      feel?.(winner, '欣喜', 32);
-      log('建设', `${winner.name} 成功中标「${tender.title}」，获得启动补贴 ¥60，开始筹备材料施工。`, winner, null, 53);
-      if (typeof onAward === 'function') {
-        const plot = onAward(winner, tender);
-        if (plot) {
-          plot.name = tender.title;
-          plot.open = false;
-          plot.need = { ...tender.need };
-          plot.delivered = { 木材: 0, 混凝土: 0, 玻璃: 0, 灯具: 0 };
-          plot.progress = 0;
-          plot.state = '开垦清场';
-          tender.plotId = plot.id;
-        }
-      }
+  function award(tender) {
+    if (tender.status!=='招标中'||w.shops[53].cash<tender.budget) return null;
+    const eligible = P.filter(p=>!p.dead&&p.age>=18&&!p.prison&&!p.emergency&&!p.duty&&
+      !/市长|警察|民警|法官|审批员|监察员/.test(p.job||'')&&
+      !w.plots.some(l=>l.owner===p.id&&!l.open));
+    eligible.sort((a,b)=>{
+      const score=p=>(p.skills?.机械||0)+(p.values?.进取||0)+(/工匠|维修工/.test(p.job)?18:0)+(tender.kind<3&&p.home==null?60:0);
+      return score(b)-score(a)||a.id-b.id;
+    });
+    for (const resident of eligible) {
+      const plot=onAward?.(resident,tender);
+      if (!plot) continue;
+      w.shops[53].cash-=tender.budget;
+      plot.contractReserve=tender.budget;
+      tender.status='已中标';
+      tender.winner=resident.id;
+      tender.winnerName=resident.name;
+      tender.plotId=plot.id;
+      const district=w.districts?.find(d=>d.id===tender.districtId);
+      if(district)Object.assign(district,{bidding:true,progress:0,plotIds:[plot.id]});
+      feel?.(resident,'欣喜',32);
+      log('建设', `${resident.name} 中标「${tender.title}」，工程款 ¥${tender.budget} 已预留，工地开始清场。`, resident,null,plot.id);
+      return plot;
     }
+    return null;
+  }
+
+  // AI 可提出已定义的行业和片区建议。实际中标仍由地块、预算和投标资格决定。
+  function dailyTender(proposal = null, district = null) {
+    const pending=w.tenders.find(td=>td.status==='招标中'&&(!district||td.districtId===district.id));
+    if (pending) return award(pending);
+    const active=w.tenders.filter(td=>td.status==='已中标').length;
+    if (active>=2) return null;
+    const live=P.filter(p=>!p.dead);
+    const housing=w.plots.filter(l=>l.kind>=0&&l.kind<3&&!l.open).length;
+    const needHousing=live.filter(p=>p.age>=18&&p.home==null).length>housing;
+    const industry=Object.hasOwn(INDUSTRY_CATALOG,proposal?.industryKey)?getIndustry(proposal.industryKey):null;
+    const available=TRADES.filter(tr=>!w.plots.some(l=>!l.closed&&(l.name===tr.title||l.industryKey===(tr.industryKey||inferIndustryKey(tr.title,tr.kind)))));
+    const suggestedZone=Number.isInteger(proposal?.zone)&&proposal.zone>=0&&proposal.zone<4?proposal.zone:null;
+    const home=proposal?.kind===0||!industry&&needHousing&&w.t%1440!==780;
+    const picked=district?{
+      key:district.id,title:district.name+'首期住宅',kind:0,price:260,next:'新区首期住宅交付',
+      need:{木材:2,混凝土:2,玻璃:1,灯具:1}
+    }:home?{
+      key:'housing',title:'安居住宅 '+(w.tenders.filter(t=>t.key==='housing').length+1),kind:0,price:260,next:'无房居民安置',
+      need:{木材:2,混凝土:2,玻璃:1,灯具:1}
+    }:industry?{
+      key:industry.key,industryKey:industry.key,title:industry.label,kind:industry.baseKind,price:360,
+      next:industry.product||'社区服务',need:{木材:2,混凝土:3,玻璃:2,灯具:2}
+    }:pick(available);
+    if(!picked||w.tenders.some(t=>t.title===picked.title&&t.status!=='已竣工'))return null;
+    const tender={
+      id:(w.tenders[0]?.id||0)+1,title:picked.title,key:picked.key,kind:picked.kind,
+      industryKey:picked.kind<3?null:picked.industryKey||inferIndustryKey(picked.title,picked.kind),
+      zone:district?.island??suggestedZone,districtId:district?.id,need:{...picked.need},budget:picked.price,next:picked.next,status:'招标中',createdAt:w.t
+    };
+    w.lastAnalysis={t:w.t,source:proposal?'AI 智囊':'市政需求评估',summary:`常住 ${live.length} 人，拟招标「${picked.title}」${proposal?.reason?'。'+String(proposal.reason).slice(0,60):''}`};
+    w.tenders.unshift(tender);
+    if(w.tenders.length>12)w.tenders=w.tenders.filter((td,i)=>i<12||td.status==='已中标'||td.status==='招标中');
+    log('政务', `政务厅发布招标「${tender.title}」，预算 ¥${tender.budget}`, null,null,53);
+    award(tender);
+    return tender;
+  }
+
+  function districtTender(district) {
+    if(district.developed||district.plotIds?.length)return null;
+    district.bidding=true;
+    district.progress=0;
+    return dailyTender(null,district);
   }
 
   // 5) 每分钟推进热线接听、维修工单、带宽与垃圾
   function tick() {
     const t = w.t, m = t % 1440;
+    tickMarketStalls();
+    if(t%60===0){
+      tickConstruction();
+      if(m>=360&&m<=1080)marketTender();
+      for(const district of w.districts||[]){
+        if(district.developed)continue;
+        const plots=(district.plotIds||[]).map(id=>w.plots.find(p=>p.id===id)).filter(Boolean);
+        if(plots.length){
+          district.progress=Math.floor(plots.reduce((sum,p)=>sum+(p.open?100:p.progress||0),0)/plots.length);
+          if(plots.every(p=>p.open)){
+            district.developed=true;district.bidding=false;
+            log('建设', district.name+' 首期住宅竣工交付', null,null,plots[0].id);
+          }
+        }
+      }
+      if(m===600&&w.shops[53].cash>=1160){
+        const district=w.districts?.find(d=>!d.developed&&!d.plotIds?.length);
+        if(district)districtTender(district);
+      }
+    }
+    if(m===540||m===780){
+      dailyTender(w.tenderProposal);
+      delete w.tenderProposal;
+    }
 
     // 热线席位释放与排队补位
     for (const h of Object.values(w.hotlines)) {
@@ -252,15 +335,53 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
     }
     w.repairs = pending;
 
-    // 每小时：更新网络带宽占用、随机小概率故障、丢垃圾与环卫清理
-    if (t % 60 === 0) {
+    // 每 15 分钟：实时统计全城上网带宽（刷短视频 + 发评论 + 线上开黑 + 在家学习/办公）并检测网络瓶颈，国库充足时政府自动拨款扩容 +20M！
+    if (t % 15 === 0) {
       const gamers = P.filter(p => !p.dead && p.inside != null && p.action && /打游戏|上网|看视频|学习|备课/.test(p.action)).length;
-      w.network.onlineGamers = gamers;
-      w.network.used = Math.min(w.network.bandwidth + 30, 12 + gamers * 9 + rand(12));
-      if (!w.network.outage && (w.network.used > w.network.bandwidth * 1.1 || Math.random() < 0.008)) {
+      const awakeNet = P.filter(p => !p.dead && p.age >= 12 && !(p.prison?.until > t) && !['睡觉', '午睡'].includes(p.action)).length;
+      const videoLoad = Math.round(w.network.videoTraffic || 0);
+      w.network.videoTraffic = Math.max(0, (w.network.videoTraffic || 0) * 0.45);
+      w.network.onlineGamers = gamers + Math.round(videoLoad / 2);
+      const baseLoad = Math.round(awakeNet * 0.14);
+      const totalUsed = Math.max(2, baseLoad + gamers * 3 + videoLoad + rand(4));
+      w.network.used = Math.min(w.network.bandwidth + 16, totalUsed);
+      const loadRatio = w.network.used / Math.max(20, w.network.bandwidth);
+      w.network.congested = !w.network.outage && loadRatio >= 0.85;
+      if (w.network.congested) {
+        w.network.bottleneckHits = (w.network.bottleneckHits || 0) + 1;
+        if (w.network.bottleneckHits === 2 || (w.network.bottleneckHits > 2 && w.network.bottleneckHits % 6 === 0)) {
+          const complainer = pick(P.filter(p => !p.dead && p.age >= 14 && !(p.prison?.until > t) && !['睡觉', '午睡'].includes(p.action))) || P[0];
+          if (complainer) {
+            complainer.mood = Math.max(0, (complainer.mood || 60) - 2);
+            log('网络', `📶 网络瓶颈：全城宽带负载达 ${w.network.used}/${w.network.bandwidth}M，${complainer.name} 刷短视频一直转圈，呼吁市政府扩容宽带！`, complainer, null, 53);
+          }
+        }
+        // 政府检测持续瓶颈且国库充足 → 自动拨款升级宽带 +20M！
+        const nextCost = 100 + Math.floor(w.network.bandwidth / 20) * 50;
+        const S = w.shops || [];
+        if (w.network.bottleneckHits >= 3 && S[53] && S[53].cash >= nextCost + 60) {
+          const oldBw = w.network.bandwidth;
+          S[53].cash -= nextCost;
+          w.network.bandwidth += 20;
+          w.network.upgrades = (w.network.upgrades || 0) + 1;
+          w.network.bottleneckHits = 0;
+          w.network.congested = false;
+          log('政务', `📡 宽带基建升级：因全城上网与短视频流量遇瓶颈，市政府拨款 ¥${nextCost} 将全城宽带升级 +20M（${oldBw}M → ${w.network.bandwidth}M），国库余额 ¥${S[53].cash}！`, null, null, 53);
+          w.banners ??= []; w.bannerSeq = (w.bannerSeq || 0) + 1;
+          w.banners.push({ id: w.bannerSeq, theme: 'gov', title: `📡 市政府宽带基建升级 · ${oldBw}M → ${w.network.bandwidth}M (+20M)`, detail: `财政拨款 ¥${nextCost} 扩容全城通信网络，彻底缓解刷片卡顿！`, t });
+          if (w.banners.length > 12) w.banners.shift();
+        }
+      } else {
+        w.network.bottleneckHits = Math.max(0, (w.network.bottleneckHits || 0) - 1);
+      }
+    }
+
+    // 每小时：随机小概率网络/电力故障、丢垃圾与环卫清理
+    if (t % 60 === 0) {
+      if (!w.network.outage && (w.network.used > w.network.bandwidth * 1.18 || Math.random() < 0.005)) {
         w.network.outage = true;
         const victim = pick(P.filter(p => !p.dead && p.inside != null)) || P[0];
-        log('异常', `网络公司机房拥堵，全镇出现短暂断网（带宽 ${w.network.used}/${w.network.bandwidth}M）。`, victim, null, 53);
+        log('异常', `网络公司机房过载，全镇出现短暂断网（带宽 ${w.network.used}/${w.network.bandwidth}M）。`, victim, null, 53);
         callHotline('net', victim, '家里断网/延迟高');
       }
 
@@ -333,59 +454,107 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
         }
       }
 
-      tickConstruction();
-      dailyTender();
-      marketTender();
-      tickMarketStalls();
     }
   }
 
-  // 早市小摊招标：由早市管理员/摊主老板定期发布低门槛摊位招标，形成活灵活现的小生意生态
-  const MARKET_STALL_TYPES = [
-    { name: '早市早餐摊', fee: 28, daily: 18 },
-    { name: '早市鲜花摊', fee: 32, daily: 21 },
-    { name: '早市果蔬摊', fee: 30, daily: 20 },
-    { name: '早市手工艺摊', fee: 38, daily: 24 },
-    { name: '早市二手书摊', fee: 25, daily: 16 },
-  ];
-  function marketTender() {
-    if (!w.marketBoss) {
-      const boss = P.find(p => !p.dead && p.age >= 24 && p.job !== '警察') || P[0];
-      if (boss) w.marketBoss = { id: boss.id, name: boss.name };
+  const stallKinds = {
+    meal:{label:'小吃摊',item:'便当',source:3,cost:5,fee:9,places:[11,48]},
+    produce:{label:'果蔬摊',item:'蔬菜',source:4,cost:3,fee:5,places:[7,11,48]},
+    fortune:{label:'算命摊',fee:6,places:[7,11,48]}
+  };
+  function roadsideStallPoint(owner) {
+    const {pt,dist}=nearestRoadInfo(owner.x,owner.y);
+    if(dist<1)return null;
+    const dx=(owner.x-pt[0])/dist,dy=(owner.y-pt[1])/dist;
+    for(const offset of [0,36,-36,72,-72]){
+      const x=pt[0]+dx*61-dy*offset,y=pt[1]+dy*61+dx*offset;
+      if([x-10,x+10].some(a=>[y-10,y+10].some(b=>!islandAt(a,b,15)||isInWater(a,b,8)||wallAt(a,b)||nearestRoadInfo(a,b).dist<39)))continue;
+      if(w.marketStalls.some(s=>s.ends>w.t&&Math.hypot(x-s.x,y-s.y)<35))continue;
+      if(clearFootpath([owner.x,owner.y],[x,y]))return [x,y];
     }
-    const boss = w.marketBoss;
-    if (!boss || w.marketStalls.length >= 6) return null;
-    const spec = pick(MARKET_STALL_TYPES);
-    const bidders = P.filter(p => !p.dead && p.age >= 18 && p.cash >= spec.fee && !w.marketStalls.some(s => s.ownerId === p.id));
-    if (!bidders.length) return null;
-    bidders.sort((a, b) => (b.interests?.经营 || 0) - (a.interests?.经营 || 0) || b.cash - a.cash);
-    const winner = bidders[0];
-    winner.cash -= spec.fee;
-    const stall = {
-      id: 'st-' + (w.marketStalls.length + 1),
-      name: `${winner.name}的${spec.name}`,
-      type: spec.name,
-      ownerId: winner.id,
-      ownerName: winner.name,
-      fee: spec.fee,
-      daily: spec.daily,
-      total: 0,
-      openedAt: w.t,
-    };
+    return null;
+  }
+  function startStall(owner,kind) {
+    const spec=stallKinds[kind],place=owner.at;
+    if (!spec||!spec.places.includes(place)||owner.age<18||owner.dead||owner.inside!=null||
+        owner.path||owner.duty||owner.emergency||owner.prison||owner.activity||owner.escortRole||
+        (owner.stallAgain??0)>w.t||[2,3,7,8].includes(w.weather)) return null;
+    const center=buildings[place];
+    const [x,y]=[owner.x,owner.y];
+    const roadDist=nearestRoadInfo(x,y).dist;
+    if (!islandAt(x,y,15)||isInWater(x,y,8)||wallAt(x,y)||roadDist<39||
+        (place===7&&Math.hypot(x-center.x,y-center.y)<49)) return null;
+    if([x-10,x+10].some(a=>[y-10,y+10].some(b=>wallAt(a,b)||isInWater(a,b,8)||nearestRoadInfo(a,b).dist<39)))return null;
+    const active=w.marketStalls.filter(s=>s.ends>w.t);
+    if(active.some(s=>s.ownerId===owner.id||Math.hypot(x-s.x,y-s.y)<35)||active.length>=7)return null;
+    let stock=null;
+    if (spec.item) {
+      const sources=kind==='produce'?[4,5,0]:[spec.source];
+      const sh=w.shops[sources.find(i=>w.shops[i].stock[spec.item]>0)??spec.source];
+      const own=Math.min(4,owner.bag[spec.item]||0);
+      const bought=Math.min(4-own,sh.stock[spec.item]||0,Math.floor(owner.cash/spec.cost));
+      if (!own&&!bought) return null;
+      if (own) owner.bag[spec.item]-=own;
+      if (bought) { sh.stock[spec.item]-=bought;sh.cash+=bought*spec.cost;owner.cash-=bought*spec.cost; }
+      stock=own+bought;
+    }
+    w.marketStallSeq=(w.marketStallSeq||0)+1;
+    const stall={id:'stall-'+w.marketStallSeq,name:owner.name+'的'+spec.label,kind,ownerId:owner.id,ownerName:owner.name,
+      place,x,y,roadside:roadDist<=85,fee:spec.fee,item:spec.item,stock,sales:0,total:0,openedAt:w.t,ends:w.t+80,buyers:[]};
     w.marketStalls.push(stall);
-    w.tokenSaved += 1;
-    log('招标', `早市老板 ${boss.name} 发布了「${spec.name}」小摊招标，${winner.name} 以 ¥${spec.fee} 竞得摊位开张营业。`, winner, null, 48);
+    owner.due=stall.ends;owner.hold=Math.max(owner.hold||0,stall.ends);
+    owner.stallAgain=w.t+360;
+    owner.action='摆摊 · '+spec.label;
+    log('经营', owner.name+' 在'+center.name+'支起'+spec.label,owner,null,place);
     return stall;
   }
-
-  function tickMarketStalls() {
-    for (const st of w.marketStalls) {
-      const owner = P[st.ownerId];
-      if (!owner || owner.dead) continue;
-      const earn = Math.max(8, st.daily + rand(14) - 5);
-      owner.cash += earn;
-      st.total += earn;
+  function marketTender() {
+    const suitable=P.filter(p=>!p.dead&&p.age>=18&&p.inside==null&&!p.path&&!p.activity&&p.due<=w.t&&
+      !(p.hold>w.t)&&!(p.chat>w.t)&&!p.emergency&&[7,11,48].includes(p.at));
+    for(const p of suitable){
+      const kind=p.age>=46&&(p.interests?.阅读||0)>=2&&Math.random()<.4?'fortune':p.at===7?'produce':pick(['meal','produce']);
+      if(startStall(p,kind))return;
     }
+  }
+  function findStalls(p) {
+    return w.marketStalls.filter(s=>s.ends>w.t&&s.ownerId!==p.id&&s.stock!==0&&
+      !s.buyers?.includes(p.id)&&((s.kind==='meal'||s.kind==='produce')&&p.food<46?p.cash>=s.fee:affordable(p,s.fee)));
+  }
+  function buyStall(p,id) {
+    const stall=findStalls(p).find(s=>s.id===id);
+    if(!stall||p.at!==stall.place||p.inside!=null||Math.hypot(p.x-stall.x,p.y-stall.y)>96||
+      !clearFootpath([p.x,p.y],[stall.x,stall.y]))return false;
+    const owner=P[stall.ownerId];
+    if(!owner||owner.dead||owner.emergency||owner.path||owner.inside!=null)return false;
+    p.cash-=stall.fee;owner.cash+=stall.fee;stall.sales++;stall.total+=stall.fee;(stall.buyers??=[]).push(p.id);
+    const item=stall.item;
+    if(item){
+      stall.stock--;
+      p.food=clamp(p.food+(item==='便当'?30:18));
+      p.action='在摊位吃'+item;
+    }else{
+      p.mood=clamp((p.mood||60)+4);
+      p.action='听摊主讲解签文';
+    }
+    p.due=w.t+15;
+    log('交易', p.name+' 在'+stall.name+(item?'购买'+item:'听签')+'，支付 ¥'+stall.fee,p,owner,stall.place);
+    return true;
+  }
+  function tickMarketStalls() {
+    for (const stall of w.marketStalls) {
+      if (!stall.ends || stall.closedAt) continue;
+      const owner=P[stall.ownerId];
+      if (w.t<stall.ends&&stall.stock!==0&&![2,3,7,8].includes(w.weather)&&owner&&!owner.dead&&!owner.emergency&&
+          !owner.path&&owner.inside==null&&Math.hypot(owner.x-stall.x,owner.y-stall.y)<24) continue;
+      stall.closedAt=w.t;stall.ends=Math.min(w.t,stall.ends);
+      if(owner&&!owner.dead&&stall.item&&stall.stock>0)owner.bag[stall.item]=(owner.bag[stall.item]||0)+stall.stock;
+      if(owner&&!owner.dead&&owner.action?.startsWith('摆摊 ·')){
+        owner.hold=w.t;owner.due=w.t;owner.action='收摊';
+      }
+      stall.stock=0;
+      log('经营', stall.name+' 收摊，成交 '+stall.sales+' 笔，实收 ¥'+stall.total,owner,null,stall.place);
+    }
+    if(w.marketStalls.length>40)w.marketStalls=w.marketStalls.filter((s,i,a)=>i>=a.length-40||s.ends>w.t);
   }
 
   // 网购平台与快递驿站闭环：下单扣款 → 运输中 → 抵达快递站 → 居民取件并启用（轮椅/自行车/雨伞/生活用品）
@@ -482,5 +651,5 @@ export function cityOS(w, log, buildings, feel, relation, onAward) {
     }
   }
 
-  return { tick, callHotline, disposeTrash, tickConstruction, dailyTender, marketTender, orderOnline, tickParcels };
+  return { tick, callHotline, disposeTrash, tickConstruction, dailyTender, districtTender, marketTender, startStall, roadsideStallPoint, findStalls, buyStall, orderOnline, tickParcels };
 }

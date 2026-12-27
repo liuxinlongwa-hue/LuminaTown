@@ -1,32 +1,42 @@
 const palette = {
-  grass: '#879870', shadow: '#6b7b5d', stone: '#c7bca6',
-  trim: '#eee0c7', wood: '#785943', soil: '#765747',
-  glass: '#77939a', lit: '#ffc77f', leaf: '#627e4c', tip: '#8a9f62',
+  grass: '#9ec07c', shadow: '#7b9868', stone: '#dfd8c8',
+  trim: '#f7f1e3', wood: '#87644b', soil: '#80614e',
+  glass: '#7ec0cc', lit: '#ffd787', leaf: '#75b060', tip: '#9fd07d',
 };
 const skipped = new Set([7]);
-const home = ['home', '#e6c5a4', '#a95d46'];
-const flats = ['flats', '#dcc5a9', '#7b7569'];
-const factory = ['factory', '#a59e8d', '#666e68'];
+const home = ['home', '#f4e6cf', '#c96f53'];
+const flats = ['flats', '#eee3cf', '#8c867c'];
+const factory = ['factory', '#d9d3c5', '#76827c'];
 
 const landmarks = {
-  0: ['market', '#e9d9ae', '#6b815d'], 1: ['clinic', '#ebdfcb', '#a95c56'],
-  2: ['school', '#dfb98b', '#98614d'], 3: ['restaurant', '#d8ab87', '#9e5443'],
-  6: factory, 8: ['bank', '#d0c2aa', '#76796e'],
-  9: ['police', '#c1c8c1', '#596d7a'], 42: ['bar', '#ae8779', '#694c55'],
-  44: ['library', '#c9a18a', '#786453'], 45: ['cafe', '#dbc0a5', '#668277'],
-  46: ['gym', '#c3bba8', '#566c68'], 47: ['inn', '#ddbb98', '#9c6c55'],
-  49: ['pet', '#dfc6ad', '#81718d'], 50: ['school', '#e2c59d', '#92614e'], 51: ['school', '#e2c59d', '#92614e'],
-  52: ['school', '#e2c59d', '#92614e'], 53: ['civic', '#e7d9bd', '#777e6d'], 54: ['civic', '#e7d9bd', '#777e6d'],
+  0: ['market', '#f5e7c4', '#6d9468'], 1: ['clinic', '#f7f4ec', '#d16258'],
+  2: ['school', '#f0d2a8', '#b86c54'], 3: ['restaurant', '#ecc39f', '#c2614d'],
+  6: factory, 8: ['bank', '#e8dfd0', '#7e867c'],
+  9: ['police', '#dce4e8', '#527394'], 42: ['bar', '#c49d90', '#7b5563'],
+  44: ['library', '#e0bea8', '#8a725d'], 45: ['cafe', '#f0dcc5', '#689184'],
+  46: ['gym', '#dcd6c6', '#5e7e7a'], 47: ['inn', '#f0d4b2', '#b57b60'],
+  49: ['pet', '#f0dcc7', '#9481a3'], 50: ['school', '#f0d7b2', '#b06d58'], 51: ['school', '#f0d7b2', '#b06d58'],
+  52: ['school', '#f0d7b2', '#b06d58'], 53: ['civic', '#f5ebd6', '#868f7c'], 54: ['civic', '#f5ebd6', '#868f7c'],
 };
 
-export function village(pen, B, night) {
+export function village(pen, B, night, season = 0) {
+  // 确定性哈希：让每栋建筑的模块化拼装风格稳定不闪烁
+  const hashOf = (b, salt = 0) => {
+    const s = String(b.id) + ':' + String(b.industryKey || '') + ':' + String(b.name || '') + ':' + salt;
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return Math.abs(h);
+  };
   for (const b of B) {
     if (skipped.has(b.id) || b.kind === -1) continue;
-    const { x, y, id, kind } = b;
-    const box = (u, v, z, w, d, h, color) => pen.box(x + u, y + v, z, w, d, h, color);
-    const ball = (u, v, z, rx, ry, rz, color) => pen.ball(x + u, y + v, z, rx, ry, rz, color);
-    const rod = (a, c, r, color) => pen.rod(x + a[0], y + a[1], a[2], x + c[0], y + c[1], c[2], r, color);
-    const tri = (a, c, d, color) => pen.tri(...[a, c, d].map(([u, v, z]) => [x + u, y + v, z]), color);
+    const { x, y, id, kind, yaw = 0 } = b;
+    const scale=[4,5,10,11,43].includes(id)?1:1.42
+    const cy = Math.cos(yaw)*scale, sy = Math.sin(yaw)*scale;
+    const rotXY = (u, v) => [x + u * cy - v * sy, y + u * sy + v * cy];
+    const box = (u, v, z, w, d, h, color) => { const [px, py] = rotXY(u, v); pen.box(px, py, z*scale, w*scale, d*scale, h*scale, color, yaw); };
+    const ball = (u, v, z, rx, ry, rz, color) => { const [px, py] = rotXY(u, v); pen.ball(px, py, z*scale, rx*scale, ry*scale, rz*scale, color); };
+    const rod = (a, c, r, color) => { const [ax, ay] = rotXY(a[0], a[1]), [cx, cy2] = rotXY(c[0], c[1]); pen.rod(ax, ay, a[2]*scale, cx, cy2, c[2]*scale, r*scale, color); };
+    const tri = (a, c, d, color) => pen.tri(...[a, c, d].map(([u, v, z]) => { const [px, py] = rotXY(u, v); return [px, py, z*scale]; }), color);
     const quad = (a, c, d, e, color) => { tri(a, c, d, color); tri(a, d, e, color); };
     const tree3D = (u, v, s = 1, pine = false) => {
       if (pine) {
@@ -67,18 +77,20 @@ export function village(pen, B, night) {
       continue;
     }
     if (id === 10) {
-      // 3D 墓园：石墙、铁艺门柱与四周立体柏树
-      box(0, -4, 0.2, 138, 82, 0.3, '#889c5f');
-      box(0, -4, 0.45, 12, 74, 0.25, '#c7c197');
-      box(0, -4, 0.45, 108, 9, 0.25, '#c7c197');
+      // 3D 扩大版墓园（位于偏远东北郊）：宽阔石墙、步道、铁艺门柱与四周苍翠柏树林
+      box(0, -8, 0.2, 224, 144, 0.3, '#84985a');
+      box(0, -8, 0.45, 16, 132, 0.25, '#c7c197');
+      box(0, -8, 0.45, 186, 12, 0.25, '#c7c197');
       for (const sx of [-1, 1]) {
-        box(sx * 16, 20, 10, 6.5, 6.5, 20, '#626b64');
-        box(sx * 16, 20, 21, 8.5, 8.5, 2.5, '#cfd0be');
-        tree3D(sx * 60, -24, 1.05, true);
-        tree3D(sx * 60, 16, 0.9, true);
-        box(sx * 38, 28, 4.5, 38, 1.4, 9, '#3e4742');
+        box(sx * 22, 48, 11, 7.5, 7.5, 22, '#626b64');
+        box(sx * 22, 48, 23, 9.5, 9.5, 2.8, '#cfd0be');
+        tree3D(sx * 96, -54, 1.15, true);
+        tree3D(sx * 96, -8, 1.05, true);
+        tree3D(sx * 96, 36, 0.98, true);
+        tree3D(sx * 54, -64, 1.0, true);
+        box(sx * 64, 58, 5, 76, 1.6, 10, '#3e4742');
       }
-      box(0, 20, 21, 36, 2.8, 3.2, '#4e5650');
+      box(0, 48, 23, 48, 3.0, 3.6, '#4e5650');
       continue;
     }
     if (id === 4 || id === 5) {
@@ -102,10 +114,20 @@ export function village(pen, B, night) {
       }
       continue;
     }
-    const type = kind >= 3 ? factory : landmarks[id] ?? ((id >= 12 && id <= 41) || (kind >= 0 && kind <= 2) ? home : undefined);
+    const homeStyles = [
+      ['home', '#f4e6cf', '#c96f53'], // 奶油陶土小屋
+      ['home', '#d88b74', '#8e5144'], // 暖红砖房
+      ['home', '#faf6ee', '#5b8291'], // 象牙白小洋楼
+      ['flats', '#eee3cf', '#8c867c'], // 暖沙色多层公寓
+    ];
+    const dynHome = ((id >= 12 && id <= 41) || (kind >= 0 && kind <= 2))
+      ? (/桂花/.test(`${b.district ?? ''} ${b.name ?? ''}`) ? flats : homeStyles[id % homeStyles.length])
+      : undefined;
+    const type = kind >= 3 ? factory : landmarks[id] ?? dynHome;
     if (!type) continue;
-    const [style, wall, accent] = type === home && /桂花/.test(`${b.district ?? ''} ${b.name ?? ''}`) ? flats : type;
-    const glass = night ? palette.lit : palette.glass;
+    const [style, wall, accent] = type;
+    // 静态窗户保持通透玻璃；夜间亮灯由 map.mjs 按“家里有人且未睡着 / 商铺营业中 / 医院警局值守”实时动态开关！
+    const glass = palette.glass;
     const window = (u, z, w, h, v = 24.16, rot = 0) => {
       if (rot === 0) {
         box(u, v, z, w + 2.2, 0.75, h + 2.2, palette.trim);
@@ -122,19 +144,26 @@ export function village(pen, B, night) {
         box(u + rot * 0.65, v, z - h / 2 - 1.1, 1.8, w + 3.4, 0.9, palette.stone);
       }
     };
-    const lushTree = (u, v, s = 1, side = 1) => {
-      box(u + 1.2, v - 1.2, 0.19, 16 * s, 18 * s, 0.1, palette.shadow);
-      // 树根底座与分叉树干
+    const lushTree = (u, v, s = 1, side = 1, seed = id) => {
+      // 低多边形几何切面树（饱满二十面体粉樱云团 / 高大水滴形抹茶树）
       box(u, v, 1.2 * s, 3.6 * s, 3.6 * s, 2.4 * s, '#5b4230');
-      rod([u, v, 0.4], [u + side * 0.6 * s, v, 11 * s], 1.35 * s, palette.wood);
-      rod([u + side * 0.3 * s, v, 7.5 * s], [u - 4.2 * s, v + 1.6 * s, 14.5 * s], 0.85 * s, palette.wood);
-      rod([u + side * 0.3 * s, v, 8.2 * s], [u + 4.4 * s, v - 1.8 * s, 15.2 * s], 0.85 * s, palette.wood);
-      // 多层自然渐变树冠
-      ball(u, v, 15.5 * s, 7.4 * s, 6.8 * s, 7.2 * s, '#3f6338');
-      ball(u - 4.4 * s, v + 1.4 * s, 15.2 * s, 5.4 * s, 5.0 * s, 5.2 * s, palette.leaf);
-      ball(u + 4.4 * s, v - 1.6 * s, 16.0 * s, 5.2 * s, 4.8 * s, 5.0 * s, '#567f47');
-      ball(u - 1.5 * s, v - 2.2 * s, 20.0 * s, 5.4 * s, 4.8 * s, 5.2 * s, palette.tip);
-      ball(u + 1.6 * s, v + 1.8 * s, 20.8 * s, 4.2 * s, 3.8 * s, 4.2 * s, '#8fb265');
+      rod([u, v, 0.4], [u + side * 0.5 * s, v, 13 * s], 1.5 * s, '#664733');
+      const springCherry = season === 0 && (seed % 3 === 0);
+      const autumnMaple = season === 2 && (seed % 3 === 0);
+      if (springCherry) {
+        rod([u, v, 8.2 * s], [u - 4.2 * s, v + 1.8 * s, 15.2 * s], 0.9 * s, '#664336');
+        rod([u, v, 8.8 * s], [u + 4.2 * s, v - 1.8 * s, 15.8 * s], 0.9 * s, '#664336');
+        ball(u, v, 18.8 * s, 9.8 * s, 9.6 * s, 8.8 * s, '#e87ca0');
+        ball(u - 5.2 * s, v + 2.4 * s, 17.5 * s, 7.0 * s, 6.8 * s, 6.4 * s, '#f59eb9');
+        ball(u + 5.0 * s, v - 2.2 * s, 18.2 * s, 6.6 * s, 6.4 * s, 6.0 * s, '#ffc2d6');
+        ball(u - 0.8 * s, v - 1.2 * s, 24.0 * s, 6.2 * s, 6.0 * s, 5.6 * s, '#ffc2d6');
+      } else {
+        const c1 = season === 2 ? (autumnMaple ? '#c95a44' : '#d6a042') : season === 3 ? '#6d877c' : '#5c9944';
+        const c2 = season === 2 ? (autumnMaple ? '#e67652' : '#ebc058') : season === 3 ? '#98b0a7' : '#78b556';
+        ball(u, v, 20.5 * s, 9.2 * s, 9.0 * s, 12.2 * s, c1);
+        ball(u - 3.6 * s, v + 2.0 * s, 17.2 * s, 6.4 * s, 6.2 * s, 7.6 * s, c2);
+        ball(u + 3.4 * s, v - 1.8 * s, 22.8 * s, 5.4 * s, 5.2 * s, 6.2 * s, c2);
+      }
     };
 
     box(0, 0, 0.06, 108, 62, 0.12, palette.grass);
@@ -151,7 +180,8 @@ export function village(pen, B, night) {
       ball(u - side * 2, 12, 4.4, 3.8, 3.4, 2.2, palette.tip);
     }
 
-    const height = style === 'flats' ? 59 : style === 'home' ? 23 : 29;
+    // 真实微缩城市比例：住宅/公寓/公共建筑按真实层高比例拔高，告别“房子和人一样高”的玩具感
+    const height = style === 'flats' ? 78 : style === 'home' ? 32 : 36;
     const half = style === 'home' ? 27 : style === 'factory' ? 36 : 33;
     box(0, 1, height / 2, half * 2, 46, height, wall);
     box(0, 1, 1.2, half * 2 + 0.5, 46.5, 2.4, palette.stone);
@@ -243,66 +273,154 @@ export function village(pen, B, night) {
         tri([0, 18, 44], [0, 18, 39], [8, 18, 42], accent);
         break;
       case 'factory': {
-        // 参数化建筑蓝图引擎：优先按真实名称判断，避免“休闲娱乐城/科技大厦”误建成烘焙厂！
+        // 活体模块化 3D 建筑拼装引擎：按 industryKey + name + 确定性种子动态组合【体量 × 材质 × 屋顶 × 门头 × 夜景 × 门前小品】，360 行绝不重样！
         const nm = String(b.name || '');
-        if (/娱乐|影院|游乐|夜市|KTV|商业街|商城/.test(nm)) {
-          // 豪华休闲娱乐城 / 综合商业街：金色檐口、双柱门廊、红毯台阶、巨幕霓虹招牌与发光穹顶（无烟囱无粮罐）
-          box(0, 1, 24, half * 2 + 8, 50, 48, '#f0e7db');
-          box(0, 1, 49.5, half * 2 + 12, 54, 4, '#c99f42');
-          box(0, 29, 1.2, 30, 8, 2.4, '#c44545'); // 红毯迎宾台阶
-          for (const s of [-18, 18]) {
-            rod([s, 27.5, 1.5], [s, 27.5, 22], 1.8, '#f4ebd4');
-            ball(s, 27.5, 22.8, 2.4, 2.4, 1.6, '#d9b152');
-          }
-          box(0, 27.5, 20, half * 1.85, 8, 2.6, '#d94d70');
-          for (const u of [-24, -12, 0, 12, 24]) box(u, 27.5, 21.5, 5.5, 8.2, 0.5, night ? '#fff3a1' : '#ffe6b8');
-          box(0, 26.2, 35, 42, 1.6, 10, night ? '#ff7ad9' : '#e87fa8');
-          box(0, 27.2, 35, 36, 0.6, 4.5, '#fff6cf');
-          ball(0, -1, 56, 18, 15, 12, night ? '#59d2e8' : '#4fa8c2');
-          rod([0, -1, 66], [0, -1, 74], 0.8, '#d9b152');
-          ball(0, -1, 75, 2.2, 2.2, 2.2, night ? '#ffe478' : '#e0ba58');
-          for (const s of [-1, 1]) {
-            box(s * 26, 2, 54, 13, 13, 9, s < 0 ? '#e0607c' : '#52b08a');
-            box(s * 27, 26.8, 13, 12, 0.9, 14, night ? '#ffe48c' : '#8ed0eb');
-          }
-        } else if (/大厦|公司|科技|电子|信息|中心|售楼|车行|4S/.test(nm)) {
-          // 商业大厦 / 科技写字楼 / 售楼部：玻璃幕墙高层塔楼、逐层亮灯与屋顶停机坪/天线
-          box(0, 1, 56, 56, 42, 72, '#54738a');
-          for (let f = 0; f < 5; f++) {
+        const ik = String(b.industryKey || '');
+        const h1 = hashOf(b, 1), h2 = hashOf(b, 2), h3 = hashOf(b, 3);
+        const closed = !!b.closed;
+
+        // 停业空铺状态：自动拉下灰暗金属卷帘门 + 门前红底「法拍招租」牌
+        if (closed) {
+          box(0, 24.7, 9.5, 28, 1.2, 16, '#6e767d');
+          for (const z of [4, 7, 10, 13, 16]) box(0, 25.4, z, 26, 0.3, 0.5, '#96a0a8');
+          box(19, 27.5, 5.2, 8.5, 1.4, 7.2, '#b83c34'); // 法拍招租立牌
+          box(19, 28.3, 5.4, 6.6, 0.4, 3.4, '#fff2cf');
+          break;
+        }
+
+        // 1) 现代青绿反光玻璃幕墙摩天大厦 / 写字楼 / 创投中心（6–11 层错落 + 斜切玻璃顶冠 + 空中花园）
+        if (ik === 'office_tower' || /大厦|写字楼|创投|商业中心/.test(nm)) {
+          const towerFloors = 5 + (h1 % 6); // 5~10 层错落天际线
+          const towerH = 24 + towerFloors * 13;
+          const glassPal = [['#568b94', '#8ed0d6', '#eef3f5'], ['#4d7b8c', '#8acbe0', '#f2f5f7'], ['#6c7f8c', '#b4d6e0', '#f4f0e8']][h2 % 3];
+          box(0, 1, 11, 66, 50, 22, '#ebe7de'); // 奶油石材挑高裙房
+          box(0, 26.4, 10, 26, 2.2, 15, night ? '#ffe5a8' : glassPal[1]);
+          box(0, 1, 22 + (towerH - 22) / 2, 54, 42, towerH - 22, glassPal[0]);
+          for (let f = 0; f < towerFloors; f++) {
+            const zf = 29 + f * 13;
             const lit = night && ((f + id) % 3 !== 0);
-            box(0, 22.3, 30 + f * 13, 50, 0.7, 8.5, lit ? '#ffe099' : '#8dc5e0');
-            box(0, -20.3, 30 + f * 13, 50, 0.7, 8.5, lit ? '#ffd480' : '#7cb0cc');
+            const colF = lit ? ((f + h1) % 2 ? '#ffe4a3' : '#c8ecff') : glassPal[1];
+            box(0, 22.3, zf, 48, 0.8, 7.6, colF);
+            box(0, -20.3, zf, 48, 0.8, 7.6, lit ? '#ffd88a' : glassPal[1]);
+            box(-27.3, 1, zf, 0.8, 34, 7.6, colF);
+            box(27.3, 1, zf, 0.8, 34, 7.6, colF);
+            box(0, 1, zf - 5.2, 55.8, 43.8, 1.3, glassPal[2]);
           }
-          box(0, 1, 94, 58, 44, 3, '#3c5568');
-          box(0, 1, 99, 24, 18, 7, '#455966');
-          rod([0, 1, 102], [0, 1, 122], 0.9, '#b9c6ce');
-          ball(0, 1, 123, 1.8, 1.8, 1.8, '#ff4d4d');
-          box(0, 26, 15, 36, 7.5, 2.2, '#2d516c');
-        } else if (/食品|面包|面粉|饮料|乳/.test(nm) || kind === 3) {
-          // 食品厂：洁净白绿立面、两个圆筒储粮罐与装卸雨棚
-          box(0, 1, height + 1.2, half * 2 + 2, 48, 2.4, '#e9f2ea');
-          for (const u of [18, 29]) {
-            rod([u, -10, 0.5], [u, -10, 44], 5.6, '#d6e0dc');
-            ball(u, -10, 44, 5.6, 5.6, 2.8, '#88a894');
+          box(0, 1, towerH + 1.6, 56, 44, 3.0, glassPal[2]);
+          if (h3 % 3 === 0) {
+            // 现代微缩建筑标志性斜切玻璃顶冠（Angled Crown）
+            quad([-26, -20, towerH + 3], [26, -20, towerH + 3], [26, 22, towerH + 3], [-26, 22, towerH + 17], glassPal[1]);
+            tri([-26, -20, towerH + 3], [-26, 22, towerH + 17], [-26, 22, towerH + 3], glassPal[2]);
+            tri([26, -20, towerH + 3], [-26, 22, towerH + 17], [26, 22, towerH + 3], glassPal[0]);
+          } else if (h3 % 3 === 1) {
+            box(0, 1, towerH + 3.5, 42, 30, 0.8, '#7ab562'); // 空中屋顶花园
+            ball(-12, 6, towerH + 7, 5.5, 5.5, 4.5, '#f5b0c6');
+            ball(12, -5, towerH + 7, 5.0, 5.0, 4.2, '#95cc76');
+          } else {
+            box(-10, -5, towerH + 6.5, 22, 16, 9, glassPal[1]); // 玻璃退台顶阁
+            box(-10, -5, towerH + 11.4, 24, 18, 1.2, glassPal[2]);
           }
-          box(-14, 27, 13, 28, 6.5, 1.8, '#6a9e79');
-          box(-14, 24.5, 7, 16, 0.8, 13, '#cfd9d3');
-        } else if (/木|家具|锯|建材/.test(nm) || kind === 5) {
-          // 木材厂：木构斜棚、露天原木堆与高烟囱
-          for (const u of [15]) { rod([u, -11, 29], [u, -11, 50], 2.7, '#846759'); rod([u, -11, 49], [u, -11, 51], 3.1, '#664a3a'); }
-          box(0, 1, height + 2.2, half * 2 + 4, 48, 2.4, '#8c5e3a');
-          for (let r = 0; r < 3; r++) for (let c = 0; c < 4 - r; c++) {
-            rod([-30 + c * 4 + r * 2, 26, 2 + r * 3.4], [-14 + c * 4 + r * 2, 26, 2 + r * 3.4], 1.7, '#7c5334');
+          rod([0, 1, towerH + 3], [0, 1, towerH + 22], 0.95, '#e8eef2');
+          ball(0, 1, towerH + 23, 1.8, 1.8, 1.8, '#ff4d45');
+          box(0, 27, 21, 42, 7.2, 2.0, glassPal[2]);
+          break;
+        }
+
+        // 2) 真实煤矿：高耸矿井提升架 + 倾斜传送带 + 露天黑煤山
+        if (ik === 'coal_mine' || /煤矿|煤业|矿业/.test(nm)) {
+          box(0, 1, height + 1.8, half * 2 + 2, 46, 3.0, '#464a4f');
+          for (const s of [-10, 10]) {
+            rod([s, -8, 1], [s * 0.5, -8, 56], 1.3, '#5c636b');
+            rod([s, 6, 1], [s * 0.5, -4, 56], 1.3, '#5c636b');
+          }
+          box(0, -6, 56, 14, 8, 2.4, '#e09b2d'); // 矿井天轮支架
+          ball(0, -6, 59, 4.5, 1.5, 4.5, '#30363d');
+          rod([-26, 26, 3], [-6, 10, 22], 2.2, '#5a6066'); // 煤炭传送带
+          ball(-24, 27, 3.6, 11, 8, 5.5, '#25282c'); // 露天原煤堆
+          ball(-16, 29, 2.6, 7, 6, 3.8, '#1e2124');
+          break;
+        }
+
+        // 3) 真实钢铁厂：双高炉反应塔 + 红白警示高烟囱 + 银灰钢材堆
+        if (ik === 'steel_mill' || /钢铁|特钢|冶金/.test(nm)) {
+          box(0, 1, height + 2, half * 2 + 4, 48, 3.2, '#4e5861');
+          for (const u of [14, 26]) {
+            rod([u, -10, 1], [u, -10, 58], 3.4, '#6d7882');
+            rod([u, -10, 48], [u, -10, 54], 3.6, '#d6453a'); // 航空红白警示环
+          }
+          for (const u of [-18, -4]) {
+            rod([u, -8, 1], [u, -8, 44], 6.2, '#7d8994'); // 高炉主体
+            ball(u, -8, 44, 6.2, 6.2, 3.2, '#46525c');
+          }
+          for (let r = 0; r < 3; r++) box(-20, 27.5, 1.8 + r * 2.2, 22, 4.5, 1.6, '#9aa6b2'); // 成品钢材堆
+          break;
+        }
+
+        // 4) 娱乐夜生活（私人影院 / KTV / Livehouse / 剧本杀 / 电竞馆）：浅灰/绛紫潮酷立面 + 明亮粉青霓虹边框
+        if (['private_cinema', 'ktv', 'livehouse', 'script_kill', 'esports_hub'].includes(ik) || /影院|KTV|Livehouse|酒馆|剧本杀|电竞|娱乐/.test(nm)) {
+          const neonCols = [['#ff6bb5', '#5ce6ff'], ['#b572ff', '#ffd257'], ['#54ccff', '#ff647f'], ['#4de3ad', '#ff7cc2']][h1 % 4];
+          const bodyCol = ['#464e63', '#524660', '#3d5161'][h2 % 3];
+          const extraH = 42 + (h3 % 3) * 10;
+          box(0, 1, extraH / 2, half * 2 + 4, 48, extraH, bodyCol);
+          box(0, 1, extraH + 1.6, half * 2 + 8, 52, 2.8, neonCols[0]);
+          box(0, 27, 1.0, 26, 7.5, 2.0, ik === 'private_cinema' ? '#d95757' : '#535e73'); // 迎宾台阶
+          box(0, 25.8, extraH - 9, 44, 1.6, 8.8, neonCols[0]); // 全天候明快霓虹灯箱
+          box(0, 26.8, extraH - 9, 36, 0.7, 3.8, night ? '#fff9db' : neonCols[1]);
+          for (const s of [-24, 24]) box(s, 25.4, extraH / 2, 1.5, 1.5, extraH - 4, neonCols[1]); // 竖向霓虹光带
+          if (h2 % 2 === 0) ball(0, 0, extraH + 7, 14, 12, 8, night ? neonCols[1] : '#76c7de');
+          break;
+        }
+
+        // 5) 新中式茶室：青瓦坡顶 + 暖木格栅 + 红灯笼
+        if (ik === 'tea_house' || /茶室|茶空间|茗茶/.test(nm)) {
+          box(0, 1, 20, half * 2 + 2, 46, 40, '#ece3d0');
+          quad([-38, -24, 41], [38, -24, 41], [34, 0, 52], [-34, 0, 52], '#3f4c52');
+          quad([-34, 0, 52], [34, 0, 52], [38, 26, 41], [-38, 26, 41], '#4d5c63');
+          for (const u of [-14, -7, 7, 14]) box(u, 24.8, 12, 1.2, 0.8, 18, '#7a5133'); // 木格栅
+          for (const s of [-12, 12]) ball(s, 27.5, 19, 2.2, 2.2, 2.8, night ? '#ff6347' : '#c94136'); // 门前红灯笼
+          break;
+        }
+
+        // 6) 餐饮咖啡烘焙（咖啡馆 / 私房菜 / 烘焙）：莫兰迪外墙 + 条纹布艺遮阳篷 + 露天伞座
+        if (['coffee_shop', 'private_kitchen', 'bakery', 'dried_fruit'].includes(ik) || /咖啡|私房|饭店|火锅|餐厅|烘焙|面包|果干/.test(nm)) {
+          const wallC = ['#f4ead8', '#e6d3bd', '#dce6d8', '#ead7cc'][h1 % 4];
+          const awnC = ['#c85a48', '#467a5e', '#3b6d8c', '#c98838'][h2 % 4];
+          const hStore = 36 + (h3 % 2) * 14;
+          box(0, 1, hStore / 2, half * 2, 46, hStore, wallC);
+          box(0, 1, hStore + 1.2, half * 2 + 3, 49, 2.2, awnC);
+          box(0, 26.8, 18.5, half * 1.65, 6.2, 1.4, awnC);
+          for (const u of [-20, -10, 0, 10, 20]) box(u, 26.8, 19.3, 3.2, 6.2, 0.3, '#fffaf0');
+          // 门前露天咖啡伞与圆桌
+          for (const s of [-22, 22]) {
+            rod([s, 29, 0.2], [s, 29, 12], 0.55, '#6e4f35');
+            ball(s, 29, 12.2, 5.5, 5.5, 1.6, awnC);
+            ball(s, 29, 5.5, 3.4, 3.4, 0.5, '#b88b5a');
+          }
+          break;
+        }
+
+        // 7) 丽人美业 / 文化艺术 / 书吧画廊 / 诊所 / 科技传媒工作室：极简奶油/艺术拱门/退台露台自由拼装
+        const artWalls = ['#f7f2e8', '#f2e4e4', '#e4eef0', '#eae6f2', '#e8eee4'][h1 % 5];
+        const artTrim = ['#d48a94', '#5c8c8a', '#7c6da8', '#c9975b', '#4d7a64'][h2 % 5];
+        const modFloors = 2 + (h3 % 3); // 2~4 层灵活变化
+        const modH = 16 + modFloors * 13;
+        box(0, 1, modH / 2, half * 2, 46, modH, artWalls);
+        box(0, 1, modH + 1.2, half * 2 + 2.4, 48, 2.2, artTrim);
+        // 退台露台或玻璃艺术展窗
+        box(0, 24.6, 12, 34, 1.0, 15, night ? '#ffe8b0' : '#9ccbe0');
+        box(0, 25.4, 21, 38, 1.8, 3.6, artTrim); // 现代极简招牌条
+        if (modFloors >= 3) {
+          box(0, 24.4, 33, 38, 0.8, 10, night ? '#ffdf9e' : '#8ec1d6');
+        }
+        if (h1 % 2 === 0) {
+          // 门前双花箱绿植
+          for (const s of [-22, 22]) {
+            box(s, 27.5, 2.0, 7.5, 4.2, 4.0, '#c7bca6');
+            ball(s, 27.5, 5.4, 3.4, 2.8, 2.8, '#5a9155');
           }
         } else {
-          // 通用/机械工坊：锯齿形工业屋顶、卷帘货门与双烟囱
-          for (const u of [15, 25]) {
-            rod([u, -11, 29], [u, -11, 49], 2.7, '#846759');
-            rod([u, -11, 48], [u, -11, 50], 3.1, accent);
-          }
-          box(-16, -5, 32, 21, 13, 5, '#bbab91');
-          box(-16, 24.5, 7.5, 18, 0.6, 14, '#7d8a91');
-          for (const z of [4, 7, 10, 13]) box(-16, 24.9, z, 17, 0.25, 0.45, '#b8c3c9');
+          // 屋顶艺术采光玻璃穹顶
+          ball(0, 0, modH + 5, 12, 10, 6.5, night ? '#ffe49e' : '#9ad0e6');
         }
         break;
       }
@@ -356,20 +474,41 @@ export function village(pen, B, night) {
         for (const u of [-22, 22]) box(u, 24.73, 12, 15, 0.45, 1, palette.trim);
         break;
       case 'inn':
-        for (const u of [-22, 22]) box(u, 24.7, 23.6, 8, 0.6, 3, glass);
+        // 松风星级酒店：大堂迎宾雨棚 + 暖金屋顶星级灯牌 + 两侧法式小阳台
+        box(0, 29, 13.5, 22, 10, 1.6, '#b86a4c');
+        for (const s of [-9, 9]) rod([s, 33, 0.2], [s, 33, 13], 0.65, '#e8ddc8');
+        box(0, 26.5, 0.9, 24, 9, 1.8, '#d95757'); // 红毯迎宾阶
+        box(0, 20, height + 5.5, 24, 2.2, 5.2, '#2d3948');
+        box(0, 21.3, height + 5.5, 20, 0.6, 3.0, night ? '#ffd787' : '#f2c868');
+        for (const u of [-22, 22]) {
+          box(u, 24.7, 23.6, 8, 0.6, 3, glass);
+          box(u, 26.2, 16.5, 10, 3.2, 0.8, '#e8dfc8');
+        }
         break;
       case 'pet':
         for (const u of [-3, 0, 3]) ball(u, 24.65, 25, 1.12, 0.45, 1.25, accent);
         ball(0, 24.65, 22.4, 2.2, 0.5, 1.5, accent);
         break;
       case 'bar':
-        box(0, 24.65, 23.8, 12, 0.5, 1.2, night ? '#d99082' : accent);
+        // 月光酒吧：潮流霓虹招牌 + 暖光雨棚
+        box(0, 25.0, 23.8, 20, 1.2, 4.2, '#222836');
+        box(0, 25.8, 23.8, 17, 0.6, 2.2, night ? '#ff6bb5' : '#d65d8f');
+        box(0, 26.5, 15.2, 22, 5.2, 1.0, '#384152');
+        for (const s of [-11, 11]) ball(s, 26.5, 14.4, 1.2, 1.2, 1.2, night ? '#5ce6ff' : '#7ec2db');
         break;
       case 'cafe':
-        rod([24, 22, 0.2], [24, 22, 7], 0.55, palette.wood);
-        ball(24, 22, 7.3, 4, 3.2, 0.6, palette.wood);
+        // 河岸咖啡馆：红白条纹遮阳篷 + 露天咖啡阳伞双人座
+        for (let i = -3; i <= 3; i++) box(i * 4.2, 27.5, 14.5, 4.0, 6.2, 1.1, i % 2 ? '#fff8eb' : '#d96858');
+        for (const sx of [-22, 22]) {
+          rod([sx, 25, 0.2], [sx, 25, 10.5], 0.5, '#6e4e35');
+          ball(sx, 25, 11.2, 5.2, 5.2, 1.6, sx < 0 ? '#f0866e' : '#f4d37c');
+          box(sx, 25, 3.2, 4.2, 4.2, 0.6, '#d9c5a3');
+        }
         break;
       case 'restaurant':
+        // 拾光餐厅：门前暖红灯笼 + 绿白遮阳篷 + 户外餐座
+        for (let i = -2; i <= 2; i++) box(i * 4.8, 27.0, 14.8, 4.6, 5.2, 1.0, i % 2 ? '#fff8eb' : '#4a8c62');
+        for (const s of [-13, 13]) ball(s, 27.2, 19.5, 2.2, 2.2, 2.8, night ? '#ff6347' : '#c94136');
         box(-24, 22, 1.9, 6, 5, 3.5, palette.wood);
         box(24, 22, 1.9, 6, 5, 3.5, palette.wood);
         break;

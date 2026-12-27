@@ -5,7 +5,8 @@ const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 const mix = (a, b, n) => a + (b - a) * n;
 
 export function actor(pen, p, x, y, yaw, pose, t, weather, base=0, prevPose=pose, prevTime=t, blend=1, walkPhase=null) {
-  const {age,child,elder,size,width,skin,hair,top,pants,shoes,style,accessory}=lookFrame(p);
+  const {age,child,elder,size:body,width,skin,hair,top,pants,shoes,style,accessory}=lookFrame(p);
+  const size=body*(p.inside==null?1.32:1)
   const little=clamp((12-age)/12,0,1), senior=clamp((age-60)/25,0,1), mood=clamp(p.mood??50,0,100);
   const sad=clamp(((p.emotions?.悲痛||0)>=30?.8:(30-mood)/30),0,1);
   const happy=clamp(((p.emotions?.欣喜||0)>=40?.7:(mood-70)/30),0,1);
@@ -19,7 +20,68 @@ export function actor(pen, p, x, y, yaw, pose, t, weather, base=0, prevPose=pose
 
   const job = p.wear==='制服'?p.job: '';
   const fishing = ['cast', 'wait', 'reel', 'catch'].includes(pose);
-  const umbrella = (weather === 2 || weather === 3) && ['idle', 'walk', 'talk', 'wait'].includes(pose);
+  const umbrella = age >= 3 && [2, 3, 7].includes(weather) && !['sit', 'lie', 'sleep', 'eat', 'drink', 'cook', 'fish', 'ride'].includes(pose);
+
+  // 👶 婴儿专属 3D 表现（0~2 岁）：外出/睡觉自动坐进 3D 婴儿车，居家清醒时趴地爬行，彻底告别“缩小版成年人”！
+  if (age < 2) {
+    const isGirl = p.sex === '女';
+    const theme = isGirl ? '#f4a8c0' : '#7ec2e8';
+    const themeDark = isGirl ? '#d8829d' : '#589ec6';
+    const inStroller = pose === 'walk' || pose === 'run' || pose === 'sleep' || pose === 'lie' || p.inside == null;
+    if (inStroller) {
+      // 柔和贴地阴影
+      pen.ball(x, y, base + 0.14, 5.2, 6.2, 0.08, '#46543d');
+      const pt = ([u, v, z]) => [x + (u * c - v * s), y + (u * s + v * c), base + z];
+      const rock = (pose === 'walk' || pose === 'run') ? Math.sin(t * 7) * 0.25 : 0;
+      // 4 个小车轮 + 金属底架
+      for (const sx of [-2.8, 2.8]) {
+        for (const sy of [-3.4, 3.4]) {
+          pen.ball(...pt([sx, sy, 1.35]), 1.15, 1.35, 1.35, '#2e3338');
+          pen.ball(...pt([sx, sy, 1.35]), 0.48, 0.55, 0.55, '#d8dde2');
+        }
+        pen.rod(...pt([sx, -3.4, 1.5]), ...pt([sx, 3.4, 4.6 + rock]), 0.32, '#e8e4dc');
+        pen.rod(...pt([sx, 3.4, 1.5]), ...pt([sx, -3.4, 4.6 + rock]), 0.32, '#e8e4dc');
+      }
+      // 车篮与软垫
+      pen.box(...pt([0, 0, 5.4 + rock]), 6.2, 8.6, 3.1, theme, yaw);
+      pen.box(...pt([0, 0.3, 6.6 + rock]), 5.2, 7.2, 1.1, '#fff6e6', yaw);
+      // 半圆折叠遮阳篷（后侧）
+      pen.ball(...pt([0, -2.2, 8.0 + rock]), 3.3, 2.8, 2.6, themeDark);
+      // 推手把（后上方）
+      for (const sx of [-2.6, 2.6]) pen.rod(...pt([sx, -3.8, 5.8 + rock]), ...pt([sx, -5.8, 9.8 + rock]), 0.32, '#dcd8d0');
+      pen.rod(...pt([-2.7, -5.8, 9.8 + rock]), ...pt([2.7, -5.8, 9.8 + rock]), 0.42, '#4a4542');
+      // 躺在小被子里的圆滚滚婴儿小脑袋
+      pen.ball(...pt([0, 1.6, 7.5 + rock]), 1.95, 1.85, 1.85, skin);
+      pen.ball(...pt([0, 1.3, 8.4 + rock]), 1.85, 1.75, 1.05, theme); // 小睡帽
+      const sleeping = pose === 'sleep' || pose === 'lie' || /睡/.test(p.action || '');
+      for (const sx of [-0.65, 0.65]) pen.ball(...pt([sx, 3.15, 7.7 + rock]), 0.18, 0.12, sleeping ? 0.05 : 0.18, '#302529');
+      pen.ball(...pt([0, 3.32, 7.2 + rock]), 0.32, 0.24, 0.24, '#ff9fb8'); // 小奶嘴
+      return;
+    }
+    // 室内清醒：趴在地垫上可爱爬行！
+    pen.ball(x, y, base + 0.12, 3.6, 4.4, 0.06, '#46543d');
+    const pt = ([u, v, z]) => [x + (u * c - v * s), y + (u * s + v * c), base + z];
+    const crawl = Math.sin(t * 5.2);
+    // 水平爬服小身子
+    pen.ball(...pt([0, -0.4, 2.0]), 1.75, 2.85, 1.55, theme);
+    pen.ball(...pt([0, -2.4, 1.9]), 1.45, 1.35, 1.35, '#fff6e8'); // 小纸尿裤屁股
+    // 抬起张望的大圆脑袋 + 小奶嘴
+    pen.ball(...pt([0, 2.5, 3.35 + Math.abs(crawl) * 0.2]), 1.95, 1.85, 1.9, skin);
+    pen.ball(...pt([0, 2.2, 4.45 + Math.abs(crawl) * 0.2]), 1.75, 1.65, 0.9, hair);
+    for (const sx of [-0.65, 0.65]) pen.ball(...pt([sx, 4.1, 3.55]), 0.2, 0.12, 0.2, '#302529');
+    pen.ball(...pt([0, 4.25, 3.0]), 0.32, 0.25, 0.25, '#ff9fb8');
+    // 交替爬动的四只小手小脚
+    for (const [sx, ph] of [[-1.55, crawl], [1.55, -crawl]]) {
+      pen.rod(...pt([sx, 1.1, 1.8]), ...pt([sx * 1.15, 1.8 + ph * 1.1, 0.55]), 0.55, skin);
+      pen.rod(...pt([sx * 0.9, -2.0, 1.6]), ...pt([sx * 1.1, -2.6 - ph * 1.1, 0.55]), 0.58, themeDark);
+    }
+    return;
+  }
+
+  // 人物柔和接地阴影，消除 3D 街道行走时的漂浮感
+  if (!['sleep', 'lie', 'faint'].includes(pose)) {
+    pen.ball(x, y, base + 0.14, 4.4 * size, 3.6 * size, 0.08, '#46543d');
+  }
 
   // 每种姿势先只算出姿态量，换姿势时再和上一姿势做短暂缓动，避免硬跳。
   function poseState(name, at) {
@@ -61,6 +123,7 @@ export function actor(pen, p, x, y, yaw, pose, t, weather, base=0, prevPose=pose
       case 'catch': hands = [[.5, 3.2, 16], [2.8, 2.1, 19.8]]; break;
       case 'eat': hands[1] = [1.1, 2.8, 16 + 4 * Math.max(0, Math.sin(at * 3))]; break;
       case 'sleep': hipZ = 2.2; pitch = -Math.PI / 2; feet = [[8.5, 0], [8.9, 0]]; hands = [[-2.8, -6, 2], [2.8, -5, 2]]; break;
+      case 'faint': hipZ = 1.8; pitch = -Math.PI / 2; feet = [[8.5, 0], [8.9, 0]]; hands = [[-4.2, -1.5, 4], [3.8, 1.2, 3.5]]; break;
       case 'read': pitch += .16; hands = [[-1.5, 3.8, 15.6], [1.5, 3.8, 15.6]]; break;
       case 'work': pitch += .33; hands = [[-1.9, 4.3, 12.7], [2, 4.3, 13 + 2.3 * Math.abs(Math.sin(at * 5))]]; break;
       case 'stretch': hands = [[-4.3, .5, 25], [4.3, .5, 25]]; break;
@@ -140,6 +203,9 @@ export function actor(pen, p, x, y, yaw, pose, t, weather, base=0, prevPose=pose
   ball(torso(0, 0, 1.25), 2.55 * width, 1.75, 1.85, pants);
   if (p.sex === '女' && accessory === 5) ball(torso(0, 0, -.55), 3.05 * width, 2, 2.65, top);
   if (/厨|烘焙|屠|木匠/.test(job)) rod(torso(0, 1.65, 1), torso(0, 1.65, 5.6), 1.28, '#ece0c9');
+  // 幼童可爱围兜 / 小学生可爱彩色小书包
+  if (age >= 2 && age < 6) ball(torso(0, 2.05, length - 2.4), 1.55 * width, 0.65, 1.75, '#fff5dc');
+  if (age >= 6 && age < 14) box(torso(0, -2.35, 4.4), 3.6, 1.9, 4.4, p.sex === '女' ? '#e87c9e' : '#4d8bc9');
   if (accessory === 3 || /邮|旅/.test(job)) ball(torso(0, -2.05, 4.5), 2.1, 1.15, 2.55, '#946348');
   if (accessory === 4) {
     ball(torso(0, 0, length - .15), 2.95 * width, 2.24, 1.15, '#e5d7bb');
@@ -163,6 +229,17 @@ export function actor(pen, p, x, y, yaw, pose, t, weather, base=0, prevPose=pose
     rod(joint, elbow, .89, top);
     rod(elbow, hand, .63, skin);
     ball(hand, .7, .64, .76, skin);
+  }
+
+  // 真实手持工具渲染：伐木挥斧（chop）带木柄钢刃斧，崖边采石（hammer）带矿工铁镐！
+  if (pose === 'chop') {
+    const h = hands[1];
+    rod(h, [h[0] + 0.8, h[1] + 5.8, h[2] + 3.8], 0.42, '#7d5232');
+    box([h[0] + 0.9, h[1] + 5.6, h[2] + 3.5], 0.7, 2.8, 2.2, '#cfd6de', 0.2);
+  } else if (pose === 'hammer') {
+    const h = hands[1];
+    rod(h, [h[0] + 0.6, h[1] + 5.4, h[2] + 3.6], 0.40, '#6e492e');
+    rod([h[0] - 2.2, h[1] + 5.4, h[2] + 3.6], [h[0] + 3.4, h[1] + 5.4, h[2] + 3.6], 0.55, '#59636e');
   }
 
   const headWidth = 2.55 + child * .5;
@@ -204,13 +281,19 @@ export function actor(pen, p, x, y, yaw, pose, t, weather, base=0, prevPose=pose
     ball(head(0,0,2.6),2.6,2.6,1,'#c8a561')
   }
   if (umbrella) {
+    const UMBRELLA_PALETTE = [
+      '#f2c94c', '#56ccf2', '#6fcf97', '#eb6f70', '#f5efe6',
+      '#7fa6c9', '#9bc57c', '#d98a54', '#a78bfa', '#3d5a80',
+    ];
+    const umbCol = UMBRELLA_PALETTE[(p.id | 0) % UMBRELLA_PALETTE.length];
     const i = fishing ? 0 : 1;
     const grip = [hands[i][0] + (i * 2 - 1) * (width - 1), hands[i][1], hands[i][2] + lift];
-    rod(grip, [grip[0], 1.1, 30.5], .16, '#45434b');
-    ball([grip[0], 1.1, 29.35], 6.85, 6.85, 1.95, weather === 3 ? '#51496e' : '#ad5856');
-    for (let i = 0; i < 6; i++) {
-      const angle = i * TAU / 6;
-      rod([grip[0], 1.1, 30.2], [grip[0] + Math.cos(angle) * 6.2, 1.1 + Math.sin(angle) * 6.2, 28.88], .075, '#675368');
+    rod(grip, [grip[0], 1.1, 31.2], .16, '#45434b');
+    ball([grip[0], 1.1, 29.35], 6.85, 6.85, 2.05, umbCol);
+    ball([grip[0], 1.1, 31.5], .42, .42, .65, '#d8dee4'); // 金属伞尖
+    for (let k = 0; k < 6; k++) {
+      const angle = k * TAU / 6;
+      rod([grip[0], 1.1, 30.25], [grip[0] + Math.cos(angle) * 6.3, 1.1 + Math.sin(angle) * 6.3, 28.88], .075, '#4b5563');
     }
   }
   if (fishing) {

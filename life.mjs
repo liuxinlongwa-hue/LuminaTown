@@ -49,6 +49,7 @@ function change(p,t,key,amount,reason){
 }
 export function support(p,q,r,t){
  r.note='在困难时帮过我';r.contact=t
+ r.favorsOwed=Math.min(100,(r.favorsOwed??0)+1)
  if(!(p.helpAfter>t)){
   change(p,t,'互助',4,q.name+' 在困难时伸出了援手')
   p.helpAfter=t+day

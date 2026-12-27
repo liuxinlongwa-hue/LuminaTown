@@ -1,3 +1,7 @@
+import {buildings as B,route,walkRoute,affordable,privateTrafficBan} from './public/world.mjs'
+import {routePoint,routeDepartures,stationGate} from './world_engine.mjs'
+import {assignParking,releaseParking as releaseParkingForDrive} from './parking_state.mjs'
+
 // 拾光镇综合交通（打车/机场/高铁/地铁）与线上社交/网安监管闭环（纯逻辑，零依赖）
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const rand = n => Math.floor(Math.random() * n);
@@ -29,65 +33,175 @@ export function ensureTransit(w) {
   return w;
 }
 
-export function transitSystem(w, log, onCrimeAlert) {
+export function transitSystem(w, log, onCrimeAlert, advanceVehicle) {
   ensureTransit(w);
   const P = w.people;
 
-  function requestTaxi(p, destName = '目的地') {
-    if (!p || p.dead || p.cash < 10) return false;
-    p.cash -= 10;
-    w.transit.taxis.completed += 1;
-    w.transit.taxis.active.push({ id: p.id, name: p.name, until: w.t + 14 });
+  function taxiFare(p,b){
+    return 10+Math.min(24,Math.ceil(Math.hypot((b?.x||p.x)-(p.x||0),(b?.y||p.y)-(p.y||0))/420)*2)
+  }
+  function requestTaxi(p, destName = '目的地', b = null) {
+    if (!p || p.dead) return false;
+    if(!b)b=B[p?.dest]
+    const fare=taxiFare(p,b)
+    if (p.cash < fare) return false;
+    const busy=(w.people||[]).filter(q=>q.journey?.phase==='taxiWait'||q.journey?.phase==='drive'&&q.journey.taxi).length
+    if(busy>=2)return false;
+    p.cash -= fare;
+    w.shops[53].cash=(w.shops[53].cash||0)+fare;
+    const wait=6+((p.id||0)%4);
+    w.transit.taxis.active.push({ id:p.id, name:p.name, dest:destName, fare, until:w.t+wait, since:w.t });
     w.tokenSaved = (w.tokenSaved || 0) + 1;
-    log('交通', `${p.name} 呼叫了出租车前往${destName}（车费 ¥10）。`, p);
+    log('交通', `${p.name} 呼叫了出租车前往${destName}（约 ${wait} 分钟后到，车费 ¥${fare}）。`, p);
+    p.taxiBooking={fare,wait,until:w.t+wait,destName};
     return true;
   }
 
-  function stepFlight() {
-    const f = w.transit.flight;
-    const cycle = w.t % 240; // 每 4 游戏小时一班
-    const prev = f.status;
-    if (cycle < 18) { f.status = '进场降落'; f.progress = cycle / 18; }
-    else if (cycle < 40) { f.status = '登机停靠'; f.progress = (cycle - 18) / 22; }
-    else if (cycle < 58) { f.status = '滑行起飞'; f.progress = (cycle - 40) / 18; }
-    else { f.status = '空中巡航'; f.progress = (cycle - 58) / 182; }
-    if (f.status !== prev && f.status === '登机停靠') {
-      const pax = P.filter(p => !p.dead && p.age >= 18 && !p.emergency && !p.duty).slice(0, 3);
-      f.passengers = pax.map(x => x.name);
-      log('交通', `航班 ${f.code} 已降落拾光机场，旅客 ${f.passengers.join('、') || '若干'} 正在上下机。`);
-    } else if (f.status !== prev && f.status === '滑行起飞') {
-      log('交通', `航班 ${f.code} 从拾光机场顺利起飞。`);
+  // 每段行程仅存线路 ID 和站序，重启后继续跟随同一班车。
+  function prepare(p,mode='auto'){
+    const b=B[p.dest],auto=mode==='auto'
+    if(!b)return false
+    if(mode==='walk'||p.duty||p.escortRole||p.emergency||p.prison?.until>w.t)return auto||mode==='walk'
+    const direct=Math.hypot(b.x-p.x,b.y-p.y)
+    const owned=p.mobility==='car'&&p.parkedAt===p.at&&p.parkingSpot
+    const startOwnDrive=()=>{
+      const path=route(p,b,true,null,privateTrafficBan)
+      if(!path.length)return false
+      releaseParkingForDrive(p)
+      p.path=path.slice(0,-1);p.journey={phase:'drive',yaw:0,personal:true};p.action='驾车去'+b.name
+      return true
     }
+    const day=Math.floor(w.t/1440),badWeather=[2,3,4,5,7,8].includes(w.weather)
+    if(mode==='drive')return p.age>=18&&owned&&startOwnDrive()
+    if(auto&&owned&&p.age>=18&&p.health>=45){
+      const preferCar=direct>=520||direct>=240&&(badWeather||p.age>=68||p.energy<45||p.food<35)
+      if(preferCar&&(direct>900||(p.id+day)%5!==0)&&p.cash>=2&&startOwnDrive())return true
+    }
+    const urgent=p.ill||p.health<65||p.age>=70||p.age<12
+    const taxiWorthy=urgent&&direct>=180||direct>=520&&(badWeather||p.age>=68||p.energy<35)||direct>=650&&(p.cash||0)>=40&&(p.id+day)%4===0
+    if((mode==='taxi'||auto)&&taxiWorthy&&p.age>=12&&p.cash>=taxiFare(p,b)&&requestTaxi(p,b.name,b)){
+      p.path=[];p.journey={phase:'taxiWait',yaw:0,since:w.t,until:p.taxiBooking.until};p.action='等候出租车 · 去'+b.name
+      return true
+    }
+    if(mode==='taxi')return false
+    if(p.age<12||auto&&(direct<900||p.commandTrip||p.plan?.run))return auto
+    const speed=(p.velocity||p.pace||10)*(p.ridingBike?2:1)
+    const length=(start,path)=>{
+      let x=start.x,y=start.y,total=0
+      for(const [u,v] of path){total+=Math.hypot(u-x,v-y);x=u;y=v}
+      return total
+    }
+    let best=auto?direct*1.25/speed:Infinity,trip
+    for(const r of w.routes){
+      if(r.closed||!auto&&mode!==r.kind)continue
+      const fare={air:15,hsr:8,metro:3}[r.kind]
+      if(!fare||p.cash<fare||auto&&!affordable(p,fare+(p.plan?.cost||0)))continue
+      const lowerBound=r.stops.map(st=>Math.hypot(p.x-(st.gateX??st.x),p.y-(st.gateY??st.y))/speed)
+      const gates=new Map(),departures=r.kind==='hsr'?routeDepartures(r,w.t,450):null
+      const gate=i=>{
+        if(!gates.has(i))gates.set(i,stationGate(r.stops[i]))
+        return gates.get(i)
+      }
+      for(const [a,st] of r.stops.entries())for(const [z,end] of r.stops.entries()){
+        if(a===z||st.closed||end.closed)continue
+        const finalWalk=Math.hypot(b.x-(end.gateX??end.x),b.y-(end.gateY??end.y))/speed
+        const train=Math.abs(z-a)*(Math.ceil(1/r.speed)+8)-8
+        let minutes=lowerBound[a]+finalWalk+Math.abs(z-a)*(1/r.speed+8)+Math.max(8,(r.stops.length-1)*18)+fare*.65
+        if((departures?lowerBound[a]+finalWalk+train+fare*.65:minutes)>=best)continue
+        const entry=gate(a)
+        if(!entry.road)continue
+        const path=walkRoute(p,entry)
+        if(!path.length)continue
+        if(departures){
+          const exit=gate(z),onward=walkRoute({...p,x:exit.x,y:exit.y},b)
+          if(!exit.road||!onward.length)continue
+          const access=length(p,path)/speed,onwardTime=length(exit,onward)/speed
+          const departure=departures.find(d=>d.stop===a&&d.dir===Math.sign(z-a)&&d.t>w.t+Math.ceil(access))
+          if(!departure)continue
+          minutes=departure.t-w.t+onwardTime+train+fare*.65
+        }
+        if(minutes<best){best=minutes;trip={r,a,z,fare,st,path}}
+      }
+    }
+    if(trip){
+      const {r,a,z,fare,st,path}=trip
+      p.path=path;p.journey={phase:'access',route:r.id,a,z,fare}
+      p.action='前往'+st.name
+      return true
+    }
+    return mode==='auto'
   }
 
-  function stepHSR() {
-    const h = w.transit.hsr;
-    const cycle = w.t % 120; // 每 2 游戏小时一班高铁
-    const prev = h.status;
-    if (cycle < 14) { h.status = '进站停靠'; h.progress = cycle / 14; }
-    else if (cycle < 30) { h.status = '上下客'; h.progress = 1; }
-    else if (cycle < 46) { h.status = '驶离车站'; h.progress = 1 - (cycle - 30) / 16; }
-    else { h.status = '区间运行'; h.progress = 0; }
-    if (h.status !== prev && h.status === '进站停靠') {
-      const pax = P.filter(p => !p.dead && p.age >= 12).sort(() => Math.random() - 0.5).slice(0, 2);
-      h.passengers = pax.map(x => x.name);
-      log('交通', `高铁 ${h.code} 抵达拾光高铁站，${h.passengers.join('、') || '旅客'} 正在上下车。`);
-    }
+  function finish(p){
+    delete p.journey
+    p.path=walkRoute(p,B[p.dest])
+    if(!p.path.length){p.path=null;p.action='道路不通';p.due=w.t+10;delete p.plan}
+    else p.action='步行至'+B[p.dest].name
   }
-
-  function stepMetro() {
-    const m = w.transit.metro;
-    const stations = ['中央广场站', '桂花小区站', '医院站', '科技园站', '高铁枢纽站'];
-    const slot = Math.floor(w.t / 30);
-    const station = stations[slot % stations.length];
-    const phase = w.t % 30;
-    const status = phase < 6 ? '到站上下客' : '运行中';
-    if (m.station !== station) {
-      m.station = station;
-      const riders = P.filter(p => !p.dead && p.age >= 12).length ? P.filter(p => !p.dead && p.age >= 12).slice(0, 2).map(x => x.name) : [];
-      m.passengers = riders;
+  function advance(p){
+    const j=p.journey
+    if(!j)return false
+    if(j.phase==='taxiWait'){
+      if(w.t<j.until)return true
+      const path=route(p,B[p.dest],true,null,privateTrafficBan).slice(0,-1)
+      if(!path.length){delete p.taxiBooking;finish(p);return true}
+      p.path=path;p.journey={phase:'drive',yaw:0,taxi:true};p.action='乘坐出租车前往'+B[p.dest].name
+      log('交通',p.name+' 坐上了出租车，沿路前往'+B[p.dest].name,p)
+      return true
     }
-    m.status = status;
+    if(j.phase==='drive'){
+      if(advanceVehicle)advanceVehicle(p,46)
+      else { [p.x,p.y]=p.path.shift() }
+      if(Number.isFinite(p.dirX)&&Number.isFinite(p.dirY))p.journey.yaw=Math.atan2(p.dirY,p.dirX)
+      if(!p.path.length){
+        const taxi=!!j.taxi
+        if(taxi)w.transit.taxis.completed+=1
+        if(!taxi&&['car','ev','moto'].includes(p.mobility))assignParking(w,p,p.dest,{x:p.x,y:p.y,angle:Math.atan2(p.dirY||0,p.dirX||1)})
+        delete p.taxiBooking
+        p.motion={kind:'exit',until:w.t+2}
+        log('交通',p.name+(taxi?' 乘坐出租车抵达':' 停车入位后下车')+'，步行前往'+B[p.dest].name,p,null,p.dest)
+        finish(p)
+      }
+      return true
+    }
+    if(j.phase==='access')return false
+    const r=w.routes.find(r=>r.id===j.route)
+    if(!r){finish(p);return true}
+    if(j.phase==='wait'){
+      const waitLimit=r.kind==='hsr'?2*(r.stops.length-1)*(Math.ceil(1/r.speed)+8)+10:230
+      if(r.closed||!r.stops[j.a]||!r.stops[j.z]||r.stops[j.a].closed||r.stops[j.z].closed||p.cash<j.fare||w.t-j.since>waitLimit){finish(p);return true}
+      if(!r.dwell||r.stopIdx!==j.a||Math.sign(j.z-j.a)!==r.dir)return true
+      if(P.filter(q=>q.journey?.route===r.id&&q.journey.phase==='ride').length>=24)return true
+      p.cash-=j.fare;w.shops[53].cash+=j.fare
+      j.phase='ride';p.ridingBike=false;p.usingPhone=false;p.action='乘坐'+r.name
+      r.boarded=(r.boarded||0)+1
+      log('交通',p.name+' 登乘'+r.name+'，支付 ¥'+j.fare,p)
+    }
+    const point=routePoint(r)
+    p.x=point.x;p.y=point.y
+    if(r.dwell&&(r.stopIdx===j.z||r.closed)){
+      const st=r.stops[r.stopIdx]
+      p.x=st.gateX??st.x
+      p.y=st.gateY??st.y
+      p.motion={kind:'exit',until:w.t+2}
+      log('交通',p.name+' 乘'+r.name+' 抵达'+st.name+'，步行前往'+B[p.dest].name,p)
+      finish(p)
+    }
+    return true
+  }
+  function manifest(){
+    for(const p of P)if(p.dead||(!p.path&&p.journey?.phase!=='taxiWait')||p.emergency||p.inside!=null){delete p.journey;delete p.commandTrip}
+    for(const r of w.routes){
+      const t=w.transit[r.kind==='air'?'flight':r.kind]
+      const group=P.filter(p=>p.journey?.route===r.id)
+      t.passengers=group.filter(p=>p.journey.phase==='ride').map(p=>p.name)
+      t.progress=r.pos;t.station=r.stops[r.stopIdx].name
+      t.status=r.closed?'停运':r.dwell?(r.kind==='air'?'登机停靠':'上下客'):'区间运行'
+      r.stops.forEach((s,i)=>{
+        s.passengers=group.filter(p=>p.journey.phase==='wait'&&p.journey.a===i).map(p=>p.name)
+        s.waiting=s.passengers.length
+      })
+    }
   }
 
   function stepOnlineSocialAndCyber() {
@@ -115,11 +229,8 @@ export function transitSystem(w, log, onCrimeAlert) {
 
   function tick() {
     w.transit.taxis.active = w.transit.taxis.active.filter(x => x.until > w.t);
-    stepFlight();
-    stepHSR();
-    stepMetro();
     stepOnlineSocialAndCyber();
   }
 
-  return { tick, requestTaxi };
+  return { tick, requestTaxi, prepare, advance, manifest };
 }

@@ -9,7 +9,8 @@ export function swatch(value,fallback){return /^#[0-9a-f]{6}$/i.test(value??'')?
 export function ageFrame(age=30){
  const a=Number.isFinite(Number(age))?Math.max(0,Math.min(100,Number(age))):30
  const child=Math.max(0,Math.min(1,(18-a)/18)),elder=Math.max(0,Math.min(1,(a-58)/35))
- return {age:a,child,elder,size:1-child*.48-elder*.08}
+ const size=a<2?0.44:a<6?0.56:a<13?(0.66+(a-6)*0.025):(1-child*.36-elder*.08)
+ return {age:a,child,elder,size}
 }
 
 export function lookFrame(p){
@@ -42,13 +43,14 @@ export function outfit(p,t,weather){
  if(!l)return p
  const day=Math.floor(t/1440),wb=Array.isArray(p.wardrobe)&&p.wardrobe.length?p.wardrobe:null
  let top=wb?wb[((day+Math.floor(p.wardrobeShift||0))%wb.length+wb.length)%wb.length]:(day%2?l.spare:l.top),wear='便装'
+ if(p.prison&&p.prison.until>t&&!p.prison.escaped&&!p.prison.escort){return {...p,wear:'囚服',look:{...l,top:'#5f6e7c',pants:'#48535e'}}}
  if(/睡觉|午睡/.test(p.action)){top='#b0c8d6';wear='睡衣'}
  else if(p.at===10&&!p.path){top='#384048';wear='素服'}
  else if(p.activity?.type==='fish'){top='#79804e';wear='钓鱼马甲'}
  else if(/工作中|出警|上课/.test(p.action)){
   top=({医生:'#fff9ec',警察:'#244266',厨师:'#eee6ce',学生:'#38558f',教师:'#976052'})[p.job]||'#546e79';wear='制服'
  }else if(p.inside==null&&weather===4){top=l.spare;wear='冬装'}
- else if(p.inside==null&&[2,3].includes(weather)){top='#e3ac38';wear='雨衣'}
+ else if(p.inside==null&&[2,3,7,8].includes(weather)){wear=p.sheltered?'躲雨':'雨天'}
  else if(m<420||m>1190){top=l.spare;wear='外套'}
  return {...p,wear,look:{...l,top}}
 }

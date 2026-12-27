@@ -1,4 +1,5 @@
-// public/rooms.mjs — 拾光镇室内家具布景（ES module，零依赖）
+import { generateBlueprint } from './blueprint.mjs';
+// public/rooms.mjs — 拾光镇室内家具布景（ES module，接入 blueprint.mjs 实现 2D/3D 100% 同源）
 const PI = Math.PI;
 const C = {
   floor: '#d9c7a6', wall: '#efe6d5', frame: '#f8f4ea', glass: '#a8d8f0', wood: '#9b6b43', dark: '#5f4630',
@@ -156,6 +157,31 @@ export function roomScene(pen, b, ps) {
       box(mx, 22, 0.35, 16, 30, 0.7, mc);
     }
     slots = [S(-44, -22, 0, 'run'), S(-18, -22, 0, 'run'), S(8, -22, 0, 'run'), S(-42, 22, 0, 'yoga'), S(-14, 22, 0, 'yoga'), S(46, -12, PI, 'work')];
+  } else if (T === 'inn' || b.id === 47) {
+    // 松风酒店多层/多房间隔断布局：大堂前台 + 中央走廊 + 4 间独立隔断客房（201–204，含床、电视、茶几、卫生间）
+    // 中央横向走廊隔墙与门洞
+    box(-44, 0, 11, 46, 1.4, 22, C.wall);
+    box(44, 0, 11, 46, 1.4, 22, C.wall);
+    box(0, -24, 11, 1.6, 42, 22, C.wall);
+    box(0, 24, 11, 1.6, 42, 22, C.wall);
+    // 4 间独立客房家具：床、电视机柜、床头柜、小茶几
+    const roomBeds = [[-40, -26], [40, -26], [-40, 24], [40, 24]];
+    for (const [rx, ry] of roomBeds) {
+      box(rx, ry, 3.2, 28, 22, 6.4, '#e9e2d4');
+      box(rx, ry - 7, 5.2, 26, 7, 2.6, '#d98c84');
+      box(rx - 18, ry, 4, 8, 12, 8, C.wood); // 床头柜
+      box(rx + 18, ry + 6, 6, 4, 16, 12, '#2d3338'); // 电视机
+    }
+    // 一层前台登记台（居中靠近入口）
+    counter(0, 38, 26, 10, 9, '#7a5236');
+    box(0, 38, 10.6, 10, 5, 2, C.ink);
+    slots = [
+      S(-40, -22, 0, 'sleep'), S(-28, -22, 0, 'sit'),
+      S(40, -22, 0, 'sleep'), S(28, -22, 0, 'sit'),
+      S(-40, 24, PI, 'sleep'), S(-28, 24, PI, 'sit'),
+      S(40, 24, PI, 'sleep'), S(28, 24, PI, 'sit'),
+      S(0, 28, 0, 'work'),
+    ];
   } else if (T === 'police') {
     // 警局内部：接警台、证物档案柜与隔离留置栅栏
     counter(-36, -24, 38, 12, 10, C.blue); box(-36, -24, 11.4, 10, 6, 2.2, C.ink);
@@ -166,21 +192,18 @@ export function roomScene(pen, b, ps) {
     slots = [S(-36, -34, 0, 'work'), S(-10, 2, 0, 'work'), S(-10, 30, PI, 'chair'), S(38, -24, PI, 'sit'), S(-40, 34, 0, 'open'), S(26, 34, 0, 'open')];
   } else if (T === 'factory') {
     const nm = String(b.name || '');
-    if (/娱乐|影院|游乐|夜市|KTV|商业街|商城/.test(nm)) {
-      // 休闲娱乐城内部：街机厅、台球桌与休闲沙发区（不再显示面包厂传送带）
-      for (let i = 0; i < 4; i++) {
-        box(-48 + i * 20, -34, 10, 12, 10, 20, i % 2 ? '#e05a6d' : '#4a88b8');
-        box(-48 + i * 20, -28.6, 13, 9, 0.8, 7, '#a8e6ff');
+    if (b.blueprint || /娱乐|影院|游乐|夜市|KTV|商业街|商城|大厦|公司|科技|电子|信息|中心|售楼|车行|4S|花|茶|甜品|奶茶|书店|琴行|画廊|猫咖/.test(nm)) {
+      // 通用 JSON 蓝图 3D 渲染器：与右侧 2D 详情图（blueprint.mjs）100% 同源！
+      const bp = generateBlueprint(b);
+      for (const it of bp?.items || []) {
+        const hz = (it.h || 10) / 2;
+        box(it.x, it.y, hz, it.w, it.d, it.h || 10, it.color || '#9c7d5e');
+        if (it.type === 'bed') box(it.x, it.y - it.d * 0.25, hz + 2.2, it.w * 0.9, it.d * 0.35, 2.5, '#f2ece1');
+        else if (it.type === 'arcade') box(it.x, it.y + it.d * 0.52, hz + 3, it.w * 0.72, 0.8, 7, '#a8e6ff');
+        else if (it.type === 'billiard') box(it.x, it.y, (it.h || 12) + 0.5, it.w * 0.85, it.d * 0.8, 1, '#58a877');
+        else if (it.type === 'counter') box(it.x, it.y, (it.h || 10) + 1.2, Math.min(10, it.w * 0.35), Math.min(6, it.d * 0.5), 2, C.ink);
       }
-      box(26, -6, 6.5, 34, 20, 13, '#3c7a56');
-      box(26, -6, 13.4, 30, 16, 1, '#58a877');
-      box(-22, 24, 5, 42, 14, 10, '#c77d56');
-      slots = [S(-48, -16, 0, 'work'), S(-28, -16, 0, 'work'), S(26, 12, PI, 'open'), S(-22, 20, 0, 'sit'), S(0, 24, 0, 'open')];
-    } else if (/大厦|公司|科技|电子|信息|中心|售楼|车行|4S/.test(nm)) {
-      // 写字楼/售楼部/展厅内部：工位、前台与沙盘
-      counter(-36, -24, 42, 12, 10, C.blue);
-      for (const sx of [-32, 8, 42]) { table(sx, 8, 22, 12, 11, C.white); chair(sx, 22, PI, C.steel); }
-      slots = [S(-36, -12, 0, 'work'), S(-32, 22, PI, 'chair'), S(8, 22, PI, 'chair'), S(42, 22, PI, 'chair'), S(0, 34, 0, 'open')];
+      slots = [S(-42, 16, 0, 'work'), S(0, 18, PI, 'sit'), S(38, 16, 0, 'open'), S(-20, -10, 0, 'open'), S(22, -10, 0, 'open')];
     } else {
       // 工厂/饲料厂内部：双传送带、原料货箱、控制台与成品堆垛
       for (const sy of [-20, 14]) {

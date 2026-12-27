@@ -11,7 +11,7 @@ try{
  if(status.offline)location.replace('/')
  else{
   back.hidden=!status.active
-  summary.textContent=status.active?'验证通过后立即切换，失败时保留当前连接。':status.saved?'已有存档，连接后继续上次进度。':'第 1 天　08:30 · 50 位居民 · 30 栋住宅'
+  summary.textContent=status.active?'验证通过后立即切换，失败时保留当前连接。':status.saved?'已有存档，连接后继续上次进度。':'第 1 天　08:30 · 100 位居民 · 30 栋住宅'
   document.querySelector('#budget').textContent='本机每日预算估算上限 ¥'+status.budget+'。'
   if(status.active){
    document.querySelector('h1').textContent='更换 DeepSeek 密钥'

@@ -8,17 +8,40 @@ function amount(s){
 }
 const isAmbiguous=s=>/[?？吗呢吧]|^(?:没有|不是|如果|假如|要是|假设|据说|听说|别|不要|可能|也许|大概|难道)|(?:没有|没|并未|不会|不能|不是)(?:获得|得到|收到|获赠|多|捡到|给|赐|送|死|活)/.test(s)
 export function decree(text){
- const s=text.normalize('NFKC').replace(/[。!.]+$/,'').trim()
+ const s=String(text||'').normalize('NFKC').replace(/[。!.！]+$/,'').trim()
  if(!s||isAmbiguous(s))return {}
- const gift=/^(?:你(?:获得|得到|收到|获赠)了?|(?:我)?(?:给|赐给|送给|奖励|赠予)你)\s*(\S+?)\s*(?:元|块钱?|元人民币)(?:了)?$/.exec(s)
- if(gift)return {cash:amount(gift[1])}
- const pocket=/^(?:你(?:的)?(?:口袋|兜|钱包|衣袋|裤袋|包)(?:里|里面)?|你突然)(?:多了|多出|多出来|出现|塞进|塞了)了?\s*(\S+?)\s*(?:元|块钱?|元人民币)(?:了)?$/.exec(s)
- if(pocket)return {cash:amount(pocket[1])}
- const found=/^你(?:在地上|路上)?捡(?:到|了)(?:了)?\s*(\S+?)\s*(?:元|块钱?|元人民币)(?:了)?$/.exec(s)
- if(found)return {cash:amount(found[1])}
- const deadline=/^(?:(?:你(?:的)?)?(?:生命|寿命|生命时间)(?:只剩下?|还剩下?|仅剩|剩余|还有)|你(?:只能|还能|只可)再?活)\s*(\S+?)\s*(?:个)?(分钟|小时|天)(?:了)?$/.exec(s)
- if(deadline)return {minutes:amount(deadline[1])*({分钟:1,小时:60,天:1440}[deadline[2]])}
- return {}
+ const out={}
+ const NUM='([1-9]\\d{0,7}|[一二三四五六七八九两十百千万零〇]+)'
+ // 1) 扣钱 / 少了 / 丢了 / 扣除 / 破产清零
+ const lose=new RegExp('(?:少了|减少|丢了?|没了|扣(?:了|除)?|损失|被偷了?|罚了?)\\s*'+NUM+'\\s*(?:元|块钱?|块|元人民币)?').exec(s)
+ if(lose&&amount(lose[1])>0)out.cash=-amount(lose[1])
+ else if(/破产|身无分文|钱全没了|存款清零|口袋空了|一分钱都没/.test(s))out.bankrupt=true
+ // 2) 加钱 / 获赠 / 多了 / 捡到
+ if(out.cash==null&&!out.bankrupt){
+  const gain=new RegExp('(?:获得|得到|收到|获赠|赐给|送给|奖励|赠予|给你|多了|多出|多出来|出现|塞进|塞了|捡到|捡了|发财|中奖|增加)\\s*了?\\s*'+NUM+'\\s*(?:元|块钱?|块|元人民币)?').exec(s)
+  if(gain&&amount(gain[1])>0)out.cash=amount(gain[1])
+ }
+ const debt=/(?:负债|欠债|背上债务|贷款)\s*了?\s*([1-9]\d{0,7}|[一二三四五六七八九两十百千万零〇]+)\s*(?:元|块钱?|块)?/.exec(s)
+ if(debt&&amount(debt[1])>0)out.loan=amount(debt[1])
+ // 3) 寿命倒计时
+ const deadline=/(?:(?:生命|寿命|生命时间)(?:只剩下?|还剩下?|仅剩|剩余|还有)|(?:只能|还能|只可)再?活)\s*(\S+?)\s*(?:个)?(分钟|小时|天)/.exec(s)
+ if(deadline&&amount(deadline[1])>0)out.minutes=amount(deadline[1])*({分钟:1,小时:60,天:1440}[deadline[2]])
+ // 4) 晕厥 / 生病 / 康复
+ if(/晕厥|晕倒|昏倒|倒地/.test(s))out.faint=true
+ else if(/康复|痊愈|满血|病好了|恢复健康/.test(s))out.heal=true
+ else if(/生病|发烧|重病|受伤|骨折|生了病/.test(s))out.ill='突发不适'
+ // 5) 饱腹 / 体力 / 情绪 / 道德 / 入狱与释放
+ if(/很饿|饿了|肚子饿|饥饿/.test(s))out.food=12
+ else if(/吃饱|饱了|不饿/.test(s))out.food=96
+ if(/很累|累了|精疲力竭|没力气|困倦/.test(s))out.energy=10
+ else if(/精力充沛|精神百倍|不累/.test(s))out.energy=96
+ if(/开心|高兴|快乐|幸福|振奋/.test(s))out.moodDelta=30
+ else if(/难过|伤心|沮丧|绝望|崩溃|痛苦/.test(s))out.moodDelta=-35
+ if(/坐牢|入狱|抓进监狱|判刑/.test(s))out.jailHours=24
+ else if(/释放|出狱|无罪/.test(s))out.release=true
+ if(/变坏|黑化|堕落/.test(s))out.moral=15
+ else if(/变好|善良|改过自新/.test(s))out.moral=90
+ return out
 }
 
 function classify(str){
@@ -55,11 +78,20 @@ function pickTone(p){
 
 // 返回 [moodDelta, action, text, followUp]
 // followUp 可选：{delay, action, text, moodDelta, go, thought}，用于在几分钟后产生更真实的第二段反应。
-export function response(p,kind,str,cash,minutes,people){
+export function response(p,kind,str,cash,minutes,people,effects={}){
  const tone=pickTone(p),kid=p.age<12,elder=p.age>=65
  const dear=familyName(p,people)
  const dream=kind==='托梦',wake=kind==='梦醒'
- if(cash){
+ if(cash&&cash<0||effects.bankrupt){
+  const lost=effects.bankrupt?'全部存款':Math.abs(cash)+' 元'
+  const stage1=tone==='greedy'?`天呐！！我口袋怎么空了——竟然凭空少了 ${lost}？！`
+   :tone==='wary'?`坏了……我摸了摸兜里，真的少了 ${lost}！刚刚到底发生了什么？！`
+   :`啊？！我赶紧翻了翻口袋和账户，居然真的少了 ${lost}……这怎么可能！`
+  const stage2=dear?`真的少了 ${lost}，我手都在抖……得赶紧回去跟${dear}商量怎么办。`
+   :`反复核对了好几遍，确实少了 ${lost}，这下日子要紧巴了……`
+  return [-24,'惊慌地翻找口袋',stage1,{delay:2,action:'反复清点剩余积蓄',text:stage2,moodDelta:-6}]
+ }
+ if(cash&&cash>0){
   const stage1=tone==='wary'?'口袋怎么突然沉甸甸的……谁往里塞了东西？'
    :tone==='greedy'?'咦？这分量不对——里面是钱？！'
    :kid?'哇，口袋里怎么突然鼓起来了？'

@@ -20,14 +20,48 @@ export function remember(p,e){
  }
 }
 const ESSENTIAL_JOBS=/医生|警察|厨师|餐厅|超市|农场|调酒|酒吧/
+const ROUND_CLOCK=/医生|护士|急救|警察|民警|消防/
+const BAR_JOB=/调酒|酒吧/
+const inShift=(m,start,duration)=>((m-start+day)%day)<duration
+// 同一职业保留稳定班型；轮班按居民 id 固定，读档、换日和随机扰动都不会让人物忽早忽晚。
+export function shiftInfo(p){
+ const job=String(p?.job||'')
+ const id=Number.isInteger(p?.id)?Math.abs(p.id):0
+ const hasId=Number.isInteger(p?.id)
+ const jitter=Math.max(-25,Math.min(25,Number(p?.shift)||0))
+ if(BAR_JOB.test(job)||p?.site===42){
+  const late=hasId&&id%3===0
+  return late?{kind:'night',start:1200+Math.round(jitter/3),duration:360}:{kind:'evening',start:1020+jitter,duration:300}
+ }
+ if(ROUND_CLOCK.test(job))return hasId&&id%3===0?{kind:'night',start:1200+Math.round(jitter/3),duration:720}:{kind:'day',start:540+jitter,duration:480}
+ return {kind:'day',start:(['学生','教师'].includes(job)?465:540)+jitter,duration:480}
+}
 export function working(p,m,t=0){
- if(t&&isWeekend(t)&&!ESSENTIAL_JOBS.test(String(p.job||'')))return false
- return p.site===42?m>=1020+p.shift&&m<1320+p.shift:p.site!==11&&m>=(['学生','教师'].includes(p.job)?465:540)+p.shift&&m<1020+p.shift
+ const job=String(p?.job||'')
+ if(p?.site===11)return false
+ if(t&&isWeekend(t)&&!ESSENTIAL_JOBS.test(job))return false
+ const s=shiftInfo(p)
+ return s.kind==='day'?m>=s.start&&m<s.start+s.duration:inShift(m,s.start,s.duration)
 }
 const outings={7:'散步',11:'逛广场',43:'观鸟',44:'读书'}
+// 用当前位置到家的直线距离估算步行时间，并给拐路、过街和提前量留余量。
+export function returnHomeLead(p){
+ const home=B[p?.home]
+ if(!home)return 45
+ const x=Number.isFinite(p?.x)?p.x:Number.isFinite(p?.road?.x)?p.road.x:home.x
+ const y=Number.isFinite(p?.y)?p.y:Number.isFinite(p?.road?.y)?p.road.y:home.y
+ const pace=Math.max(3,Number(p?.pace)||10)
+ const errandPace=Math.max(14,pace*1.55)
+ const fatigue=p?.energy<35?1.25:1
+ const age=p?.age>=70?1.2:1
+ const extra=(p?.ill?30:0)+(p?.escortRole?15:0)
+ return Math.max(60,Math.min(360,Math.ceil(Math.hypot(x-home.x,y-home.y)*1.45*fatigue*age/errandPace)+35+extra))
+}
 function available(p,t){
  const m=t%day
- return !p.dead&&p.age>=9&&m>=p.wake&&m+duration<p.bed&&!working(p,m)&&!working(p,m+duration)
+ const finish=m+duration
+ if(finish+returnHomeLead(p)>p.bed)return false
+ return !p.dead&&p.age>=9&&m>=p.wake&&finish<p.bed&&!working(p,m,t)&&!working(p,finish%day,t+duration)
 }
 export function calendar(w,log,go,relation){
  const tasks=w.agenda??=[],P=w.people
@@ -44,7 +78,7 @@ export function calendar(w,log,go,relation){
    for(let date of [today,today+day]){
     if(p.plannedThrough>=date)continue
     p.plannedThrough=date
-    const time=date+(p.site===42?800:1140)+Math.floor(Math.random()*85)
+    const time=date+(p.site===42?800:1080)+Math.floor(Math.random()*70)
     if(time<w.t+60||!available(p,time)||tasks.some(a=>a.ids.includes(p.id)&&conflicts(a,time)))continue
     const recent=p.memories?.findLast(x=>w.t-x.t<day*3&&['急救','健康','约定','家庭'].includes(x.kind))
     const study=p.aim?.kind==='study'||p.job==='学生'||p.goal.includes('手艺')||p.interests.阅读>p.interests.运动
@@ -78,6 +112,15 @@ export function calendar(w,log,go,relation){
   for(const other of tasks.slice())if(other.ids.length===1&&a.ids.includes(other.ids[0])&&conflicts(other,time))
    finish(other,'取消原安排，优先赴约')
  }
+ function onlineMeeting(p,q){
+  for(const minute of [1160,1210,1020]){
+   const offer=proposal(p,q,{day:1,minute,place:11})
+   if(!offer)continue
+   offer.line='想在广场当面聊聊'
+   accept(q,p,offer,'我到时会来')
+   return offer.time
+  }
+ }
  function finish(a,msg){
   const [p,q]=a.ids.map(id=>P[id])
   a.steps.push({t:w.t,msg})
@@ -100,9 +143,9 @@ export function calendar(w,log,go,relation){
  }
  function blocked(p){
   if(p.emergency||p.ill||p.health<65)return '身体不适'
-  if(p.hold>w.t)return '另有安排'
-  if(p.duty||p.mourning||p.date!=null||working(p,w.t%day))return '有事在身'
-  if(p.food<25||p.energy<12||p.action==='睡觉'||p.action==='午睡')return '需要吃饭或休息'
+  if(p.hold>w.t||p.escortRole||p.journey||p.path&&p.plan?.cost)return '另有安排'
+  if(p.duty||p.mourning||p.date!=null||working(p,w.t%day,w.t))return '有事在身'
+  if(p.resting||p.food<25||p.energy<12||p.action==='睡觉'||p.action==='午睡')return '需要吃饭或休息'
   if(p.stay>w.t||p.order||p.forced!=null||p.chat>w.t)return '正在忙'
  }
  function tick(){
@@ -124,7 +167,9 @@ export function calendar(w,log,go,relation){
      if(w.t<a.time-10&&w.t%10!==0)continue
      // 按真实路程、步速预留时间，过街等灯可能造成迟到。
      let length=0,last=x
-     for(const [x1,y1] of walkRoute(x,B[a.place])){length+=Math.hypot(last.x-x1,last.y-y1);last={x:x1,y:y1}}
+     const path=walkRoute(x,B[a.place])
+     if(!path.length)continue
+     for(const [x1,y1] of path){length+=Math.hypot(last.x-x1,last.y-y1);last={x:x1,y:y1}}
      if(w.t<a.time-Math.ceil(length/x.pace)-18)continue
      delete x.plan
      go(x,a.place,w.t,q?'赴约 · ':'按计划前往 · ')
@@ -164,5 +209,5 @@ export function calendar(w,log,go,relation){
   }
  }
  prepare()
- return {tick,proposal,accept,cancel}
+ return {tick,proposal,accept,cancel,onlineMeeting}
 }
