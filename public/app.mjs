@@ -1,9 +1,14 @@
+import { paintRoomResident } from './map.mjs'
+import { canOpenRoom, roomOccupants, drawRoomPreview } from './rooms.mjs'
+import {ECONOMY,VEHICLE_OFFERS,salaryFor} from './economy.mjs'
+import {renderDashboardPanel,openCaseReplay} from './replay_dashboard.mjs'
 import {CITY_LIST,CITY_OFFSETS,getCityMap} from './world_maps.mjs'
 import {generateBlueprint,drawBlueprint2D} from './blueprint.mjs'
 import {outfit} from './resident.mjs'
-import {circle,outlook,progress,reserve,stamp,weather,windDirs,buildings as B,graves,outdoors,projects,baseCount,townMap,levels,houseId,near as canTalk,seasonOf,weekdayOf,receptionCapacity,homeCapacity} from './world.mjs'
+import {circle,outlook,progress,reserve,stamp,weather,windDirs,buildings as B,graves,outdoors,projects,baseCount,townMap,levels,houseId,near as canTalk,seasonOf,weekdayOf,receptionCapacity,homeCapacity,formatYuan} from './world.mjs'
 import {FURNITURE,FURNITURE_KEYS,furniturePrice,getDeco,homeRating} from './furniture.mjs'
 import {map,sprite} from './three_town.mjs'
+import {vehicleLook} from './street.mjs'
 import {createThemeAudio,dialogueAudio} from './audio.mjs'
 const bgm=createThemeAudio()
 const speechAudio=dialogueAudio(bgm)
@@ -44,6 +49,7 @@ const paths={
  forbes:'M3 19h18M5 16 3 7l5 4 4-6 4 6 5-4-2 9z',
  settings:'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z',
  god:'m12 2 2.5 7 6.5 3-6.5 2.5L12 22l-3-7.5L2 12l7-3zM19 2v5m-2-2h5',
+ creation:'M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10M7 4.5l9 5v5',
  home:'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6 M9 12h6m-3-3v6',
  labels:'M2 3h10l10 10-9 9L2 11zM7 7h1v1H7z',
  ai:'M5 5h14v14H5zM9 1v4m6-4v4M9 19v4m6-4v4M1 9h4m-4 6h4m14-6h4m-4 6h4M9 9h6v6H9z',
@@ -52,7 +58,7 @@ const paths={
 }
 const icon=(key,s=20)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="${key==='sun'?'#ffcb4c':'none'}" stroke="${key==='sun'?'#e79a23':'currentColor'}" stroke-width="${key==='pause'?4:2}" stroke-linejoin="round" stroke-linecap="round"><path d="${paths[key]}"/></svg>`
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const pages={live:'拾光城动态',city:'市政总览',videos:'拾光社区',people:'居民名册',homes:'建筑一览',past:'城市历史',forbes:'福布斯富豪榜',settings:'系统设置',person:'居民档案',room:'地点详情',inst:'公共机构',vehicle:'车辆详情',stop:'交通枢纽详情',district:'规划片区',cityroom:'地点详情',cityperson:'居民档案',god:'上帝模式',observe:'城市观察',ai:'模型用量'}
+const pages={live:'拾光城动态',dashboard:'数据看板',city:'市政总览',videos:'拾光社区',creation:'创造工坊',people:'居民名册',homes:'建筑一览',past:'城市历史',forbes:'福布斯富豪榜',settings:'系统设置',person:'居民档案',room:'地点详情',inst:'公共机构',vehicle:'车辆详情',stop:'交通枢纽详情',district:'规划片区',cityroom:'地点详情',cityperson:'居民档案',god:'上帝模式',observe:'城市观察',ai:'模型用量'}
 let plot=0,w,page='live',id=0,filter='全部',query='',other='',records=[],before='',prevSpeed=1,timer,tab='概况',last=0,replayPos=0,replayMode='全部',replayTimer=0,replayTruncated=false,serverBoot='',povId=null,drawerOpen=false,drawerPinned=false,activeCity='shiguang'
 // ponytail: 返回记录只在当前标签页保留，最多保存 32 层。
 const panelTrail=[]
@@ -89,7 +95,7 @@ const town=map($('town'),()=>w,open,speechAudio,()=>{
  if(drawerOpen&&!drawerPinned&&!splitPanel.matches)setDrawer(false)
 })
 window.__town=town;Object.defineProperty(window,'__townState',{get:()=>w})
-$('tools').innerHTML=['live','videos','city','people','homes','past','forbes','settings'].map((k,i)=>`<button data-page="${k}">${icon(k,21)}${['动态','帖子','市政','居民','建筑','历史','福布斯','设置'][i]}</button>`).join('')
+$('tools').innerHTML=['live','dashboard','videos','city','creation','people','homes','past','forbes','settings'].map((k,i)=>`<button data-page="${k}">${icon(k==='dashboard'?'forbes':k,21)}${['动态','看板','帖子','市政','工坊','居民','建筑','历史','福布斯','设置'][i]}</button>`).join('')
 $('god').innerHTML=icon('god')+'上帝模式'
 document.querySelector('[data-act=home]').innerHTML=icon('home',18)
 try{
@@ -105,10 +111,33 @@ document.addEventListener('keydown',e=>{
 })
 function toast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,2300)}
 function btn(s,act,v='',cls=''){return `<button class="${cls}" data-act="${act}" data-v="${v}">${s}</button>`}
+function aiOptimizationPanel(a){
+ const cats=[['dialogue','闲聊'],['oracle','神谕'],['posts','短视频'],['dreams','稀有AI梦'],['needs','危机决策'],['background','背景事件'],['creation','创造蓝图']]
+ const cp=a.categories||{}
+ const presetButtons=[['balanced','均衡省流'],['immersive','深度沉浸'],['ultra','极省']].map(([k,l])=>btn(l,'ai_preset',k,(a.preset||'balanced')===k?'active':'')).join('')
+ const toggles=cats.map(([k,l])=>`<button class="${cp[k]!==false?'active':''}" data-act="ai_category" data-id="${k}" data-v="${cp[k]!==false?0:1}">${l}：${cp[k]!==false?'开':'关'}</button>`).join('')
+ const labels={dialogue:'闲聊',oracle:'神谕',needs:'状态思考',dreams:'稀有AI梦',background:'背景事件',creation:'创造蓝图',posts:'短视频',legacy:'旧记录'}
+ const pools=Object.entries(a.byPool||{}).filter(([,v])=>(v.calls||0)>0).sort((x,y)=>(y[1].fee||0)-(x[1].fee||0)).map(([k,v])=>`${labels[k]||k} ${v.calls}次/¥${(v.fee||0).toFixed(3)}（漏${v.miss||0})`).join(' · ')||'今日暂无新请求'
+ return `<h3>⚙️ AI 省流预设</h3><div class="row">${presetButtons}</div>
+ <div class="box"><small>当前预设：<b>${{balanced:'均衡省流',immersive:'深度沉浸',ultra:'极省',custom:'自定义'}[a.preset]||'自定义'}</b> · 自治请求 ${a.spotlightUsed||0}/${a.spotlightPerHour||6} 次每游戏小时 · 每位居民每日最多 1 次自主模型请求 · 帖子常规间隔 ${a.postIntervalMinutes||72} 游戏分钟，重大事件可插队。</small></div>
+ <div class="row" style="flex-wrap:wrap;gap:6px">${toggles}</div>
+ <div class="box"><small><b>今日分池：</b>${pools}</small></div>`
+}
+let watchedGroup=0
+function conversationGroups(a=w.ai){
+ return a?.dialogues??(a?.dialogue?[a.dialogue]:[])
+}
+function dialogueGroupSettings(a){
+ const limit=a.dialogueConcurrency??2
+ return `<h3>居民对话组</h3>
+ <div class="box"><small>默认同时 2 组。每组 2～4 位居民轮流发言，整组聊完才腾出名额。</small>
+ <div class="row" aria-label="同时对话组上限">${Array.from({length:10},(_,i)=>i+1).map(v=>btn(v+' 组','dialogue_concurrency',v,limit===v?'active':'')).join('')}</div></div>`
+}
 function link(page,id,s){return `<button data-page="${page}" data-id="${id}">${s}</button>`}
 function face(p,n=41){return `<canvas class="face" width="${n}" height="${n}" data-face="${p.id}"></canvas>`}
 function row(p,info){return `<button class="resident" data-page="person" data-id="${p.id}">${face(p)}<div><b>${p.name}</b> · ${p.age} 岁<small>${esc(info||p.job+' · '+p.action)}</small></div>›</button>`}
-const cleanMsg=s=>String(s??'').replace(/^DeepSeek\s*·\s*/,'')
+const cleanSpeech=s=>String(s??'').replace(/<\/?[^<>\n]{1,40}>/g,'').replace(/\[[^\]\n]{1,40}\]/g,'').replace(/\s+/g,' ').trim()
+const cleanMsg=s=>cleanSpeech(String(s??'').replace(/^DeepSeek\s*·\s*/,''))
 const displayKind=k=>k==='AI对话'?'对话':k
 function event(e){
  let p=w.people[e.a],k=displayKind(e.kind)
@@ -129,7 +158,7 @@ const list=a=>a.map(event).join('')||empty
 const options=(a,sel)=>a.map(s=>`<option ${s===sel?'selected':''}>${s}</option>`).join('')
 function bar(){
  const liveCount=page==='live'?'<span data-resident-count><i class="dot"></i> '+w.people.filter(p=>!p.dead).length+' 位居民</span>':''
- $('heading').innerHTML=icon(['room','cityroom','inst','district','stop'].includes(page)?'homes':page==='cityperson'?'person':page==='observe'?'god':page,22)+pages[page]+liveCount+(panelTrail.length?btn('返回','back'):'')
+ $('heading').innerHTML=icon(['room','cityroom','inst','district','stop'].includes(page)?'homes':page==='cityperson'?'person':page==='observe'?'god':page==='creation'?'creation':page,22)+pages[page]+liveCount+(panelTrail.length?btn('返回','back'):'')
  let a=''
  if(page==='live'||page==='person')a=(page==='live'?['全部','对话','约定','成长','交易','钓鱼','教育','建设','治安','梦境']:['概况','感知','日程','关系','记忆','回放','控制']).map(k=>btn(k,'filter',k,(page==='live'?filter:tab)===k?'active':'')).join('')
  if(['people','homes','past'].includes(page))a='<input id="query" placeholder="搜索姓名、地点或关键词" value="'+esc(query)+'">'
@@ -141,7 +170,7 @@ function bar(){
 }
 function open(k,n=0,restore=null){
  if(!w||!Object.hasOwn(pages,k))return
- if(!restore&&page===k&&id===n){setDrawer(true);return}
+ if(!restore&&page===k&&id===n){if(k==='room')town.focus(n,plot);setDrawer(true);return}
  if(!restore){
   const entry={page,id,plot,filter,tab,query,other,records,before,replayPos,replayMode,replayTruncated,scroll:$('content').scrollTop}
   if(page==='observe')Object.assign(entry,{observeTab,observeGroup,observeEvent,compareResident:[...compareResident]})
@@ -200,13 +229,25 @@ async function replayHistory(){
  }
  if(key===last){records=all;replayTruncated=all.length>=800;render()}
 }
+const residentFinanceOps={transfer_money:'转账',lend_money:'借给对方',repay_personal:'归还私人借款',bank_loan:'申请银行贷款',bank_repay:'偿还银行贷款'}
+function residentFinance(p){
+ if(p.age<18||p.prison?.until>w.t)return ''
+ const targets=w.people.filter(q=>!q.dead&&q.id!==p.id&&!(q.prison?.until>w.t&&!q.prison.escaped))
+ const debt=typeof p.loan==='object'?(p.loan?.balance||0):(p.loan||0)
+ return `<h3>借款与转账</h3><div class="box"><small>余额 ${formatYuan(p.cash)} · 银行待还 ${formatYuan(debt)}</small>
+ <div class="row"><label for="finance-amount">金额</label><input id="finance-amount" type="number" min="1" step="1" placeholder="元"></div>
+ ${targets.length?`<div class="row"><label for="finance-target">对方</label><select id="finance-target">${targets.map(q=>`<option value="${q.id}">${esc(q.name)}</option>`).join('')}</select></div>`:''}
+ <div class="row">${Object.entries(residentFinanceOps).filter(([op])=>targets.length||op.startsWith('bank_')).map(([op,label])=>btn(label,op)).join('')}</div>
+ <small>私人借款 ${ECONOMY.privateLoanMin}～${ECONOMY.privateLoanMax.toLocaleString()} 元，500 元内三天到期，较大金额 30 天。银行贷款 ${ECONOMY.bankLoanMin}～${ECONOMY.bankLoanMax.toLocaleString()} 元，合同计息 ${ECONOMY.loanInterest*100}%，新贷分 12 期。</small></div>`
+}
 function controls(p){
  if(p.dead)return '<div class="row">'+btn('让他复活','revive')+'</div>'
+ const starred=(w.starred||[]).includes(p.id)
  let near=w.people.filter(q=>canTalk(p,q,w)),dead=graves(w.people)
  const activities={jump:'蹦跳',kick:'踢球',swing:'荡秋千',sit:'坐长椅',stretch:'拉伸'}
  if(p.age>=12)activities.fish='钓鱼'
  if(p.bag.鲜鱼)activities.sell='去餐厅卖鱼'
- return `<h3>衣柜与卫生</h3><div class="row">${btn('换一套','dress')+btn('去超市买新衣','clothes')}</div><small>衣柜 ${p.wardrobe?.length||2} 套 · 卫生 ${p.hygiene??100} / 100</small>
+ return `<div class="row">${btn(starred?'★ 已星标追踪':'☆ 星标追踪','star',p.id,starred?'active':'')}${p.truman>0?`<span class="tag 梦境">楚门怀疑度 ${p.truman}%</span>`:''}</div><h3>衣柜与卫生</h3><div class="row">${btn('换一套','dress')+btn('去超市买新衣','clothes')}</div><small>衣柜 ${p.wardrobe?.length||2} 套 · 卫生 ${p.hygiene??100} / 100</small>
  <h3>指定行动</h3><div class="row"><select id="dest">${B.map(b=>`<option value="${b.id}">${b.name}</option>`).join('')}</select><select id="travelMode" aria-label="交通方式"><option value="auto">自动选择</option><option value="walk">步行</option><option value="drive">驾车</option><option value="taxi">出租车</option><option value="air">飞机 · 拾光↔南汐</option><option value="hsr">高铁 · 青岚↔星港</option><option value="metro">地铁 · 四岛</option></select>${btn('出发','go')}</div>
  <div class="row">${btn('快进到下一个生日','birthday')}</div><small>完整模拟到下一个生日（最多 365 天），期间镇上的生活照常运转。</small>
  <div class="row">${btn('强制睡觉','sleep')+btn('恢复自主','free')}</div>
@@ -215,6 +256,8 @@ function controls(p){
  <div class="row">${btn('神谕','oracle')+btn('托梦','dream')+btn('设为目标','goal')}</div>
  ${near.length?'<div class="row"><select id="target">'+near.map(q=>'<option value="'+q.id+'">'+q.name+'</option>').join('')+'</select>'+btn('对 TA 说','say')+'</div>':'<small>靠近其他居民后可以指定对话。</small>'}
  ${p.age>=18?'<h3>自费扩建</h3><div class="row"><select id="project">'+projects.map((x,i)=>'<option value="'+i+'">'+x.title+' · ¥'+x.price+'</option>').join('')+'</select>'+btn('开工','build')+'</div><small>消耗本人存款，含开路、建设和工厂启动资金。</small>':''}
+ ${residentFinance(p)}
+ ${p.age>=18&&p.home!=null&&!['car','ev','moto'].includes(p.mobility)?`<h3>购车</h3><div class="row"><select id="vehicle-offer" aria-label="购车车型">${VEHICLE_OFFERS.map(car=>`<option value="${car.id}">${car.name} · ${formatYuan(car.price)}</option>`).join('')}</select>${btn('订车','buyvehicle')}</div>`:p.mobility==='car'?`<h3>车辆管理</h3><div class="row">${btn(`出售二手车（回笼 ¥${Math.round((p.vehicle?.purchasePrice||44800)*0.65).toLocaleString()}）`,'sellvehicle','1')}</div>`:''}
  <h3>身体与财富</h3><div class="row">${btn('生病','sick')+btn('恢复','heal')+btn('+100 元','money',100)+btn('−100 元','money',-100)+btn('死亡','kill','','warn')}</div>`
 }
 function archive(){return list(records)+(records.length===80?btn('更早记录','more'):'')+(before?btn('回到最新','latest'):'')}
@@ -222,10 +265,16 @@ function extra(p){
  const pets=w.animals.filter(a=>a.owner===p.id)
  const props=Object.keys(w.owners).filter(i=>w.owners[i]===p.id)
  const estAssets=p.cash+props.length*450+(w.shops||[]).filter(s=>s.boss===p.id).reduce((sum,s)=>sum+(s.cash||0),0)
+ const group=conversationGroups().find(ids=>ids.includes(p.id))
+ const industry=p.site>=baseCount?w.plots?.[p.site-baseCount]?.industry?.mode:undefined
+ const wage=salaryFor(p,industry),payroll=p.payroll
  const skills=Object.entries(p.skills||{}).sort((a,b)=>b[1]-a[1]).map(([k,v])=>k+' '+v).join(' · ')
  return `<div class="box">${p.home==null?'暂无固定住所':(w.owners[p.home]===p.id?'自住':'同住 / 租住')+' · '+B[p.home].name}${p.arrears?' · 欠租 '+p.arrears+' 天':''}<br>资产估值 · ¥${estAssets}（含现金、房产与名下店铺）
+ ${wage.month?'<br>月薪参考 '+formatYuan(wage.month):''}
+ ${payroll?.lastGross?'<br>最近实发 '+formatYuan(payroll.lastNet)+'（税前 '+formatYuan(payroll.lastGross)+' · 个税 '+formatYuan(payroll.lastTax)+'）':''}
+ ${p.vehicle?.purchasePrice?'<br>购车款 '+formatYuan(p.vehicle.purchasePrice):''}
  ${p.ill?'<br>健康状况 · '+esc(p.ill):''}
- ${p.chat>w.t&&w.people[p.chatWith]?.chatWith===p.id?'<br>正停步与 '+w.people[p.chatWith].name+' 交谈':''}
+ ${group?'<br>正在与 '+group.filter(id=>id!==p.id).map(id=>esc(w.people[id].name)).join('、')+' 交谈':''}
  ${pets.length?'<br>宠物 · '+pets.map(a=>a.type+'「'+a.name+'」').join('、'):''}
  ${props.length?'<div class="row">'+props.map(i=>link('room',i,'房产 · '+B[i].name)).join('')+'</div>':''}</div>
  <h3>${p.job==='学生'?levels[p.level]+' · 已上 '+p.lessons+' 节课':p.degree||'技能与经验'}</h3>
@@ -276,7 +325,12 @@ function details(id){
    const td=(w.tenders||[]).slice(0,3).map(t=>'<div><small>'+esc(t.status)+'</small> '+esc(t.title)+(t.winnerName?' · 中标：'+esc(t.winnerName):'')+'</div>').join('')
    const netState=w.network.outage?'🔴 短暂断网':w.network.congested?'🟠 拥堵瓶颈（待扩容）':'🟢 畅通'
    const nextBwCost=100+Math.floor((w.network.bandwidth||20)/20)*50
-   out+='<h3>市政与基础设施运行</h3><div class="box">⚡ 电网：'+(w.grid.outage?w.grid.outage.zone+'区停电（'+esc(w.grid.outage.reason)+'）':'全镇供电正常')+'<br>🌐 网络：'+netState+' · 带宽 <b>'+w.network.used+'/'+w.network.bandwidth+'M</b>（在线 '+w.network.onlineGamers+' 人 · 已升级 '+(w.network.upgrades||0)+' 次 · 下档 +20M 需 ¥'+nextBwCost+'）<br>🧹 环卫：街面垃圾 '+w.sanitation.litter.length+' · 小车 '+w.sanitation.cartLoad+' · 垃圾站 '+w.sanitation.stationStock+'<br>🔬 科研：当前「'+esc(w.research.focus)+'」 '+(w.research.progress[w.research.focus]||0)+'% · 已解锁 '+w.research.unlocked.length+' 项<br>🧱 建材：'+mats+'</div>'+(w.tax?'<h3>动态税收制度</h3><div class="box">起征点：¥'+w.tax.threshold+' · 个人税率：'+Math.round(w.tax.rate*100)+'% · 商户税率：'+Math.round(w.tax.bizRate*100)+'%<br>累计税收：¥'+(w.tax.collected||0)+(w.tax.records?.length?'<br><small>'+w.tax.records.slice(0,3).map(esc).join('<br>')+'</small>':'')+'</div>':'')+'<h3>部门热线与占线情况</h3><div class="box">'+hls+'</div>'+(td?'<h3>近期政府招标</h3><div class="box">'+td+'</div>':'')
+   const techNames={grid:'节能电网',fiber:'千兆光纤',prefab:'预制建材',recycle:'环保回收'}
+   const techLabel=techNames[w.research.focus]||w.research.focus
+   const taxThreshold=Number.isFinite(w.tax?.threshold)?w.tax.threshold:ECONOMY.incomeAllowance
+   const taxRateText=Number.isFinite(w.tax?.rate)?Math.round(w.tax.rate*100)+'%':'超额累进 3%~45%'
+   const bizTaxText=Number.isFinite(w.tax?.bizRate)?Math.round(w.tax.bizRate*100)+'%':`月销超 ¥${ECONOMY.salesTaxThreshold} 征 ${Math.round(ECONOMY.salesTaxRate*100)}%`
+   out+='<h3>市政与基础设施运行</h3><div class="box">⚡ 电网：'+(w.grid.outage?w.grid.outage.zone+'区停电（'+esc(w.grid.outage.reason)+'）':'全镇供电正常')+'<br>🌐 网络：'+netState+' · 带宽 <b>'+w.network.used+'/'+w.network.bandwidth+'M</b>（在线 '+w.network.onlineGamers+' 人 · 已升级 '+(w.network.upgrades||0)+' 次 · 下档 +20M 需 ¥'+nextBwCost+'）<br>🧹 环卫：街面垃圾 '+w.sanitation.litter.length+' · 小车 '+w.sanitation.cartLoad+' · 垃圾站 '+w.sanitation.stationStock+'<br>🔬 科研：当前「'+esc(techLabel)+'」 '+(w.research.progress[w.research.focus]||0)+'% · 已解锁 '+w.research.unlocked.length+' 项<br>🧱 建材：'+mats+'</div>'+(w.tax?'<h3>动态税收制度</h3><div class="box">个税起征点：¥'+taxThreshold+' · 个人税率：'+taxRateText+'<br>商户税率：'+bizTaxText+'<br>累计税收：¥'+(w.tax.collected||0)+(w.tax.records?.length?'<br><small>'+w.tax.records.slice(0,3).map(esc).join('<br>')+'</small>':'')+'</div>':'')+'<h3>部门热线与占线情况</h3><div class="box">'+hls+'</div>'+(td?'<h3>近期政府招标</h3><div class="box">'+td+'</div>':'')
   }
  }
  return out
@@ -384,7 +438,9 @@ function replay(p){
  <h3>这一刻前后</h3><div>${list(ls.slice(Math.max(0,replayPos-3),replayPos+4))}</div>`
 }
 function person(p){
- let a=`<div class="resident">${face(p,58)}<div><b>${p.name}</b> · ${p.age} 岁 · ${p.sex}<small id="occupation">${p.trait} · ${p.job} · ¥${p.cash}</small><small id="doing">${esc(p.action)}</small></div></div>`
+ const instInfo=p.instId?(w.institutions||[]).find(x=>x.id===p.instId):null
+ const placeLabel=instInfo?` · 所属单位：${instInfo.name}`:(p.site!=null&&B[p.site]?` · ${B[p.site].name}`:'')
+ let a=`<div class="resident">${face(p,58)}<div><b>${p.name}</b> · ${p.age} 岁 · ${p.sex}<small id="occupation">${p.trait} · ${p.job}${placeLabel} · ¥${p.cash}</small><small id="doing">${esc(p.action)}</small></div></div>`
  if(p.look)a+='<small>'+outfit(p,w.t,w.weather).wear+' · '+(p.age<3?'婴幼儿':p.age<6?'幼儿':p.age<13?'儿童':p.age<18?'少年':p.age<36?'青年':p.age<60?'中年':'老年')+'</small>'
  if(p.pregnancy)a+='<div class="box">孕期中 · '+(p.pregnancy.checked?'已完成产检':'待去医院产检')+' · 预产期 '+stamp(p.pregnancy.dueAt)+'</div>'
  if(p.angling){
@@ -413,7 +469,10 @@ function person(p){
   return a+relationGraph(p)+(family.length?'<h3>👨‍👩‍👧 亲属关系</h3>'+family.map(q=>{const rt=relationTag(p,q);return `<button class="resident" data-page="person" data-id="${q.id}">${face(q)}<div><b>${esc(q.name)}</b><span class="rel-badge" style="background:${rt.color}">${esc(rt.role)}</span><small>${q.age} 岁 · ${esc(q.job)} · ${esc(q.action)}</small></div>›</button>`}).join(''):'')+(news.length?'<h3>🗣 听说的镇上消息</h3><div class="box">'+news.map(u=>`<small>${stamp(u.t)} · ${esc(u.kind)}</small><br>${esc(u.msg)}`).join('<hr>')+'</div>':'')+friends(p)+(p.age>=18?'<div class="row">'+btn('私密记录','private')+'</div>':'')+'<h3>📋 全部社交关系（点选看共同记录）</h3>'+relCards
  }
  if(tab==='记忆')return a+(filter==='私密'?'<h3>私密记录 · 仅上帝可查看</h3>':'')+(other!==''?'<h3>与'+w.people[other].name+'的共同记录</h3>':'')+archive()
- return a+`<div class="row">${(p.dead?btn('查看墓碑','tomb'):btn('走进 TA','pov')+btn('跟随','follow'))+(p.inside!=null||p.home!=null?link('room',p.inside??p.home,p.inside!=null?'进入当前房间':'查看住所'):'')+btn('干预','filter','控制')}</div>
+ const isStar=(w.stars||[]).includes(p.id)
+ const bioTimeline=[...(p.lifeSummary||[]).map(x=>({tag:'履历',msg:x})),...(p.memories||[]).slice(-6).reverse().map(m=>({tag:m.kind||'记忆',msg:m.msg,t:m.t}))]
+ const timelineHtml=bioTimeline.length?`<h3>${isStar?'⭐ 重点追踪 · 人生传记时间轴':'📜 人生大事记'}</h3><div class="box">${bioTimeline.slice(0,isStar?10:4).map(it=>`<div style="padding:3px 0;border-bottom:1px dashed #e2d9c2;font-size:12px"><span class="tag 日常">${esc(it.tag)}</span> ${esc(it.msg)}${it.t!=null?` <small class="muted">${stamp(it.t)}</small>`:''}</div>`).join('')}</div>`:''
+ return a+`<div class="row">${(p.dead?btn('查看墓碑','tomb'):btn('走进 TA','pov')+btn('跟随','follow'))+btn(isStar?'★ 已重点追踪':'☆ 重点追踪','star',p.id)+(p.inside!=null||p.home!=null?link('room',p.inside??p.home,p.inside!=null?'进入当前房间':'查看住所'):'')+btn('干预','filter','控制')}</div>${isStar?timelineHtml:''}
  <div class="ui-bars">${uiBar('健康',p.health??100)}${uiBar('体力',p.energy??100)}${uiBar('饱腹',p.food??100)}${uiBar('心情',p.mood??70)}${uiBar('卫生',p.hygiene??100)}${uiBar('道德',p.moral??70,100,'#5d76b8')}</div>
  ${p.emotions&&Object.values(p.emotions).some(v=>v>=10)?'<h3>情绪状态</h3><div class="ui-bars">'+Object.entries(p.emotions).filter(([,v])=>v>=10).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,v])=>uiBar(k,v,100,'#c97a4b')).join('')+'</div>':''}
  ${p.thought?`<h3>内心想法 · 仅上帝可见</h3><div class="box">${esc(cleanMsg(p.thought.text))}<br><small>${stamp(p.thought.t)}</small></div>`:''}${p.dead?'':growth(p)}${extra(p)}${p.starved?'<p>连续断粮 '+Math.floor(p.starved/60)+' 小时</p>':''}${p.distress>=24?'<p>持续低落，正在寻求支持</p>':''}<h3>🧭 人生轨迹与信用</h3><div class="box"><small>当前轨迹：<span class="tag ${p.lifePath==='危险暗面'?'生死':p.lifePath==='野心逐梦'?'神谕':'日常'}">${esc(p.lifePath||'安稳平凡')}</span>${(()=>{const lb=typeof p.loan==='object'&&p.loan?(p.loan.balance||0):(Number(p.loan)||0);const ms=typeof p.loan==='object'&&p.loan?(p.loan.missed||0):0;return lb>0?` · 银行贷款 <b>¥${lb}</b>${ms?`（逾期 ${ms} 次）`:''}`:''})()}${(w.blacklist||[]).includes(p.id)?' · <span class="tag 生死">⚖ 法院失信被执行人</span>':''}${p.criminalRecord?.length?` · <span class="tag 生死">🔒 案底 ${p.criminalRecord.length} 次</span>`:''}</small></div><h3>📱 自媒体主页</h3><div class="box"><small>人设：<b>${esc(p.creatorPersona||'普通市民')}</b> · 熟练度 ${p.mediaSkill??10}</small><div class="ui-kpis"><div class="ui-kpi"><b>${p.followers?.length||0}</b><small>粉丝</small></div><div class="ui-kpi"><b>${p.following?.length||0}</b><small>关注</small></div><div class="ui-kpi"><b>${p.creatorStats?.totalViews||0}</b><small>总播放</small></div></div><small>发片 ${p.creatorStats?.posts||0} 条${p.creatorStats?.adSpent?` · 投流 ¥${p.creatorStats.adSpent} / 回报 ¥${p.creatorStats.adReturn||0}`:''}${p.creatorStats?.scandals?` · ⚠️ 翻车 ${p.creatorStats.scandals} 次`:''}</small>${(()=>{const myV=(w.videos||[]).filter(v=>v.authorId===p.id).slice(0,3);return myV.length?'<div style="margin-top:4px;border-top:1px dashed #d9cfb8;padding-top:4px">'+myV.map(v=>`<div><small>• 《${esc(v.title)}》(${v.views}播/${v.likes}赞${v.throttled?' · ⚠限流':''})</small></div>`).join('')+'</div>':''})()}</div><h3>生活习惯</h3><p>${Object.entries(p.interests).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k])=>k).join(' · ')}　${p.pace<8?'慢步':p.pace>11?'快步':'常速'}</p>${p.reason?'<p>此刻 · '+esc(p.reason)+'</p>':''}<h3>人生目标</h3><p>${esc(p.goal)}</p><div class="box">${esc(p.prompt)}</div>
@@ -434,6 +493,14 @@ function furniturePanel(hid){
  <div class="box"><small>🏠 已有家具：${[...owned].map(k=>(FURNITURE[k]?.icon||'')+' '+esc(FURNITURE[k]?.name||k)).join('、')}</small>${pend?`<div style="margin-top:4px;color:#9c5a18"><small>${pend}</small></div>`:''}<br><small style="color:#6c6658">由住户 AI 根据收入与生活需求自主决定网购或去家具店置办，送达后自动摆进房间。</small></div>
  ${hist?`<div class="box" style="margin-top:6px"><small><b>📜 居民自主置办记录</b></small>${hist}</div>`:'<small style="color:#6c6658">住户暂未购置新家具，攒够存款后会自主选购装修。</small>'}`
 }
+function buildingFinance(placeId){
+ const entries=(w.financeFx||[]).filter(fx=>fx.from?.placeId===placeId||fx.to?.placeId===placeId).slice(-8).reverse()
+ if(!entries.length)return ''
+ return `<h3>最近收支</h3><div class="box finance-list">${entries.map(fx=>`<div>
+ <small>${esc(stamp(fx.t))} · ${esc(fx.label)}</small>
+ <div><span class="finance-debit">${esc(fx.from.name)} −${formatYuan(fx.amount)}</span> → <span class="finance-credit">${esc(fx.to.name)} +${formatYuan(fx.amount)}</span></div>
+ </div>`).join('')}</div>`
+}
 function room(){
  let b=B[id],ps=w.people.filter(p=>!p.dead&&(p.inside===id||outdoors.includes(id)&&p.at===id&&!p.path))
  const rcap=houseId(id)?homeCapacity(b):receptionCapacity(b)
@@ -443,7 +510,7 @@ function room(){
  ${houseId(id)?furniturePanel(id):''}
  ${id===10?cemetery():details(id)}
  ${stallPanel(id)}
- ${ps.map(p=>row(p,p.until>w.t?'对'+w.people[p.listener].name+'说：'+p.bubble:p.action)).join('')}
+ ${ps.map(p=>row(p,p.until>w.t&&p.bubble?((p.action?p.action+' · ':'')+(w.people[p.listener]?.name?'对'+w.people[p.listener].name+'说：':'说：')+cleanSpeech(p.bubble)):p.action)).join('')}
  ${houseId(id)?'<h3>住户</h3><div class="row">'+w.people.filter(p=>p.home===id).map(p=>link('person',p.id,p.name)).join('')+'</div>':''}
  ${(() => {
   const lot=id>=baseCount?w.plots[id-baseCount]:null
@@ -453,11 +520,14 @@ function room(){
    const rating=lot.rating??76
    const compHtml=(lot.complaints||[]).length?`<div style="margin-top:4px;color:#b2493b"><small>💬 顾客吐槽：${lot.complaints.slice(0,2).map(esc).join('；')}</small></div>`:''
    const stockLine=Object.keys(st).length?`<br><small>库存：${stock(st)}</small>`:''
-   return `<div class="box">账面 <b>¥${w.shops[id]?.cash||0}</b>${priceLine} · 口碑 <b>${rating} 分</b><br><small>🏷 主营：${esc(lot.source||'多元服务')}<br>🎯 目标客群：${esc(lot.buyer||'全城居民')}</small>${stockLine}${compHtml}</div>`
+   const mainBiz=lot.mainBiz||(lot.industryKey==='building_mat'?'新型建材制造（主产建材）':lot.industryKey==='steel_mill'?'钢铁冶炼业（主产钢材）':lot.industryKey==='woodwork'?'木器家具制造（主产家具）':lot.industryKey==='bakery'?'手工烘焙业（主产面包）':lot.source&&lot.source!=='超市'?lot.source:'城内商业服务')
+   const rawLine=lot.source&&lot.source!==mainBiz?`<br>📦 原料来源：${esc(lot.source)}`:''
+   return `<div class="box">账面 <b>¥${w.shops[id]?.cash||0}</b>${priceLine} · 口碑 <b>${rating} 分</b><br><small>🏷 主营：${esc(mainBiz)}${rawLine}<br>🎯 目标客群：${esc(lot.buyer||lot.audience||'全城居民')}</small>${stockLine}${compHtml}</div>`
   }
   const nm=String(B[id]?.name||''),isBiz=/娱乐|影院|游乐|夜市|KTV|商业街|商城|大厦|公司|科技|电子|信息|中心|售楼|车行|4S/.test(nm)
   return isBiz?'<div class="box">账面 ¥'+w.shops[id].cash+priceLine+'<br><small>业态结算：门票 / 服务 / 租金营收</small></div>':Object.keys(st).length?'<div class="box">账面 ¥'+w.shops[id].cash+priceLine+'<br>'+stock(st)+'</div>':''
  })()}
+ ${buildingFinance(id)}
  <h3>这里发生过</h3>${archive()}`
 }
 function interior(){
@@ -474,81 +544,14 @@ function interior(){
   c.font='11px system-ui';c.fillText('建材未齐前暂不可入住/营业',140,114)
   return
  }
- if(houseId(id)){
-  // 数据驱动的住宅室内：默认只有床，买来的家具按区域摆放，另显示在途家具的虚线框
-  const deco=getDeco(w,id)
-  rect(0,0,280,186,'#d9b98e')
-  for(let i=0;i<14;i++)rect(0,8+i*13,280,1,'#c6a074')
-  rect(4,4,272,16,'#f4ead0');rect(4,4,272,3,'#fff8e5')
-  for(const x of [20,236])rect(x,20,22,34,'#7c5c42')
-  rect(126,150,30,26,'#7c5c42');rect(129,153,24,20,'#e8d5ac')
-  const zones={ '卧室':[20,36,100,64], '客厅':[130,36,122,64], '厨房':[20,106,100,58], '书房':[130,106,56,58], '餐厅':[194,106,56,58], '阳台':[18,168,244,14] }
-  const used={}
-  c.textAlign='center'
-  for(const k of (deco.items||['bed'])){
-   const f=FURNITURE[k]||FURNITURE.bed, z=zones[f.zone]||zones['客厅'], n=used[f.zone]=(used[f.zone]||0)
-   used[f.zone]=n+1
-   const ww=Math.max(34,z[2]/Math.max(1,Math.ceil((deco.items.filter(x=>(FURNITURE[x]?.zone||'客厅')===f.zone).length))))
-   const x=z[0]+(n%Math.max(1,Math.ceil(z[2]/ww)))*ww, y=z[1]+Math.floor(n/Math.max(1,Math.ceil(z[2]/ww)))*((z[3]-18)/2)
-   rect(x+1,y+1,ww-4,Math.max(15,z[3]>=40?24:16),'#8e6b4d')
-   rect(x+3,y+3,ww-8,Math.max(12,z[3]>=36?20:12),k==='bed'?'#a9c5d7':k==='sofa'?'#b77661':k==='plant'?'#a7c17a':'#f3dfb8')
-   c.font='9px system-ui';c.fillStyle='#463425';c.fillText((f.icon||'')+' '+f.name,x+ww/2-1,y+13)
-  }
-  for(const g of (deco.pending||[])){
-   c.strokeStyle='#7e7c6f';c.setLineDash([4,3]);c.lineWidth=1.2;c.strokeRect(228,26,34,26);c.setLineDash([])
-   c.fillStyle='#5c5b4e';c.font='8px system-ui';c.fillText('🚚 '+Math.max(1,g.eta-w.t)+'分',245,54)
-  }
-  c.fillStyle='#6e523d';c.font='bold 10px system-ui';c.fillText('住房评分 '+homeRating(w,id)+' 分',140,176)
-  return
+ if(!canOpenRoom(w,B[id]))return
+ const hits=drawRoomPreview(c,B[id],roomOccupants(w,id),w.homeDeco?.[id]?.items,
+  (p,seat,x,y,scale)=>paintRoomResident(c,p,seat,x,y,scale,w))
+ cv.onclick=e=>{
+  const x=e.offsetX*cv.width/cv.clientWidth,y=e.offsetY*cv.height/cv.clientHeight
+  const hit=hits.map(h=>({p:h.p,d:Math.hypot(h.x-x,h.y-y)})).sort((a,b)=>a.d-b.d)[0]
+  if(hit?.d<18)open('person',hit.p.id)
  }
- rect(0,0,280,186,'#795037');rect(5,5,270,176,'#deb074')
- for(let i=0;i<17;i++)rect(6,8+i*11,268,1,'#c69261')
- rect(5,5,270,29,'#fae9b9');rect(100,9,60,22,'#8ed3d4');rect(128,9,4,22,'white')
- rect(81,68,123,84,'#c16243');rect(85,72,115,76,'#efd394');rect(89,76,107,68,'#ca7753')
- for(let x of [14,206]){
-  rect(x,19,57,54,'#85563a');rect(x+3,22,51,46,'#fff3cd')
-  if(id<12||id===42||id===44||id===49||id>=50&&!houseId(id))for(let j=0;j<3;j++){for(let i=0;i<5;i++)rect(x+5+i*10,26+j*14,7,8,['#a7bf5b','#e07b45','#62939a'][i%3]);rect(x,34+j*14,56,3,'#8a6349')}
-  else if(id===46){rect(x+6,28,44,5,'#333e48');for(let dx of [6,40])rect(x+dx,23,10,17,'#343c40');rect(x+6,46,45,15,'#628c97')}
-  else if(id===45){rect(x+10,32,33,24,'#ae6935');rect(x+17,36,9,9,'#fffade');rect(x+19,38,5,5,'#713e27')}
-  else{rect(x+6,25,40,10,'white');rect(x+3,39,51,27,x===14?'#75afaa':'#ce8c50')}
- }
- rect(115,91,52,28,'#824528');rect(115,86,52,28,'#e8ad61')
- if([2,50,51,52,53,54].includes(id)){
-  rect(8,8,264,168,'#e9cca1');rect(76,12,128,34,'#68482e');rect(80,15,120,27,'#376456')
-  c.fillStyle='#f9edca';c.font='bold 12px system-ui';c.textAlign='center'
-  c.fillText(id===53?'政 务 服 务':id===54?'监 察 受 理':B[id].name,140,33)
-  for(let j=0;j<3;j++)for(let i=0;i<4;i++){
-   let x=23+i*64,y=59+j*38
-   rect(x,y,40,19,'#855938');rect(x,y,40,15,'#c98b54');rect(x+7,y+3,13,9,'#fff7db');rect(x+24,y+3,11,9,'#5a826e')
-  }
- }else if(id===1){
-  rect(7,7,266,170,'#b5d8cb');rect(135,11,10,30,'#c34638');rect(125,21,30,10,'#c34638')
-  for(let x of [17,187])for(let y of [24,82,139]){
-   rect(x,y,75,30,'#699c9a');rect(x,y,71,27,'#eaf4ec');rect(x+6,y+4,15,20,'white');rect(x+26,y,42,27,'#86bcd2')
-  }
- }else if(id===47){
-  drawBlueprint2D(c,generateBlueprint(B[47]),280,186)
- }else if(id===49){
-  for(let [i,a] of w.animals.filter(a=>a.store).entries()){
-   let x=20+i*63;rect(x,116,47,32,'#9e704c');rect(x+3,119,41,24,'#fff0c3')
-   c.fillStyle='#3f563d';c.font='bold 10px system-ui';c.textAlign='center';c.fillText(a.type+' '+a.name,x+23,135)
-  }
- }else if(id>=baseCount&&!houseId(id)){
-  const nm=String(B[id].name||'')
-  if(B[id].blueprint||/娱乐|影院|游乐|夜市|KTV|商业街|商城|大厦|公司|科技|电子|信息|中心|售楼|车行|4S|花|茶|甜品|奶茶|书店|琴行|画廊|猫咖/.test(nm)){
-   drawBlueprint2D(c,generateBlueprint(B[id]),280,186)
-  }else{
-   rect(6,28,268,150,'#b2ada3')
-   for(let y of [55,113]){
-    rect(14,y,250,26,'#434a4c')
-    for(let x=18;x<260;x+=14)rect(x,y+3,8,20,'#9ba49a')
-    for(let x of [32,139,213]){rect(x,y,23,20,'#965531');rect(x+2,y+2,19,15,'#d19550')}
-   }
-  }
- }
- let ps=w.people.filter(p=>p.inside===id&&!p.dead)
- ps.forEach((p,i)=>{let x=24+i%7*38,y=88+Math.floor(i/7)*39;sprite(c,outfit(p,w.t,w.weather),x,y);c.fillStyle='#333';c.textAlign='center';c.font='bold 10px system-ui';c.fillText(p.name,x,y+12)})
- cv.onclick=e=>{let p=ps[Math.round((e.offsetX*280/cv.clientWidth-24)/38)+7*Math.round((e.offsetY*186/cv.clientHeight-77)/39)];if(p)open('person',p.id)}
 }
 const meters=values=>Object.entries(values).map(([key,value])=>
  '<div class="ui-kpi"><b>'+esc(value??'—')+'</b><small>'+esc(key)+'</small></div>').join('')
@@ -565,7 +568,7 @@ function perceptionPanel(p){
   '<h3>最近状态决策</h3>'+(decision?'<div class="box">'+esc(decision.reason)+' · '+esc(decision.status)+(decision.action?' · '+esc(decision.action):'')+'</div>':empty)+
   '<h3>人格倾向</h3><div class="ui-kpis">'+meters(p.personality??{})+'</div>'+
   (career?'<h3>职业记录</h3><div class="ui-kpis">'+meters({职级:career.grade,任职天数:career.days,效率:career.efficiency,满意度:career.satisfaction,最近工资:career.lastPay})+'</div>':'')+
-  (p.budget?'<h3>当月收支</h3><div class="ui-kpis">'+meters({收入:p.budget.income,食品:p.budget.food,房租:p.budget.rent,医疗:p.budget.medical,教育:p.budget.education})+'</div>':'')
+  (p.budget?'<h3>当月收支</h3><div class="ui-kpis">'+meters({收入:p.budget.income,个税:p.budget.incomeTax,食品:p.budget.food,房租:p.budget.rent,医疗:p.budget.medical,教育:p.budget.education})+'</div>':'')
 }
 let observeTab='居民热点',observeGroup='饥饿',observeEvent='',compareResident=[0,1]
 function observationPanel(){
@@ -631,7 +634,15 @@ function god(){
  const nextPolicy=until(515), nextTender=until(dayMinute<540?540:780)
  const nextBwCost=100+Math.floor((w.network?.bandwidth||20)/20)*50
  const bwReady=(w.network?.bottleneckHits||0)>=3&&(w.shops?.[53]?.cash||0)>=nextBwCost+60
- return `<div class="row"><button data-page="observe">城市观察</button></div><h3>天气（${w.weatherAuto!==false?'系统自动过渡':'已手动固定'}）</h3>
+ const rpt=w.annualReport
+ const starNames=(w.starred||[]).map(sid=>w.people?.[sid]).filter(Boolean)
+ const extraHtml=`<h3>🎪 季节节庆 · 奇遇抉择 · 年度简报</h3>
+ <div class="box"><small>${w.festival?`当前节庆：<b>${esc(w.festival.name)}</b> · ${esc(w.festival.desc)}`:'当前无进行中的节庆'}</small>
+ <div class="row">${btn('🌸 樱花庙会','festival','spring_fair')}${btn('🌧 防汛演练','festival','summer_flood')}${btn('🎣 钓鱼大赛','festival','autumn_fish')}${btn('🧧 春节团圆','festival','winter_eve')}</div></div>
+ <div class="box">${w.dilemma?`<b>✨ ${esc(w.dilemma.title)}</b><br><small>${esc(w.dilemma.desc)}</small><div class="row">${btn(w.dilemma.a.label,'dilemma_choice','a')}${btn(w.dilemma.b.label,'dilemma_choice','b')}</div>`:`<small>当前无待处理奇遇</small> <div class="row">${btn('刷新奇遇','dilemma_new','1')}</div>`}</div>
+ ${starNames.length?`<div class="box"><small>★ 星标追踪：${starNames.map(sp=>`<button class="tag" data-page="person" data-id="${sp.id}">${esc(sp.name)}</button>`).join(' ')}</small></div>`:''}
+ <div class="box"><small>${rpt?`第 ${rpt.year} 年 第 ${rpt.day} 天 · 存活 ${rpt.aliveCount} / 离世 ${rpt.deadCount} · 有车 ${rpt.carOwners} 人 · 累计税收 ¥${rpt.taxCollected}${rpt.richest?`<br>首富：${esc(rpt.richest.name)}（¥${rpt.richest.cash}）`:''}${rpt.topAngler?` · 钓王：${esc(rpt.topAngler.name)}（${rpt.topAngler.species} 种）`:''}${rpt.topTruman?.truman>0?` · 最高怀疑度：${esc(rpt.topTruman.name)}（${rpt.topTruman.truman}%）`:''}${rpt.achievements?.length?`<br>成就：${rpt.achievements.map(ac=>esc(ac.title)).join('、')}`:''}`:'尚无简报数据'}</small><div class="row">${btn('刷新年度简报','annual_report','1')}</div></div>`
+ return `<div class="row"><button data-page="observe">城市观察</button></div>${extraHtml}<h3>天气（${w.weatherAuto!==false?'系统自动过渡':'已手动固定'}）</h3>
  <div class="row">${btn((w.weatherAuto!==false?'✓ ':'')+'系统自动/随机','weather','auto',w.weatherAuto!==false?'active':'')}${weather.map((s,i)=>btn((w.weather===i&&w.weatherAuto===false?'✓ ':'')+s,'weather',i)).join('')}</div>
  <div class="box"><small>风向：${windDirs[w.windDir??0]}风 · 风速：${w.windSpeed??2} m/s<br>${fc?'气象预报：预计 '+eta+' 分钟后转「'+weather[fc.target]+'」（准确率约 '+fc.accuracy+'%）':'气象预报生成中…'}</small></div>
  <h3>温度（${w.tempAuto!==false?'系统昼夜温差':'已手动固定'}）</h3><div class="row"><input id="temp" min="-50" max="60" type="range" value="${w.temp}" aria-label="温度"><b id="degrees">${w.temp}℃</b>${btn('改变','temp')}${btn((w.tempAuto!==false?'✓ ':'')+'恢复默认自动','temp','auto',w.tempAuto!==false?'active':'')}</div>
@@ -644,8 +655,10 @@ function god(){
  <div class="row"><input id="hotTopicInput" maxlength="12" placeholder="输入热点话题，如：全城探店" value="${esc(w.videoPlatform?.hotTopicOverride||'')}"><button data-act="platform_hot_topic" data-v="set">🔥 引爆热点</button><button data-act="platform_hot_topic" data-v="clear">恢复自然</button></div>
  <h3>时间流速</h3><div class="row">${[0,1,2,5,10,20,50,100].map(i=>btn(i?i+'×':'暂停','speed',i)).join('')}</div>
  <h3>快进</h3><div class="row">${[60,360,1440].map(i=>btn('+'+i/60+'小时','skip',i)).join('')}</div>
- <h3>🤖 AI 线程状态</h3><div class="box"><small>对话 ${a.dialogueInFlight||0}/${a.dialogueConcurrency||a.maxConcurrency||2} · 神谕 ${a.oracleInFlight||0}/${a.oracleConcurrency||2} · 短视频 ${a.postInFlight||0}/${a.postConcurrency||2} · 状态思考 ${a.needsInFlight||0}/${a.needsConcurrency||2} · 其他自治 ${a.backgroundInFlight||0}/${a.backgroundConcurrency||2}<br>今日请求 ${a.calls||0} 次 · 估算 ¥${(a.fee||0).toFixed(4)} · ${a.error?esc(a.error):a.paused?'当前暂停':'运行中'}<br>下一次政策评估：${nextPolicy} 游戏分钟 · 下一轮招标评标：${nextTender} 游戏分钟 · 网络扩容：${w.network?.bottleneckHits||0}/3 次拥堵，需国库 ¥${nextBwCost+60}（当前 ¥${Math.round(w.shops?.[53]?.cash||0)}）${bwReady?' · 已满足扩容条件':''}</small></div>
- <div class="box"><small>分别设置各类 AI 线程额度</small><br>${[['dialogue_concurrency','对话','dialogueConcurrency'],['oracle_concurrency','神谕','oracleConcurrency'],['post_concurrency','短视频','postConcurrency'],['needs_concurrency','状态思考','needsConcurrency'],['background_concurrency','其他自治','backgroundConcurrency']].map(([op,label,key])=>`<div class="row" style="margin:4px 0"><b style="width:72px">${label}</b>${[1,2,3,5].map(v=>btn(v+' 线程',op,v,(a[key]||2)===v?'active':'')).join('')}</div>`).join('')}</div>
+ <h3>🤖 AI 线程状态</h3><div class="box"><small>对话组 ${conversationGroups(a).length}/${a.dialogueConcurrency||2} · 神谕 ${a.oracleInFlight||0}/${a.oracleConcurrency||2} · 短视频 ${a.postInFlight||0}/${a.postConcurrency||2} · 状态思考 ${a.needsInFlight||0}/${a.needsConcurrency||2} · 其他自治 ${a.backgroundInFlight||0}/${a.backgroundConcurrency||2}<br>今日请求 ${a.calls||0} 次 · 估算 ¥${(a.fee||0).toFixed(4)} · ${a.error?esc(a.error):a.paused?'当前暂停':'运行中'}<br>下一次政策评估：${nextPolicy} 游戏分钟 · 下一轮招标评标：${nextTender} 游戏分钟 · 网络扩容：${w.network?.bottleneckHits||0}/3 次拥堵，需国库 ¥${nextBwCost+60}（当前 ¥${Math.round(w.shops?.[53]?.cash||0)}）${bwReady?' · 已满足扩容条件':''}</small></div>
+ ${aiOptimizationPanel(a)}
+ ${dialogueGroupSettings(a)}
+ <div class="box"><small>其他 AI 线程额度</small><br>${[['oracle_concurrency','神谕','oracleConcurrency'],['post_concurrency','短视频','postConcurrency'],['needs_concurrency','状态思考','needsConcurrency'],['background_concurrency','其他自治','backgroundConcurrency']].map(([op,label,key])=>`<div class="row" style="margin:4px 0"><b style="width:72px">${label}</b>${[1,2,3,5].map(v=>btn(v+' 线程',op,v,(a[key]||2)===v?'active':'')).join('')}</div>`).join('')}</div>
  <h3>年龄加速</h3><div class="row">${[[1,'正常'],[4,'4×'],[12,'12×']].map(([i,l])=>btn(l,'agespeed',i,(w.ageSpeed||1)===i?'active':'')).join('')}</div>
  <small>只加快年龄：正常 365 天长一岁，4× 约 91 天，12× 约 30 天。升学、退休与寿数会同步提前，日常时间流速不变。</small>
  <small>每秒推进 1 个游戏分钟。快进与 5 倍以上仅做本地模拟。</small>
@@ -667,7 +680,7 @@ function renderPOV(){
  const asleep=['睡觉','午睡'].includes(p.action)
  const loc=B[p.inside??p.at]?.name||'街上'
  const topEmo=p.emotions?Object.entries(p.emotions).filter(([,v])=>v>=20).sort((a,b)=>b[1]-a[1])[0]:null
- const said=p.until>w.t&&p.bubble?`对 ${w.people[p.listener]?.name||'身边人'} 说：“${esc(p.bubble)}”`:''
+ const said=p.until>w.t&&p.bubble?`对 ${w.people[p.listener]?.name||'身边人'} 说：“${esc(cleanSpeech(p.bubble))}”`:''
  const recent=(w.events||[]).filter(e=>e.a===p.id||e.b===p.id).slice(0,3)
  box.hidden=false
  box.classList.toggle('sleeping',asleep)
@@ -690,17 +703,21 @@ function cityPanel(){
  const mats=Object.entries(w.materials||{}).map(([k,v])=>`<b>${k}　${v}</b>`).join('')
  const builds=(w.plots||[]).filter(pl=>!pl.open&&pl.kind>=0).map(pl=>`<div class="box"><b>${esc(pl.name||'在建项目')}</b> · ${esc(pl.state||'开垦清场')} (${pl.progress||0}%) ${link('room',pl.id,'定位工地')}<progress value="${pl.progress||0}" max="100" style="width:100%"></progress><small>${pl.need?Object.entries(pl.need).map(([k,n])=>k+' '+(pl.delivered?.[k]||0)+'/'+n).join(' · '):''}</small></div>`).join('')||'<p class="muted">当前没有在建工地</p>'
  const td=(w.tenders||[]).slice(0,5).map(t=>`<div><span class="tag ${t.status==='已中标'?'':'交易'}">${esc(t.status)}</span> <b>${esc(t.title)}</b>${t.plotId!=null?' '+link('room',t.plotId,'定位工地'):''}<br><small>预算 ¥${t.budget} · 延伸：${esc(t.next)}${t.winnerName?' · 中标：'+esc(t.winnerName):''}</small></div>`).join('<hr>')||empty
- const tr=w.transit?`<h3>✈️ 综合交通枢纽（机场 / 高铁 / 地铁 / 打车）</h3><div class="box">✈ 航班 <b>${esc(w.transit.flight.code)}</b>：${esc(w.transit.flight.status)}${w.transit.flight.passengers?.length?' · 旅客：'+w.transit.flight.passengers.join('、'):''}<br>🚄 高铁 <b>${esc(w.transit.hsr.code)}</b>：${esc(w.transit.hsr.status)}${w.transit.hsr.passengers?.length?' · 乘客：'+w.transit.hsr.passengers.join('、'):''}<br>🚇 地铁 <b>${esc(w.transit.metro.line)}</b>：${esc(w.transit.metro.station)}（${esc(w.transit.metro.status)}）<br>🚕 打车：已完成 ${w.transit.taxis.completed} 单 · 在途 ${w.transit.taxis.active.length} 单</div>`:''
+ const tr=w.transit?`<h3>✈️ 综合交通枢纽（机场 / 高铁 / 地铁 / 打车）</h3><div class="box">✈ 航班 <b>${esc(w.transit.flight.code)}</b>：${esc(w.transit.flight.status)}${w.transit.flight.passengers?.length?' · 旅客：'+w.transit.flight.passengers.join('、'):''}<br>🚄 高铁 <b>${esc(w.transit.hsr.code)}</b>：${esc(w.transit.hsr.status)}${w.transit.hsr.passengers?.length?' · 乘客：'+w.transit.hsr.passengers.join('、'):''}${w.transit.hsr.lines?.length?'<br><small>'+w.transit.hsr.lines.map(l=>esc(l.code)+' '+esc(l.station)+' · 已载 '+l.boarded+' 人').join('　')+'</small>':''}<br>🚇 地铁 <b>${esc(w.transit.metro.line)}</b>：${esc(w.transit.metro.station)}（${esc(w.transit.metro.status)}）<br>🚕 打车：已完成 ${w.transit.taxis.completed} 单 · 在途 ${w.transit.taxis.active.length} 单</div>`:''
  const cy=w.cyber?`<h3>🛡 线上社交与网安监管</h3><div class="box">已巡检言论 ${w.cyber.scanned} 条 · 风险预警 ${w.cyber.alerts.length} 起 · 已移交警局 ${w.cyber.resolved} 起${(w.onlineChat||[]).slice(0,3).map(m=>`<div style="margin-top:4px"><small>${stamp(m.t)} · ${esc(m.name)}${m.flagged?' <span class="tag 生死">预警</span>':''}</small><br>${esc(m.text)}</div>`).join('')}</div>`:''
  const rts=(w.routes||[]).map(rt=>`<div class="box"><b>${esc(rt.name)}</b><div class="row">${rt.stops.map((st,i)=>link('stop',esc(st.id),(i===rt.stopIdx?'● ':'')+esc(st.name)+' ('+(st.waiting||0)+')')).join('')}</div></div>`).join('')
  const rail=w.railPlan,candidate=rail?.candidate
  const railCard=rail?`<h3>市政高铁规划</h3><div class="box"><b>${esc(rail.status)}</b>${candidate?` · ${esc(candidate.name)}<br><small>站址 (${candidate.x}, ${candidate.y}) · 步行新增覆盖 ${candidate.coveredHomes} 名居民的住址、${candidate.coveredJobs} 名居民的工作地 · 潜在通勤 ${candidate.commuters} 人 · 距道路 ${candidate.accessDistance} 米<br>建设预算 ¥${rail.cost} · 留存财政 ¥${rail.reserve}</small><div class="row">${btn('定位候选站','rail-site')}${rail.status==='待市政批准'?btn('批准高铁站','newstation','hsr-1'):''}</div>`:''}</div>`:''
  const dist=(w.districts||[]).map(d=>`<div><span class="tag ${d.developed?'':'交易'}">${d.developed?'已交付':d.bidding?'招标或施工中':'未开垦'}</span> ${link('district',esc(d.id),esc(d.name))}<br><small>${esc(d.desc)}</small></div>`).join('<hr>')
  const la=w.lastAnalysis?`<div class="box"><small>${stamp(w.lastAnalysis.t)} · ${esc(w.lastAnalysis.source)}</small><br>${esc(w.lastAnalysis.summary)}</div>`:''
+ const demo=w.demography,cen=demo?.census,pop=demo?.policy,fam=w.familyLife
+ const courting=w.people.filter(p=>!p.dead&&p.courting!=null&&p.id<p.courting).length
+ const lastMixer=fam?.lastAt!=null?` · 上次 ${stamp(fam.lastAt)}${B[fam.lastVenue]?.name?' · '+esc(B[fam.lastVenue].name):''}`:''
+ const populationCard=pop?`<h3>👶 人口与生育治理</h3><div class="box"><b>《${esc(pop.title)}》</b><br><small>${esc(pop.desc)}</small>${cen?`<br><small>最近30日：出生 ${cen.births30} · 死亡 ${cen.deaths30} · 净自然增长 ${cen.netNatural>=0?'+':''}${cen.netNatural} · 引进 ${cen.migrants30}<br>存活 ${cen.alive} 人 · 育龄伴侣 ${cen.eligibleCouples} 对（达到备孕储蓄条件 ${cen.financiallyReadyCouples??0} 对） · 适婚单身 ${cen.singleAdults??0} 人 · 劳动年龄失业率 ${(cen.unemploymentRate*100).toFixed(1)}%</small>`:''}<br><small>青年联谊 ${fam?.events||0} 场 · 参加 ${fam?.participants||0} 人次 · 交往中 ${courting} 对 · 自主成家 ${fam?.matches||0} 对 · 主动分手 ${fam?.breakups||0} 对 · 离婚 ${w.lifeStats?.divorces||0} 对${lastMixer}<br>政策强度 ${demo.level}/3（4为承载保护） · 本30日迁入配额 ${pop.migrationQuota} 人 · 生育礼包 ¥${pop.birthGrant} · 每名学龄前儿童每日津贴 ¥${pop.childDailyAllowance} · 产假增加 ${pop.parentalLeaveDays} 天</small></div>`:''
  const rteCard=rts?`<h3>🗺 数据驱动线路引擎（群岛地铁 / 北线高铁 / 南线航班）</h3>${rts}<div class="row">${btn('招标开新地铁站','newstation','metro-1')}</div>${dist?'<h3>🏞 待开垦新城地块</h3><div class="box">'+dist+'</div>':''}${la}`:''
  return `<h3>⚡ 电网与分区供电</h3><div class="box">${zones}</div>
  <h3>🌐 网络与实时带宽</h3><div class="box">${w.network.outage?'<b style="color:#b2493b">短暂断网</b>':'畅通'} · ${w.network.used} / ${w.network.bandwidth}M · 在线打游戏/办公 ${w.network.onlineGamers} 人<meter value="${Math.min(w.network.bandwidth,w.network.used)}" max="${w.network.bandwidth}"></meter></div>
- <h3>🤖 AI 与政务时钟</h3><div class="box"><small>对话 ${w.ai?.dialogueInFlight||0}/${w.ai?.dialogueConcurrency||2} · 神谕 ${w.ai?.oracleInFlight||0}/${w.ai?.oracleConcurrency||2} · 短视频 ${w.ai?.postInFlight||0}/${w.ai?.postConcurrency||2} · 状态思考 ${w.ai?.needsInFlight||0}/${w.ai?.needsConcurrency||2} · 其他自治 ${w.ai?.backgroundInFlight||0}/${w.ai?.backgroundConcurrency||2}<br>下一次政策评估：${((515-w.t%1440+1440)%1440)||1440} 游戏分钟 · 下一轮招标评标：${(((w.t%1440)<540?540:780)-w.t%1440+1440)%1440||1440} 游戏分钟<br>网络拥堵 ${(w.network.bottleneckHits||0)}/3 次，扩容需国库 ¥${100+Math.floor(w.network.bandwidth/20)*50+60}，当前 ¥${Math.round(w.shops?.[53]?.cash||0)}</small></div>
+ <h3>🤖 AI 与政务时钟</h3><div class="box"><small>对话组 ${conversationGroups().length}/${w.ai?.dialogueConcurrency||2} · 神谕 ${w.ai?.oracleInFlight||0}/${w.ai?.oracleConcurrency||2} · 短视频 ${w.ai?.postInFlight||0}/${w.ai?.postConcurrency||2} · 状态思考 ${w.ai?.needsInFlight||0}/${w.ai?.needsConcurrency||2} · 其他自治 ${w.ai?.backgroundInFlight||0}/${w.ai?.backgroundConcurrency||2}<br>下一次政策评估：${((515-w.t%1440+1440)%1440)||1440} 游戏分钟 · 下一轮招标评标：${(((w.t%1440)<540?540:780)-w.t%1440+1440)%1440||1440} 游戏分钟<br>网络拥堵 ${(w.network.bottleneckHits||0)}/3 次，扩容需国库 ¥${100+Math.floor(w.network.bandwidth/20)*50+60}，当前 ¥${Math.round(w.shops?.[53]?.cash||0)}</small></div>
  ${tr}${railCard}${rteCard}
  <h3>🧹 环卫清洁闭环</h3><div class="box">街面垃圾 ${w.sanitation.litter.length} · 清洁小车 ${w.sanitation.cartLoad} · 垃圾站库存 ${w.sanitation.stationStock} · 已回收 ${w.sanitation.recycled}</div>
  <h3>🔬 科研中心</h3><div class="box">研发中：<b>${esc(w.research.focus)}</b>（${w.research.progress[w.research.focus]||0}%）<meter value="${w.research.progress[w.research.focus]||0}" max="100"></meter><small>已解锁：${w.research.unlocked.join('、')||'暂无'}</small></div>
@@ -720,6 +737,7 @@ function cityPanel(){
  <h3>🎮 城市活力与网络/兴趣</h3><div class="box"><small>网络状态：<b>${w.network?.outage?'⚠ 故障中断':'✅ 畅通'}</b> · 供电：<b>${w.grid?.outage?'⚠ 停电':'✅ 正常'}</b><br>🎮 爱打游戏：${w.people.filter(p=>!p.dead&&p.hobby==='电竞开黑').length} 人 · 🏃 爱运动：${w.people.filter(p=>!p.dead&&['健身运动','户外跑步'].includes(p.hobby)).length} 人 · 🎣 爱钓鱼：${w.people.filter(p=>!p.dead&&p.hobby==='钓鱼发呆').length} 人<br>正在开黑：${w.people.filter(p=>!p.dead&&String(p.action||'').includes('开黑')).map(p=>esc(p.name)).slice(0,6).join('、')||'暂无（晚间/周末活跃）'}</small></div>
  ${w.listings?.length?'<h3>🏠 售楼部二手房挂牌</h3><div class="box">'+w.listings.slice(0,5).map(l=>`<div style="margin-bottom:4px"><b>${esc(l.name)}</b> <small>· 业主 ${esc(l.ownerName)} · 挂牌价 ¥${l.price}</small></div>`).join('')+'</div>':''}
  ${w.policies?.length?'<h3>📜 政务大厅生效政策</h3><div class="box">'+w.policies.map(p=>`<div style="margin-bottom:5px"><b>《${esc(p.title)}》</b><br><small>${esc(p.desc)} · 颁布于 ${stamp(p.since)}</small></div>`).join('')+'</div>':''}
+ ${populationCard}
  <h3>🏛 民生反哺、法拍空铺与社会生态</h3><div class="box"><small>财政民生补贴累计：<b>¥${w.lifeStats?.subsidiesPaid||0}</b> · 法拍盘活空铺：<b>${w.lifeStats?.auctionsRevived||0}</b> 处 · 当前待拍空铺：${(w.plots||[]).filter(l=>l.closed&&l.open&&l.kind>=3).length} 处<br>⚖ 法院失信人数：<b>${(w.blacklist||[]).length}</b> 人 · 在途民间借条：${(w.debts||[]).length} 笔 · 警局待办案件：${(w.cases||[]).length} 起<br>🩺 意外/工伤：${(w.lifeStats?.accidents||0)+(w.lifeStats?.workInjuries||0)} 起 · 🏅 见义勇为：${w.lifeStats?.heroicActs||0} 起 · 📜 遗产继承：${w.lifeStats?.inheritances||0} 起 · 💔 离婚分产：${w.lifeStats?.divorces||0} 起</small></div>
  <p><small>已由本地闭环拦截零 Token 事件：<b>${w.tokenSaved||0}</b> 次</small></p>`
 }
@@ -768,12 +786,17 @@ function videoPanel(){
 }
 function vehiclePanel(){
  const key=String(id||'')
+ const modelName={
+  dome:'MINI 圆顶小车',dolphin:'比亚迪 海豚式小车',ferrari:'法拉利 意式超跑',audi_wagon:'奥迪 运动旅行车',
+  benz:'奔驰 行政轿车',rolls:'劳斯莱斯 长轴豪华轿车',chery_suv:'奇瑞 紧凑城市SUV',kia_hatch:'起亚 运动两厢',
+  pickup:'皮卡',suv:'城市SUV',wagon:'长顶旅行车',sedan:'经典三厢轿车',taxi:'出租车',
+ }
  let v=null,kind='私家轿车',badge='🚗'
- if(key.startsWith('driver')){const p=w.people[Number(key.slice(6))];if(p)v={driverId:p.id,dest:p.parkedAt??p.dest,origin:p.at,state:p.journey?.phase==='drive'?'行驶中':'已停靠',purpose:p.action}}
+ if(key.startsWith('driver')){const p=w.people[Number(key.slice(6))];if(p){const isTaxi=!!p.journey?.taxi;const look=isTaxi?vehicleLook('taxi:'+p.id,'taxi'):vehicleLook('resident:'+p.id,p.vehicle?.kind||'');kind=modelName[look.kind]||kind;if(isTaxi){badge='🚕';v={driver:'拾光出租车司机',driverId:null,passengers:[{id:p.id,name:p.name,reason:p.action||'乘车出行'}],dest:p.parkedAt??p.dest,origin:p.at,state:p.journey?.phase==='drive'?'行驶中':'已停靠',purpose:p.action}}else{v={driverId:p.id,dest:p.parkedAt??p.dest,origin:p.at,state:p.journey?.phase==='drive'?'行驶中':'已停靠',purpose:p.action}}}}
  else if(key==='police'){v=w.car;kind='拾光巡逻警车';badge='🚓'}
  else if(key==='amb1'){v=w.rescue;kind='120 一号救护车';badge='🚑'}
  else if(key==='amb2'){v=w.rescue2;kind='120 二号救护车';badge='🚑'}
- else if(key.startsWith('car')){const idx=Number(key.slice(3));v=w.cars?.[idx];kind=v?.kindLabel||(idx<2?'厢式货车':'私家轿车');badge=idx<2?'🚚':'🚗'}
+ else if(key.startsWith('car')){const idx=Number(key.slice(3));v=w.cars?.[idx];kind=idx<2?(v?.kindLabel||'厢式货车'):(modelName[vehicleLook('traffic:'+idx).kind]||v?.kindLabel||'私家轿车');badge=idx<2?'🚚':'🚗'}
  if(!v)return empty
  const drv=v.driverId!=null?w.people[v.driverId]:w.people.find(p=>!p.dead&&p.name===v.driver)
  const orig=v.origin!=null&&B[v.origin]?B[v.origin]:null
@@ -797,6 +820,127 @@ function instPanel(){
  if(!inst)return empty
  const staff=(inst.staffIds||[]).map(i=>w.people[i]).filter(Boolean)
  const activeInc=(w.incidents||[]).find(x=>x.instId===inst.id&&x.stage!=='resolved')
+ if(inst.kind==='lottery'){
+  const soc=w.society||{}
+  const hist=Array.isArray(soc.lotteryHistory)?soc.lotteryHistory:[]
+  const stats=soc.lotteryStats||{totalIssues:hist.length,totalTickets:0,totalSales:0,totalGovFee:0,totalPaidOut:0}
+  const winners=Array.isArray(soc.lotteryWinners)?soc.lotteryWinners:[]
+  const notices=Array.isArray(soc.lotteryAnnouncements)?soc.lotteryAnnouncements:[]
+  const hyped=(soc.lotteryHypeUntil||0)>w.t
+  const pool=soc.currentPool||{buyers:[],tickets:0,sales:0,govFee:0}
+  const latest=hist[0]||null
+  const inShopList=(w.people||[]).filter(p=>!p.dead&&p.inside==='lottery')
+  const onWayCnt=(w.people||[]).filter(p=>!p.dead&&p.lotteryTrip).length
+  const nextDrawMin=(()=>{
+   const now=Math.floor(w.t||0), curDay=Math.floor(now/1440), curM=now%1440
+   for(let d=0;d<=7;d++){
+    const day=curDay+d, dow=day%7
+    if(dow===1||dow===3||dow===6){
+     const target=day*1440+1215
+     if(target>now)return target-now
+    }
+   }
+   return 1440
+  })()
+  const cdDays=Math.floor(nextDrawMin/1440), cdHrs=Math.floor((nextDrawMin%1440)/60), cdMins=nextDrawMin%60
+  const cdText=(cdDays?cdDays+' 天 ':'')+(cdHrs?cdHrs+' 小时 ':'')+cdMins+' 分钟'
+  const cdSoon=nextDrawMin<=15
+
+  const renderBalls=txt=>{
+   if(!txt)return '<small class="muted">等待摇奖</small>'
+   const [rs='',bl='']=String(txt).split('+')
+   const reds=rs.trim().split(/\s+/).filter(Boolean).map(n=>`<span class="lot-ball red">${esc(n)}</span>`).join('')
+   const blue=bl.trim()?`<span class="lot-plus">+</span><span class="lot-ball blue">${esc(bl.trim())}</span>`:''
+   return reds+blue
+  }
+  const renderBuyerFold=(list,label)=>{
+   if(!list?.length)return `<small class="muted">${label==='live'?'09:00 ~ 19:30 居民将陆续前来购彩，每周二/四/日 20:15 公开摇奖。':'暂无购彩记录'}</small>`
+   const rows=list.map(b=>`<div class="lot-buyer-row"><div class="lot-tier-hd"><span>${link('person',b.id,b.name)}</span><small>${b.bets||1} 注 · ¥${b.cost||(b.bets||1)*10}</small></div><div class="lot-nums">${(b.tickets||[]).map(t=>`<span class="lot-num">${esc(t)}</span>`).join('')||'<span class="lot-num">机选号</span>'}</div></div>`).join('')
+   return `<details class="lot-details"><summary>查看全部 ${list.length} 位购彩居民的所选号码 ▾</summary><div class="lot-buyer-list">${rows}</div></details>`
+  }
+  const renderLatestCard=h=>{
+   if(!h)return ''
+   const g=h.tiers?.grand
+   const sec=h.tiers?.second||[]
+   const luc=h.tiers?.lucky||[]
+   const grandHtml=g
+    ?`<div class="lot-tier grand"><div class="lot-tier-hd"><span>🏆 <b>特等头奖</b> · ${link('person',g.id,g.name)}</span><b style="color:#c83e2b">¥${(g.prize||0).toLocaleString()}</b></div><small>税后实得 ¥${(g.net||0).toLocaleString()}（缴税 ¥${(g.tax||0).toLocaleString()}）${g.ticket?` · 中奖号 <code>${esc(g.ticket)}</code>`:''}</small></div>`
+    :`<div class="lot-tier"><div class="lot-tier-hd"><span>🏆 <b>特等头奖</b></span><small class="muted">本期轮空 · 奖池滚存 ¥${(h.jackpotAfter||0).toLocaleString()}</small></div></div>`
+   const secHtml=sec.length
+    ?`<div class="lot-tier"><div class="lot-tier-hd"><span>🥈 <b>二等奖（${sec.length} 人）</b></span><small>命中 4红+1蓝</small></div>${sec.map(x=>`<div class="lot-tier-hd" style="margin-top:4px"><span>${link('person',x.id,x.name)}${x.ticket?` <span class="lot-num">${esc(x.ticket)}</span>`:''}</span><b style="color:#b8452e">¥${x.prize}</b></div>`).join('')}</div>`
+    :''
+   const lucHtml=luc.length
+    ?`<div class="lot-tier"><div class="lot-tier-hd"><span>🎟 <b>幸运小奖（${luc.length} 人）</b></span><small>命中 2红+1蓝</small></div><div class="lot-chips">${luc.map(x=>`<span class="lot-chip">${link('person',x.id,x.name)} <b>¥${x.prize}</b></span>`).join('')}</div></div>`
+    :''
+   return `<h3>📢 最新一期开奖公示</h3>
+   <div class="lot-card">
+    <div class="lot-head"><b>第 ${h.issue} 期开奖结果</b><span class="tag ${g?'异常':'交易'}">${g?'🎉 诞生特等头奖':'常规开奖'}</span></div>
+    <div class="lot-balls">${renderBalls(h.winningNumbers)}</div>
+    <div class="lot-meta">
+     <div><b>${h.buyerCount} 人</b><small>参与购彩</small></div>
+     <div><b>${h.ticketCount||h.buyerCount} 注 · ¥${h.sales}</b><small>本期销量</small></div>
+     <div><b>¥${h.govFee}</b><small>公益金入库</small></div>
+    </div>
+    <div class="lot-tiers">${grandHtml}${secHtml}${lucHtml}</div>
+    ${renderBuyerFold(h.buyers,'latest')}
+   </div>`
+  }
+
+  const noticeHtml=notices.length?notices.slice(0,3).map(n=>`<div style="padding:5px 0;border-bottom:1px dashed #e2d9c2"><span class="tag ${n.kind==='头奖喜报'?'异常':'交易'}">${esc(n.kind)}</span> <b>${esc(n.title)}</b><br><small>${esc(n.body)} · ${stamp(n.t)}</small></div>`).join(''):'<small class="muted">每逢周二 / 四 / 日 20:00 发布开奖预告，20:15 公开摇奖。</small>'
+  const histHtml=hist.length?hist.slice(0,6).map(h=>`<div style="padding:6px 0;border-bottom:1px dashed #e2d9c2">
+    <div class="lot-tier-hd"><span><b>第 ${h.issue} 期</b> <span class="tag ${h.tiers?.grand?'异常':'日常'}">${h.tiers?.grand?'头奖':'常规'}</span></span><small>${h.buyerCount}人 / ¥${h.sales}</small></div>
+    ${h.winningNumbers?`<div style="margin:3px 0"><span class="lot-num">${esc(h.winningNumbers)}</span></div>`:''}
+    <small>${h.tiers?.grand?`🏆 ${link('person',h.tiers.grand.id,h.tiers.grand.name)} ¥${h.tiers.grand.prize}`:h.tiers?.second?.length?`🥈 ${h.tiers.second.map(x=>esc(x.name)+' ¥'+x.prize).join('、')}`:'轮空'} · ${stamp(h.t)}</small>
+  </div>`).join(''):'<small class="muted">暂无历史开奖记录。</small>'
+  const winHtml=winners.length?winners.slice(0,5).map(x=>`<div class="lot-tier-hd" style="padding:4px 0;border-bottom:1px dashed #e2d9c2"><span>🏆 ${x.id!=null?link('person',x.id,x.name):esc(x.name)} <small>第${x.issue||'?'}期</small></span><b style="color:#c83e2b">¥${(x.prize||0).toLocaleString()}</b></div>`).join(''):'<small class="muted">暂无头奖得主，奖池正在持续累积中！</small>'
+
+  return `<h3>🎰 ${esc(inst.name)} <span class="tag 交易">政府直属</span>${hyped?' <span class="tag 异常">🔥 全城购彩热潮</span>':''}</h3>
+  <div class="box">
+    <div><small>${esc(inst.desc)}</small></div>
+    <div class="ui-kpis" style="margin-top:8px">
+      <div class="ui-kpi"><b>¥${(soc.lotteryJackpot||5000).toLocaleString()}</b><small>当前头奖奖池</small></div>
+      <div class="ui-kpi"><b>${stats.totalIssues||hist.length} 期</b><small>累计开奖</small></div>
+      <div class="ui-kpi"><b>${stats.totalTickets||0} 注</b><small>累计售出</small></div>
+      <div class="ui-kpi"><b>¥${(stats.totalGovFee||0).toLocaleString()}</b><small>公益金入库</small></div>
+    </div>
+    <div style="margin-top:8px;padding:7px 10px;border-radius:8px;background:${cdSoon?'#fff1ee':'#f3f7f2'};border:1px solid ${cdSoon?'#e6a396':'#cfe0d3'};display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px">
+      <span>${cdSoon?'🔥 <b>即将摇奖</b>':'⏳ <b>下期开奖倒计时</b>'}</span>
+      <b style="color:${cdSoon?'#c83e2b':'#2f5d46'}">${cdText}</b>
+    </div>
+    <div class="row" style="margin:8px 0 0"><button class="primary" data-act="lottery_draw" data-v="1">🎰 立即公开开奖一期</button></div>
+  </div>
+  ${renderLatestCard(latest)}
+  <h3>🎟 本期实时售票中（周二/四/日 20:15 开奖）</h3>
+  <div class="box">
+    <div class="lot-meta" style="margin-bottom:4px">
+      <div><b>${pool.buyers?.length||0} 人</b><small>已购彩 · 店内${inShopList.length}/5${onWayCnt?` 排队/路上${onWayCnt}`:''}</small></div>
+      <div><b>${pool.tickets||0} 注</b><small>已售注数</small></div>
+      <div><b>¥${pool.sales||0}</b><small>当前销售额</small></div>
+    </div>
+    ${renderBuyerFold([...(pool.buyers||[])].reverse(),'live')}
+  </div>
+  <h3>📣 官方公告栏</h3><div class="box">${noticeHtml}</div>
+  <h3>🏆 历史头奖龙虎榜</h3><div class="box">${winHtml}</div>
+  <h3>📜 历史开奖记录</h3><div class="box">${histHtml}</div>
+  <h3>👥 在岗福彩专员（${staff.length} 人）</h3>${staff.length?staff.map(p=>row(p,p.action)).join(''):'<div class="box"><small>暂无在岗专员</small></div>'}`
+ }
+ if(inst.kind==='parking'){
+  const parkedHere=(w.people||[]).filter(p=>!p.dead&&(p.parkedAt==='parking_lot'||p.parkingSpot?.at==='parking_lot'))
+  const allCars=(w.people||[]).filter(p=>!p.dead&&p.mobility==='car')
+  return `<h3>🅿️ ${esc(inst.name)} <span class="tag 交易">公共设施</span></h3>
+  <div class="box">
+    <small>${esc(inst.desc)}</small>
+    <div class="ui-kpis" style="margin-top:8px">
+      <div class="ui-kpi"><b>${parkedHere.length} / 8</b><small>当前在场车位</small></div>
+      <div class="ui-kpi"><b>${inst.servedCount||parkedHere.length} 车次</b><small>累计停放</small></div>
+      <div class="ui-kpi"><b>¥${inst.totalFee||0}</b><small>上缴金库停车费</small></div>
+      <div class="ui-kpi"><b>${allCars.length} 辆</b><small>全镇私家车</small></div>
+    </div>
+  </div>
+  <h3>🚗 当前停放车辆（${parkedHere.length} 辆）</h3>
+  ${parkedHere.length?parkedHere.map(p=>row(p,'车辆规范停放于公共停车场')).join(''):'<div class="box"><small class="muted">当前车位充足，邻近商业中心车位满员或违停车辆会自动引导至此停放。</small></div>'}
+  <h3>👥 在岗管理员（${staff.length} 人）</h3>${staff.length?staff.map(p=>row(p,p.action)).join(''):'<div class="box"><small>暂无在岗管理员</small></div>'}`
+ }
  if(inst.kind==='prison'){
   const inmates=(w.people||[]).filter(p=>!p.dead&&p.prison?.until>w.t)
   const inmHtml=inmates.length?inmates.map(p=>{
@@ -805,14 +949,16 @@ function instPanel(){
    const servedPct=Math.max(0,Math.min(100,Math.round(((totalMin-leftMin)/totalMin)*100)))
    const leftTxt=leftMin>=1440?Math.ceil(leftMin/1440)+' 天':Math.ceil(leftMin/60)+' 小时'
    const refPct=Math.max(0,Math.min(100,Math.round(p.prison.reform||0)))
-   return `<button class="resident" data-page="person" data-id="${p.id}">${face(p)}<div style="flex:1"><b>${esc(p.name)}</b> <span class="rel-badge" style="background:#5a6570">${esc(p.prison.crime)}</span><small>剩余刑期 ${leftTxt}</small><div class="rel-mini"><span>改造 ${refPct}%<div class="ui-track"><div class="ui-fill" style="width:${refPct}%;background:#3c9460"></div></div></span><span>服刑进度 ${servedPct}%<div class="ui-track"><div class="ui-fill" style="width:${servedPct}%;background:#5b78b8"></div></div></span></div></div>›</button>`
+   return `<div class="box" style="padding:8px 10px"><button class="resident" style="border:0;padding:4px 0" data-page="person" data-id="${p.id}">${face(p)}<div style="flex:1"><b>${esc(p.name)}</b> <span class="rel-badge" style="background:#5a6570">${esc(p.prison.crime)}</span><small>剩余刑期 ${leftTxt}</small><div class="rel-mini"><span>改造 ${refPct}%<div class="ui-track"><div class="ui-fill" style="width:${refPct}%;background:#3c9460"></div></div></span><span>服刑进度 ${servedPct}%<div class="ui-track"><div class="ui-fill" style="width:${servedPct}%;background:#5b78b8"></div></div></span></div></div>›</button><div class="row" style="margin:4px 0 0"><button class="primary" data-act="case_replay" data-v="${p.id}">🎬 案发回放</button></div></div>`
   }).join(''):'<p class="muted">当前暂无在押服刑人员</p>'
   return `<div class="box"><b>${esc(inst.name)}</b> <small>· 在押 <b>${inmates.length}</b> 人</small><br><small>${esc(inst.desc||'')}</small></div>
   <h3>🔒 在押服刑人员与刑期</h3>${inmHtml}
   <h3>在编狱警（${staff.length}/${inst.quota||3}）</h3>${staff.map(p=>row(p,`${p.job} · ${p.action}`)).join('')||empty}
   <h3>✨ 上帝调度</h3><div class="row">${btn('👥 扩招狱警','instgod',`${inst.id}|recruit`)}</div>`
  }
- return `<div class="box"><b>${esc(inst.name)}</b> <small>· ${esc(inst.zone||'全镇')} · ${activeInc?'🚨 正在出勤':'✅ 在岗待命'}</small><br><small>${esc(inst.desc||'')}</small></div>
+ const onSiteCnt=staff.filter(p=>Math.hypot((p.x||0)-inst.x,(p.y||0)-inst.y)<95||/值勤|值守|值班|巡防|巡检|审理/.test(p.action||'')).length
+ const statLine=inst.kind==='clinic_sub'?` · 累计接诊 <b>${inst.treatedCount||0}</b> 人次`:['police_sub','army','fire'].includes(inst.kind)?` · 累计巡防/巡检 <b>${inst.patrolCount||0}</b> 次`:''
+ return `<div class="box"><b>${esc(inst.name)}</b> <small>· ${esc(inst.zone||'全镇')} · ${activeInc?'🚨 正在出勤':onSiteCnt?'✅ 在岗值守 ('+onSiteCnt+'人)':'✅ 轮班待命'}${statLine}</small><br><small>${esc(inst.desc||'')}</small></div>
  <h3>在编${esc(inst.role||'人员')}（${staff.length}/${inst.quota||3}）</h3>${staff.map(p=>row(p,`${p.job}${p.originCity&&p.originCity!=='拾光镇'?' · 来自'+p.originCity:''} · ${p.action}`)).join('')||empty}
  <h3>✨ 上帝调度</h3><div class="row">${btn('🚨 立即演练/出勤','instgod',`${inst.id}|dispatch`)}${btn('👥 扩招/补齐编制','instgod',`${inst.id}|recruit`)}</div>`
 }
@@ -866,7 +1012,7 @@ function cityPersonPanel(){
  const p=[...(c?.visitors||[]),...(c?.citizens||[])].find(x=>x.id===pid)
  if(!c||!p)return empty
  return `<div class="box" style="display:flex;gap:10px;align-items:center"><canvas id="city-face" width="52" height="52" style="flex:0 0 52px;border-radius:10px;background:#f4eedf"></canvas><div><b>${esc(p.name)}</b> <small>· ${p.age||26}岁 · ${esc(p.sex||'男')} · ${esc(p.job||'居民')}</small><br><small>所在城市：${esc(c.name)} · 籍贯：${esc(p.origin||(p.isVisitor?'拾光镇访客':'本地'))}<br>存款：<b>¥${p.cash??200}</b> · 房产：${p.houses||0} 套${p.partnerName?' · 恋人：'+esc(p.partnerName):''}</small></div></div>
- <div class="box"><small><b>当前行动：</b>${esc(p.action||'在城里散步')}${p.purpose?'（'+esc(p.purpose)+'）':''}${p.bubble?'<br><b>最近说话：</b>“'+esc(p.bubble)+'”':''}</small></div>
+ <div class="box"><small><b>当前行动：</b>${esc(p.action||'在城里散步')}${p.purpose?'（'+esc(p.purpose)+'）':''}${p.bubble?'<br><b>最近说话：</b>“'+esc(cleanSpeech(p.bubble))+'”':''}</small></div>
  <h3>状态概览</h3><div class="box"><small>健康 ${Math.round(p.health??90)}%</small><meter value="${Math.round(p.health??90)}" max="100"></meter><small>心情 ${Math.round(p.mood??78)}%</small><meter value="${Math.round(p.mood??78)}" max="100"></meter><small>精力 ${Math.round(p.energy??82)}%</small><meter value="${Math.round(p.energy??82)}" max="100"></meter><small>饱腹 ${Math.round(p.food??76)}%</small><meter value="${Math.round(p.food??76)}" max="100"></meter></div>
  <h3>✨ 上帝直接控制</h3><div class="row">${btn('💰 赐钱 +¥100','citygod',`${cid}|cash|${pid}`)}${btn('💚 治愈满状态','citygod',`${cid}|heal|${pid}`)}${btn('💕 安排偶遇约会','citygod',`${cid}|date|${pid}`)}${btn('🏪 资助创业开店','citygod',`${cid}|venture|${pid}`)}${btn('🚄 调往核心城区','citygod',`${cid}|visit_main|${pid}`)}</div>`
 }
@@ -978,14 +1124,15 @@ function settingsPanel(){
  let a=w.ai
  const bs=bgm.getState()
  const vc=w.voiceConfig
- return `<h3>居民对话语音</h3>
+ return `${dialogueGroupSettings(a)}
+ <h3>居民对话语音</h3>
  <div class="box">
  <p id="voice-status" role="status">${esc(voiceStatus(vc))}</p>
  <label for="voice-key">火山语音 API Key</label>
  <div class="row"><input id="voice-key" type="password" autocomplete="off" spellcheck="false" maxlength="200" placeholder="${vc?.configured?'输入新密钥以更换':'输入火山 API Key'}">${btn('验证并保存','voice-save')}${vc?.configured?btn('清除密钥','voice-clear'):''}</div>
  <label for="voice-volume">对话音量 <output id="voice-volume-value">${Math.round(speechAudio.getVolume()*100)}%</output></label>
  <input id="voice-volume" type="range" min="0" max="100" value="${Math.round(speechAudio.getVolume()*100)}">
- <small>点击地图后启用声音。靠近两位交谈居民，或在电影模式拍摄交谈时，可以听到对话。通用音色优先使用可用的豆包 3.0。</small>
+ <small>点击地图后启用声音。靠近交谈中的居民，或在电影模式拍摄交谈时，可以听到对话。通用音色优先使用可用的豆包 3.0。</small>
  <div class="box"><small>固定使用图片中的 Seed TTS 3.0 音色池，AI 会按居民性别、年龄、性格和声音记忆自动选择并保持一致。</small><br><small>春日部姐姐 · 小何 · 开朗弟弟 · Tim · Stokie · Lisa · Grace · Dacey · Mpho · Naomi · 豫州小妮（河南话） · 安逸川妹（四川话）</small></div></div>
  <h3>🎵 主题背景音乐（昼夜自适应）</h3>
  <div class="box"><div class="row" style="align-items:center;margin-bottom:6px">${btn(bs.enabled?'🔊 音乐已开启（点击关闭）':'🔇 音乐已关闭（点击开启）','bgm_toggle','',bs.enabled?'active':'')}</div>
@@ -994,31 +1141,46 @@ function settingsPanel(){
  <h3>🗑 彻底清零重开拾光城</h3>
  <div class="box"><p style="margin:0 0 8px"><small>完全清空整个世界：<b>全部现金资产归 ¥0、清空所有新建建筑与道路、清空所有记忆/关系/短视频/历史/案底</b>，回到第 1 天 08:30 全员白手起家重新开始（保留 DeepSeek 与火山语音 API Key）。</small></p><div class="row">${btn('🗑 全部清零并从零开始','hard_reset','1','warn')}</div></div>
  <h3>💬 AI 分线程额度</h3>
- <div class="box"><small>对话 ${a.dialogueInFlight||0}/${a.dialogueConcurrency||2} · 神谕 ${a.oracleInFlight||0}/${a.oracleConcurrency||2} · 短视频 ${a.postInFlight||0}/${a.postConcurrency||2} · 状态思考 ${a.needsInFlight||0}/${a.needsConcurrency||2} · 其他自治 ${a.backgroundInFlight||0}/${a.backgroundConcurrency||2}</small></div>
- ${[['dialogue_concurrency','对话','dialogueConcurrency'],['oracle_concurrency','神谕','oracleConcurrency'],['post_concurrency','短视频','postConcurrency'],['needs_concurrency','状态思考','needsConcurrency'],['background_concurrency','其他自治','backgroundConcurrency']].map(([op,label,key])=>`<div class="row" style="margin:4px 0"><b style="width:72px">${label}</b>${[1,2,3,5].map(v=>btn(v+' 线程',op,v,(a[key]||2)===v?'active':'')).join('')}</div>`).join('')}
+ <div class="box"><small>对话组 ${conversationGroups(a).length}/${a.dialogueConcurrency||2} · 神谕 ${a.oracleInFlight||0}/${a.oracleConcurrency||2} · 短视频 ${a.postInFlight||0}/${a.postConcurrency||2} · 状态思考 ${a.needsInFlight||0}/${a.needsConcurrency||2} · 其他自治 ${a.backgroundInFlight||0}/${a.backgroundConcurrency||2}</small></div>
+ ${aiOptimizationPanel(a)}
+ ${[['oracle_concurrency','神谕','oracleConcurrency'],['post_concurrency','短视频','postConcurrency'],['needs_concurrency','状态思考','needsConcurrency'],['background_concurrency','其他自治','backgroundConcurrency']].map(([op,label,key])=>`<div class="row" style="margin:4px 0"><b style="width:72px">${label}</b>${[1,2,3,5].map(v=>btn(v+' 线程',op,v,(a[key]||2)===v?'active':'')).join('')}</div>`).join('')}
  <p><small>✅ 已取消本地每日预算上限；如遇 DeepSeek HTTP 402 余额不足将每 10 秒自动重试，充值后自动恢复。</small></p>
  ${a.enabled?'<div style="margin-top:8px"><a class="keySettings" href="/setup">更换 DeepSeek API Key</a></div>':''}`
 }
-let lastBannerId=0,bannerQueue=[],bannerBusy=false
+let lastBannerId=null,bannerQueue=[],bannerBusy=false,bannerTimer=null,currentBanner=null
+function closeBanner(){
+ if(!bannerBusy)return
+ clearTimeout(bannerTimer);bannerTimer=null
+ const el=$('city-banner');if(!el){bannerBusy=false;currentBanner=null;return}
+ el.classList.remove('show','clickable')
+ setTimeout(()=>{
+  el.hidden=true;bannerBusy=false;currentBanner=null
+  const btn=$('city-banner-btn');if(btn){delete btn.dataset.act;btn.removeAttribute('aria-label')}
+  playNextBanner()
+ },360)
+}
 function playNextBanner(){
  if(bannerBusy||!bannerQueue.length)return
  const el=$('city-banner');if(!el)return
  bannerBusy=true
  const item=bannerQueue.shift()
- el.className=item.theme||'gov'
+ currentBanner=item
+ el.className=(item.theme||'gov')+(item.action?' clickable':'')
  el.querySelector('.cb-title').textContent=item.title||''
  el.querySelector('.cb-detail').textContent=item.detail||''
+ const btn=$('city-banner-btn')
+ if(btn){
+  if(item.action){btn.dataset.act='banner';btn.setAttribute('aria-label','跟随并查看：'+(item.title||''))}
+  else{delete btn.dataset.act;btn.removeAttribute('aria-label')}
+ }
  el.hidden=false
  requestAnimationFrame(()=>el.classList.add('show'))
- setTimeout(()=>{
-  el.classList.remove('show')
-  setTimeout(()=>{el.hidden=true;bannerBusy=false;playNextBanner()},420)
- },4500)
+ bannerTimer=setTimeout(closeBanner,item.action?6500:4500)
 }
 function checkBanners(world){
  const list=world?.banners||[]
+ if(lastBannerId==null){lastBannerId=list[list.length-1]?.id||0;return}
  if(!list.length)return
- if(!lastBannerId){lastBannerId=list[list.length-1].id;return}
  for(const b of list){
   if(b.id>lastBannerId){lastBannerId=b.id;bannerQueue.push(b)}
  }
@@ -1049,13 +1211,68 @@ function stopPanel(){
  <h3>当前候乘/在站旅客（${paxNames.length}）</h3>
  ${paxBtns||'<div class="box"><small>当前暂无居民候乘，航班/列车按时刻表自动停靠接驳外地客流。</small></div>'}`
 }
+function creationPanel(){
+ const c=w.creation||{wishes:[],blueprints:[],prototypes:[],items:[],listings:[],events:[]}
+ const who=n=>w.people[n]?.name||'未知居民'
+ const sl={open:'等待构想',proposed:'蓝图待试制',prototyping:'试制中',published:'已发布',making:'制作中',done:'已完成',failed:'试制失败',cancelled:'已取消',listed:'在售',sold:'已成交',expired:'超期退回'}
+ const cl={meal:'饮食',wear:'穿戴',seat:'坐用',storage:'收纳',tool:'工具',light:'照明',decor:'装饰',instrument:'演奏'}
+ const kits=['box','rounded_box','cylinder','cone','prism','composite']
+ const colorOf=b=>/^#[0-9a-f]{6}$/i.test(b.visual?.color||'')?b.visual.color.toLowerCase():'#b8885a'
+ const thumb=b=>{const kit=kits.includes(b.visual?.kit)?b.visual.kit:'box',sc=Array.isArray(b.visual?.scale)?b.visual.scale:[1,1,1],sx=Math.max(.65,Math.min(1.35,Number(sc[0])||1)),sy=Math.max(.65,Math.min(1.35,Number(sc[1])||1));return `<span class="creation-thumb kit-${kit}" style="--c:${colorOf(b)};--sx:${sx};--sy:${sy}" aria-hidden="true"><i></i></span>`}
+ const wishCards=c.wishes.slice(-10).reverse().map(x=>`<div class="box creation-card"><div class="creation-card-main"><div><div class="line"><span class="tag 日常">NPC 愿望</span><small>${stamp(x.createdAt)} · ${esc(sl[x.status]||'未知状态')}</small></div><button class="creation-link" data-page="person" data-id="${x.residentId}">${esc(who(x.residentId))}</button><p>${esc(x.text)}</p></div></div></div>`).join('')
+ const blueprints=c.blueprints.slice(-10).reverse().map(b=>`<div class="box creation-card"><div class="creation-card-main">${thumb(b)}<div style="flex:1;min-width:0"><div class="line"><span class="tag 生产">L0 蓝图</span><small>${esc(sl[b.status]||'未知状态')}</small></div><b>${esc(b.name)}</b><small> · ${esc(who(b.authorId))}<br>${esc(b.summary)}</small><p><small>材料：${Object.entries(b.materials).map(([k,n])=>esc(k)+'×'+n).join('、')} · ${b.recipe.minutes} 分钟 · ${esc(b.recipe.skill)}<br>能力：${b.capabilities.map(x=>cl[x.type]||x.type).join('、')} · 建议价 ¥${b.price}</small></p></div></div></div>`).join('')
+ const protos=c.prototypes.slice(-10).reverse().map(j=>`<div class="box creation-card"><div class="line"><span class="tag 创造">${esc(sl[j.status]||'未知状态')}</span><small>品质 ${j.quality}</small></div><b>${esc(who(j.residentId))}</b> · ${esc(c.blueprints.find(x=>x.id===j.blueprintId)?.name||j.blueprintId)}<br><small>${j.status==='making'?'还需 '+Math.max(0,j.dueAt-w.t)+' 游戏分钟':stamp(j.finishedAt||j.dueAt)}</small></div>`).join('')
+ const items=c.items.slice(-10).reverse().map(it=>{const listed=!!it.listed,bp=c.blueprints.find(x=>x.id===it.blueprintId);return `<div class="box creation-card"><div class="creation-card-main">${bp?thumb(bp):''}<div style="flex:1;min-width:0"><div class="line"><span class="tag 交易">成品</span><small>品质 ${it.quality}</small></div><b>${esc(it.name)}</b><small> · 属于 ${esc(who(it.ownerId))}<br>${it.capabilities.map(x=>cl[x.type]||x.type).join('、')}${it.equipped?' · 已穿戴':''}${it.timesUsed?' · 已使用 '+it.timesUsed+' 次':''}${listed?' · 寄售中':''}</small></div></div></div>`}).join('')
+ const listings=(c.listings||[]).slice(-12).reverse().map(x=>{const it=c.items.find(i=>i.id===x.itemId),detail=x.status==='listed'?'等待街坊自主选购':x.status==='sold'?'买家 '+who(x.buyerId)+' · '+stamp(x.soldAt):x.status==='expired'?'长期无人购买，已退回作者':'已撤销';return `<div class="box creation-card"><div class="line"><span class="tag 交易">手作集市 · ${esc(sl[x.status]||'未知状态')}</span><small>¥${x.price}</small></div><b>${esc(it?.name||'手作物品')}</b> · 卖家 ${esc(who(x.sellerId))}<br><small>${esc(detail)}</small></div>`}).join('')
+ return `<div class="box creation-hero"><h3>${icon('creation',24)} 万物创造工坊</h3><p>居民从愿望出发，经声明式蓝图、规则验证、材料采购与试制得到可使用的真实物品。</p><div class="row"><span class="badge">愿望 ${c.wishes.length}</span><span class="badge">蓝图 ${c.blueprints.length}</span><span class="badge">已发布 ${c.blueprints.filter(x=>x.status==='published').length}</span><span class="badge">成品 ${c.items.length}</span><span class="badge">在售 ${(c.listings||[]).filter(x=>x.status==='listed').length}</span></div><small>当前为 L0 安全模式：只接受白名单能力和数值参数，不执行模型生成的 JavaScript。</small></div>
+ <div class="box creation-observer"><b>上帝观察模式</b><small> · 所有愿望、设计、采购、试制、使用与买卖均由 AI 居民自主完成，你只需观察城市生长。</small></div>
+ <h3>居民自发愿望</h3>${wishCards||empty}<h3>最新蓝图</h3>${blueprints||empty}<h3>手作集市</h3>${listings||empty}<h3>试制进度</h3>${protos||empty}<h3>创造物品</h3>${items||empty}`
+}
+function syncDashModal(){
+ let m=document.getElementById('dash-modal')
+ if(page!=='dashboard'){if(m)m.hidden=true;return}
+ if(!m){
+  m=document.createElement('div');m.id='dash-modal'
+  m.innerHTML='<div class="dash-shell" role="dialog" aria-label="拾光镇统一数据看板"><div class="dash-shell-head"><b>📊 拾光镇数据看板 · 招标大厅 · 案发回放</b><button id="dash-close" aria-label="关闭看板">×</button></div><div class="dash-shell-body" id="dash-body"></div></div>'
+  document.body.appendChild(m)
+  m.querySelector('#dash-close').onclick=()=>{m.hidden=true;open('live')}
+  m.onclick=e=>{if(e.target===m){m.hidden=true;open('live')}}
+ }
+ m.hidden=false
+ const b=m.querySelector('#dash-body')
+ if(b){
+  b.innerHTML=renderDashboardPanel(w,{face,icon})
+  drawFaces(b)
+ }
+}
+function drawFaces(root=document){
+ for(const v of root.querySelectorAll('[data-face]')){
+  const p=w?.people?.[v.dataset.face]
+  if(p)sprite(v.getContext('2d'),outfit(p,w.t,w.weather),v.width/2,v.width*.93,v.width/32)
+ }
+}
+function syncTenderBadge(){
+ const btn=document.querySelector('#tools button[data-page="dashboard"]');if(!btn)return
+ const n=(w?.tenders||[]).filter(t=>t.status==='招标中').length
+ const hasDil=Boolean(w?.dilemma)
+ let dot=btn.querySelector('.nav-dot')
+ if(n>0||hasDil){
+  if(!dot){dot=document.createElement('i');dot.className='nav-dot';btn.appendChild(dot)}
+  dot.textContent=n>0?n:'!'
+  dot.style.background=n>0?'#d93a32':'#d9822b'
+ }else if(dot)dot.remove()
+}
 function render(){
+ syncTenderBadge()
+ if(page==='dashboard'){syncDashModal();return}
+ const dm=document.getElementById('dash-modal');if(dm)dm.hidden=true
  if(!w)return
  let a=w.ai
- let html=page==='live'?list(filter==='全部'?w.events:(records.length?records:w.events.filter(e=>e.kind===filter||filter==='对话'&&e.kind==='AI对话'))):page==='videos'?videoPanel():page==='forbes'?forbesPanel():page==='settings'?settingsPanel():page==='city'?cityPanel():page==='inst'?instPanel():page==='vehicle'?vehiclePanel():page==='stop'?stopPanel():page==='district'?districtPanel():page==='cityroom'?cityRoomPanel():page==='people'?w.people.filter(p=>(p.name+p.job+p.trait).includes(query)).map(p=>row(p)).join(''):page==='homes'?B.filter(b=>b.name.includes(query)).sort((a,b)=>(b.id>=baseCount?b.id:0)-(a.id>=baseCount?a.id:0)).map(b=>`<button class="resident" data-page="room" data-id="${b.id}">${icon('homes')}<div>${b.name}</div>›</button>`).join(''):page==='past'?archive():page==='person'?person(w.people[id]):page==='room'?room():page==='god'?god():page==='observe'?observationPanel():
+ let html=page==='live'?list(filter==='全部'?w.events:(records.length?records:w.events.filter(e=>e.kind===filter||filter==='对话'&&e.kind==='AI对话'))):page==='dashboard'?renderDashboardPanel(w,{face,icon}):page==='videos'?videoPanel():page==='forbes'?forbesPanel():page==='settings'?settingsPanel():page==='city'?cityPanel():page==='creation'?creationPanel():page==='inst'?instPanel():page==='vehicle'?vehiclePanel():page==='stop'?stopPanel():page==='district'?districtPanel():page==='cityroom'?cityRoomPanel():page==='people'?w.people.filter(p=>(p.name+p.job+p.trait).includes(query)).map(p=>row(p)).join(''):page==='homes'?B.filter(b=>b.name.includes(query)).sort((a,b)=>(b.id>=baseCount?b.id:0)-(a.id>=baseCount?a.id:0)).map(b=>`<button class="resident" data-page="room" data-id="${b.id}">${icon('homes')}<div>${b.name}</div>›</button>`).join(''):page==='past'?archive():page==='person'?person(w.people[id]):page==='room'?room():page==='god'?god():page==='observe'?observationPanel():
  `<div class="box">DeepSeek Flash · ${a.enabled?'已配置':'未配置'}<br>${a.busy?'正在请求…':a.error||(w.speed>5?'高于 5 倍速，已暂停模型调用。':!a.enabled?'正在使用本地模拟。':'按事件调用')}</div>
  ${a.enabled?'<a class="keySettings" href="/setup">更换 DeepSeek API Key</a>':''}
- <h3>AI 分线程状态</h3><div class="box">对话 ${a.dialogueInFlight||0}/${a.dialogueConcurrency||2} · 神谕 ${a.oracleInFlight||0}/${a.oracleConcurrency||2} · 短视频 ${a.postInFlight||0}/${a.postConcurrency||2} · 状态思考 ${a.needsInFlight||0}/${a.needsConcurrency||2} · 其他自治 ${a.backgroundInFlight||0}/${a.backgroundConcurrency||2}</div>
+ <h3>AI 分线程状态</h3><div class="box">对话组 ${conversationGroups(a).length}/${a.dialogueConcurrency||2} · 神谕 ${a.oracleInFlight||0}/${a.oracleConcurrency||2} · 短视频 ${a.postInFlight||0}/${a.postConcurrency||2} · 状态思考 ${a.needsInFlight||0}/${a.needsConcurrency||2} · 其他自治 ${a.backgroundInFlight||0}/${a.backgroundConcurrency||2}</div>
+ ${aiOptimizationPanel(a)}
  <p><small>✅ 已移除每日预算限额（不设本地上限）；若 DeepSeek 返回 HTTP 402，系统会每 10 秒自动重试，余额恢复后立即续聊。</small></p>
  <h3>今日用量</h3><p>请求　${a.calls} 次<br>缓存命中率　${a.hit+a.miss?(100*a.hit/(a.hit+a.miss)).toFixed(1)+'%':'—'}<br>命中输入　${a.hit}<br>未命中输入　${a.miss}<br>输出　${a.output}</p>
  <h3>今日费用估算</h3><p>¥${a.fee.toFixed(4)}（无本地上限）</p><small>按平台单价估算，实际以 DeepSeek 账单为准。</small><p><small>已由本地市政闭环拦截的低优先级日常事件：<b>${w.tokenSaved||0}</b> 次（零 Token 消耗）</small></p>`
@@ -1090,7 +1307,7 @@ function render(){
    }
   }
  }
- for(let v of document.querySelectorAll('[data-face]'))sprite(v.getContext('2d'),outfit(w.people[v.dataset.face],w.t,w.weather),v.width/2,v.width*.93,v.width/32)
+ drawFaces(document)
  if($('room'))interior()
  if($('city-room'))drawCityRoom()
  renderPOV()
@@ -1144,15 +1361,24 @@ async function refresh(force=false){
  }
  if(w){bgm.update(w.t%1440,w.weather||0);syncBgmBtn()}
  checkBanners(w)
-  $('ai').innerHTML='<i class="dot"></i>'+(w.ai.enabled?(w.speed>5?'加速 · 本地':w.ai.error?'AI 暂停':w.ai.busy?'AI 思考中':'Flash · ¥'+w.ai.fee.toFixed(3)):'本地模拟')
-  $('player').innerHTML=btn(icon(w.speed?'pause':'play',18),'speed',w.speed?0:prevSpeed)+[1,2,5,10,20].map(n=>btn(n+'×','speed',n,w.speed===n?'active':'')).join('')+(w.speed>20?btn(w.speed+'×','speed',w.speed,'active'):'')
-  $('player').firstChild.title=w.speed?'暂停':'继续'
-  const pair=w.ai.dialogue?.map(i=>w.people[i])
+  const aiHtml='<i class="dot"></i>'+(w.ai.enabled?(w.speed>5?'加速 · 本地':w.ai.error?'AI 暂停':w.ai.busy?'AI 思考中':'Flash · ¥'+w.ai.fee.toFixed(3)):'本地模拟')
+  if($('ai').innerHTML!==aiHtml)$('ai').innerHTML=aiHtml
+  const pKey=String(w.speed)+':'+String(prevSpeed)
+  if($('player').dataset.key!==pKey){
+   $('player').dataset.key=pKey
+   $('player').innerHTML=btn(icon(w.speed?'pause':'play',18),'speed',w.speed?0:prevSpeed)+[1,2,5,10,20].map(n=>btn(n+'×','speed',n,w.speed===n?'active':'')).join('')+(w.speed>20?btn(w.speed+'×','speed',w.speed,'active'):'')
+   $('player').firstChild.title=w.speed?'暂停':'继续'
+  }
+  const groups=conversationGroups()
+  const group=groups[watchedGroup%Math.max(1,groups.length)]
   const watch=$('watch')
-  watch.hidden=!pair
-  if(pair){
-   watch.textContent=pair[0].name+' ↔ '+pair[1].name+' · '+(w.ai.busy?'正在想怎么说':'查看交谈')
-   watch.dataset.v=pair[0].id
+  watch.hidden=!group
+  if(group){
+   const speaker=group.find(id=>w.people[id]?.until>w.t&&w.people[id]?.bubble)??group[0]
+   const names=group.map(id=>w.people[id]?.name).filter(Boolean).join('、')
+   watch.textContent=`${groups.length>1?`${watchedGroup%groups.length+1}/${groups.length} 组 · `:''}${names} · ${group.length} 人交谈`
+   watch.dataset.v=speaker
+   watch.title=groups.length>1?'点击观看，本按钮会切到下一组':'查看交谈'
   }
   if(first){
    if(w.demo){town.focus(7);document.querySelector('.brand').append(' · 试玩');$('ai').title='离线试玩，服务停止后不保存'}
@@ -1165,7 +1391,6 @@ async function refresh(force=false){
    const vc=w.voiceConfig
    if($('voice-status')&&vc&&!voiceSettingsBusy){
     $('voice-status').textContent=voiceStatus(vc)
-    $('voice-slots-left').textContent=vc.poolAvailable
    }
   }
   else if(force||page!=='god'&&!(page==='person'&&tab==='控制')&&page!=='homes'&&page!=='past'&&$('content').scrollTop<15)render()
@@ -1181,6 +1406,17 @@ document.addEventListener('input',e=>{
  if(['query','kind'].includes(e.target.id)){
   query=$('query').value;filter=$('kind')?.value||'全部';before='';if(page==='past')history();else render()
  }
+})
+document.addEventListener('keydown',e=>{
+ if(/INPUT|TEXTAREA|SELECT/.test(e.target?.tagName||''))return
+ if(e.key==='Escape'){
+  const rp=document.getElementById('replay-modal')
+  if(rp){rp.remove();return}
+  const dm=document.getElementById('dash-modal')
+  if(dm&&!dm.hidden){dm.hidden=true;open('live');return}
+ }
+ if(e.key===' '&&w){e.preventDefault();fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'speed',v:w.speed?0:1})}).then(()=>refresh(true))}
+ if(['1','2','5'].includes(e.key)&&w){fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'speed',v:Number(e.key)})}).then(()=>refresh(true))}
 })
 document.addEventListener('click',async e=>{
  const node=e.target.closest('[data-node]')
@@ -1224,7 +1460,21 @@ document.addEventListener('click',async e=>{
   if(openPostComments.has(v))openPostComments.delete(v);else openPostComments.add(v)
   render();$('content').querySelector('[data-act=postcomments][data-v='+CSS.escape(v)+']')?.focus({preventScroll:true});return
  }
+ if(op==='banner'){
+  const action=currentBanner?.action
+  if(action?.kind==='person'){
+   const p=w?.people?.[action.id]
+   if(p){open('person',p.id);town.locate(p.id)}
+  }else if(action?.kind==='place')town.focus(action.id)
+  closeBanner();return
+ }
  if(op==='back')return back()
+ if(op==='case_replay'){
+  const rp=w.people?.[Number(v)]
+  const rec=rp?.prison?.replay||rp?.lastCrimeReplay||rp?.criminalRecord?.at(-1)?.replay
+  openCaseReplay(rec||{kind:rp?.prison?.crime||'治安案件',suspectId:rp?.id,suspectName:rp?.name||'嫌疑人',siteName:'拾光镇'},rp?.prison?.crime||'治安案件',w)
+  return
+ }
  if(op==='take'){open('person',+$('who').value);last++;tab='控制';bar();render();return}
  if(op==='more'||op==='latest'){before=op==='more'?records.at(-1).id:'';$('content').scrollTop=0;return history()}
  if(op==='private'){tab='记忆';filter='私密';other='';before='';bar();return history()}
@@ -1258,6 +1508,7 @@ document.addEventListener('click',async e=>{
  if(op==='sector'){plot=Number(v);town.focus(10,plot);return render()}
  if(op==='tomb'){let sector=Math.floor(graves(w.people).findIndex(p=>p.id===id)/8);open('room',10);plot=Math.max(0,sector);town.focus(10,plot);return render()}
  if(op==='watch'){
+  watchedGroup++
   let p=w.people[+v]
   if(!p)return
   if(p.inside!=null)open('room',p.inside)
@@ -1314,20 +1565,45 @@ document.addEventListener('click',async e=>{
  if(op==='kill'&&!confirm('确定让'+w.people[id].name+'离世吗？可以复活，但历史记录会保留。'))return
  if(op==='hard_reset'&&!confirm('确定全部清零重开吗？所有现金资产、新建建筑/道路、记忆、关系、短视频与历史将彻底清空，全员 ¥0 从第 1 天重新开始（仅保留 API Key）！'))return
  if(op==='speed'&&w.speed)prevSpeed=w.speed
+ if(Object.hasOwn(residentFinanceOps,op)){
+  const amount=$('finance-amount')?.valueAsNumber,to=Number($('finance-target')?.value)
+  if(!Number.isSafeInteger(amount)||amount<1)return toast('请输入正整数金额')
+  if(op==='bank_loan'&&(amount<ECONOMY.bankLoanMin||amount>ECONOMY.bankLoanMax))return toast('贷款金额须在 '+formatYuan(ECONOMY.bankLoanMin)+'～'+formatYuan(ECONOMY.bankLoanMax))
+  if(op==='lend_money'&&(amount<ECONOMY.privateLoanMin||amount>ECONOMY.privateLoanMax))return toast('金额须在 '+formatYuan(ECONOMY.privateLoanMin)+'～'+formatYuan(ECONOMY.privateLoanMax))
+  b.disabled=true
+  try{
+   const result=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({op,id,v:amount,to})}).then(r=>r.json())
+   if(!result.ok)return toast('交易未生效，请核对余额、欠款、收款对象或贷款资格')
+   toast(residentFinanceOps[op]+'已完成 · '+formatYuan(amount))
+   await refresh(true)
+   if(page==='person'&&tab==='控制')render()
+  }catch{toast('交易请求失败，请检查连接')}
+  finally{b.disabled=false}
+  return
+ }
+ if(op==='buyvehicle'){
+  const car=VEHICLE_OFFERS.find(car=>car.id===$('vehicle-offer')?.value)
+  if(!car||!confirm('为 '+w.people[id].name+' 订购'+car.name+'，支付 '+formatYuan(car.price)+'？'))return
+  v=car.id
+ }
  if(op==='birthday')toast('正在快进到下一个生日，可能要等一会儿…')
- let value=op==='outing'||op==='miracle'||op==='citygod'||op==='instgod'||op==='platform_ad_tier'?v:op==='platform_hot_topic'?(v==='clear'?'':($('hotTopicInput')?.value.trim()||'')):op==='newcomer'?$('newname').value.trim():op==='expand'?(v==='house'?+$('kindBuild').value:-1):op==='build'?+$('project').value:op==='weather'&&v==='auto'?'auto':op==='temp'?(v==='auto'?'auto':+$('temp').value):op==='go'?+$('dest').value:['dream','oracle','goal','say'].includes(op)?$('idea').value:Number(v)
+  let value=op==='ai_category'||op==='ai_preset'||op==='buyvehicle'||op==='dilemma_choice'||op==='festival'||op==='tender_new'||op==='tender_award'||op==='recruit_check'||op==='lottery_draw'||op==='publish_news'?v:op==='outing'||op==='miracle'||op==='citygod'||op==='instgod'||op==='platform_ad_tier'?v:op==='platform_hot_topic'?(v==='clear'?'':($('hotTopicInput')?.value.trim()||'')):op==='newcomer'?$('newname').value.trim():op==='expand'?(v==='house'?+$('kindBuild').value:-1):op==='build'?+$('project').value:op==='weather'&&v==='auto'?'auto':op==='temp'?(v==='auto'?'auto':+$('temp').value):op==='go'?+$('dest').value:['dream','oracle','goal','say'].includes(op)?$('idea').value:Number(v)
  try{
-  let result=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,id:op==='expand'?+$('beneficiary').value:page==='person'?id:undefined,v:value,to:op==='go'?$('travelMode').value:op==='outing'?Number($('graveId')?.value):op==='expand'?+$('origin').value:Number($('target')?.value)})})
-  if(!result.ok)return toast(op==='newcomer'?'姓名重复、有特殊字符或人口已满':op==='build'||op==='expand'?'余额不足、工地未完工或暂无可用土地':'操作未生效，请检查输入或居民位置')
+  let result=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,id:op==='ai_category'?n:op==='expand'?+$('beneficiary').value:page==='person'?id:undefined,v:value,to:op==='go'?$('travelMode').value:op==='outing'?Number($('graveId')?.value):op==='expand'?+$('origin').value:Number($('target')?.value)})})
+  if(!result.ok)return toast(op==='buyvehicle'?'请核对余额、车位和已有车辆':op==='newcomer'?'姓名重复、有特殊字符或人口已满':op==='build'||op==='expand'?'余额不足、工地未完工或暂无可用土地':'操作未生效，请检查输入或居民位置')
   if(op==='budget')toast('每日预算上限已调整为 ¥'+value)
-  else if(['concurrency','dialogue_concurrency','oracle_concurrency','post_concurrency','needs_concurrency','background_concurrency'].includes(op))toast('AI 线程额度已调整为 '+value)
+  else if(op==='ai_preset')toast('AI 省流预设已切换：'+({balanced:'均衡省流',immersive:'深度沉浸',ultra:'极省'}[v]||v))
+  else if(op==='ai_category')toast('AI 分类开关已更新')
+  else if(op==='dialogue_concurrency'||op==='concurrency')toast('同时对话上限已设为 '+value+' 组')
+  else if(['oracle_concurrency','post_concurrency','needs_concurrency','background_concurrency'].includes(op))toast('AI 线程额度已调整为 '+value)
   else if(op==='hard_reset'){forbesState.ranks.clear();forbesState.nets.clear();forbesState.rankDelta.clear();forbesState.netDelta.clear();forbesState.ticker=[];forbesState.inited=false;toast('已全部清零！全员 ¥0 从第 1 天重新开始')}
   else if(op==='citygod'||op==='instgod'||page==='person'&&tab==='控制'||page==='god')toast('已生效')
   await refresh(true)
   if(page==='person'&&['oracle','dream','sleep','say','outing'].includes(op))town.locate(id)
   if(op==='build'||op==='expand')open('room',w.plots.at(-1).id)
   if(op==='newcomer'){open('person',w.people.at(-1).id);town.locate(id)}
-  if(op==='budget'||op==='concurrency'||op==='dialogue_concurrency'||op==='oracle_concurrency'||op==='post_concurrency'||op==='needs_concurrency'||op==='background_concurrency'||op==='hard_reset'||op==='citygod'||op==='instgod'||page==='god'||page==='ai'||page==='settings'||page==='inst'||page==='stop'||page==='district'||page==='cityroom'||page==='cityperson'||page==='person'&&tab==='控制')render()
+  if(op==='budget'||op==='ai_preset'||op==='ai_category'||op==='concurrency'||op==='dialogue_concurrency'||op==='oracle_concurrency'||op==='post_concurrency'||op==='needs_concurrency'||op==='background_concurrency'||op==='hard_reset'||op==='citygod'||op==='instgod'||page==='god'||page==='ai'||page==='settings'||page==='inst'||page==='stop'||page==='district'||page==='cityroom'||page==='cityperson'||page==='person'&&tab==='控制')render()
  }catch{toast('操作失败，请检查连接')}
 })
 document.addEventListener('keydown',e=>{

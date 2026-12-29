@@ -1,8 +1,10 @@
+import {seedEconomy} from './economy.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {createServer} from 'node:http'
 import {readFileSync,existsSync,rmSync} from 'node:fs'
 import {create,engine,upgrade} from './sim.mjs'
 import {remember} from './agenda.mjs'
+import {restoreFavorHistory} from './life.mjs'
 import {keychain} from './keychain.mjs'
 import {brain,isNeedsTask} from './brain.mjs'
 import {personality} from './observation.mjs'
@@ -19,7 +21,7 @@ let active,pending,stored='',keyError=false,version=0
 if(!offline){
  try{stored=keys.read()}catch{keyError=true}
 }
-function initialize(token){
+function initialize(token,clearEconomy=false){
 const live=!!token
 const db=new DatabaseSync(file)
 db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS world(id INTEGER PRIMARY KEY,data TEXT); CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,t INTEGER,kind TEXT,msg TEXT,a INTEGER,b INTEGER,place INTEGER)')
@@ -33,12 +35,19 @@ w.aiPostConcurrency ??= 2
 w.aiBackgroundConcurrency ??= 2
 w.aiNeedsConcurrency ??= 2
 w.aiConcurrency ??= w.aiDialogueConcurrency
-if(!w.treasurySeeded){
- w.shops[53] ??= {cash:0,stock:{}}
- w.shops[53].cash=3000
- w.treasurySeeded=true
- w.speed=1
+// 省 Token 默认档：旧档只迁移一次；之后可在面板切换均衡/沉浸/极省或单项开关。
+if(!w.aiOptimizationVersion){
+ w.aiOracleConcurrency=2;w.aiPostConcurrency=1;w.aiBackgroundConcurrency=1;w.aiNeedsConcurrency=1
+ w.aiCategories={dialogue:true,oracle:true,posts:true,dreams:true,needs:true,background:true,creation:true}
+ w.aiPreset='balanced';w.aiPostIntervalMinutes=72;w.aiSpotlightPerHour=6;w.aiOnePerPersonDay=true;w.aiOptimized=true;w.aiOptimizationVersion=1
 }
+if(!w.dialogueGroupsVersion){
+ if(w.aiPreset==='balanced'&&w.aiDialogueConcurrency===1)w.aiDialogueConcurrency=w.aiConcurrency=2
+ w.dialogueGroupsVersion=1
+}
+if(!prev&&!clearEconomy)seedEconomy(w)
+w.treasurySeeded=true
+
 const insert=db.prepare('INSERT INTO events(t,kind,msg,a,b,place) VALUES(?,?,?,?,?,?)')
 const persist=db.prepare('INSERT OR REPLACE INTO world VALUES(1,?)')
 const save=()=>persist.run(JSON.stringify(w))
@@ -52,21 +61,32 @@ if(prev&&!w.agenda){
  const past=db.prepare("SELECT t,kind,msg,a,b FROM events WHERE (a=? OR b=?) AND kind IN ('家庭','生死','交通','急救','约定','异常','求助','住房','招工','健康','神谕','教育') ORDER BY id DESC LIMIT 30")
  for(const p of w.people)for(const e of past.all(p.id,p.id).reverse())remember(p,e)
 }
+if(prev){
+ const help=db.prepare(`SELECT t,kind FROM events WHERE a=? AND b=? AND t>=? AND
+  ((kind='求助' AND instr(msg,' 给了 ')>0) OR (kind='心理' AND instr(msg,' 留下来陪伴了 ')>0))
+  ORDER BY t DESC,id DESC LIMIT 1`)
+ restoreFavorHistory(w,(a,b,since)=>help.get(a,b,since))
+}
 let activity=0,skipping=false
 const askFn=(p,task,target,d,priority=false)=>{
  if(skipping||!live||w.speed>5)return false
  const isDivine=/^(回应神谕|感受托梦|梦醒回想)/.test(String(task||''))
  const pri=priority||isDivine
- if(!ai.canAsk(task,d))return pri?'wait':false
+ if(!ai.canAsk(task,d,p))return pri?'wait':false
+ const epoch=w.epoch,revision=p.revision
  void ai.ask(p,task,target,d,pri).then(ok=>{
   if(isDivine&&!ok&&!p.dead)p.oraclePending={kind:task.startsWith('感受托梦')?'托梦':task.startsWith('梦醒回想')?'梦醒':'神谕',str:p.reaction?.raw||'',at:w.t}
-  if(isNeedsTask(task)&&p.needDecision?.status==='思考中'){p.needDecision.status='已结束';p.needDecision.done=w.t;save()}
+  if(!ok&&task.startsWith('【邻里互助】')&&game.finishNeighbor(p,target))save()
+  if(!ok&&task.startsWith('根据经历做一个短梦')&&w.epoch===epoch&&p.revision===revision&&game.recordDream(p))save()
+  if(isNeedsTask(task)&&!task.startsWith('【邻里互助】')&&p.needDecision?.status==='思考中'){p.needDecision.status='已结束';p.needDecision.done=w.t;save()}
   if(d&&!ok&&game.dialogues.includes(d)){game.stopTalk(d);save()}
  })
  return true
 }
+askFn.canAsk=(p,task)=>!skipping&&live&&ai.canAsk(task,null,p)
 askFn.reserve=d=>!skipping&&live&&ai.reserveDialogue(d)
 askFn.release=d=>ai.releaseDialogue(d)
+askFn.postsEnabled=()=>ai.categoryEnabled('posts')
 if(live)askFn.posts=(topic,viewers,posts,onDone,offer)=>{
  if(skipping||ai.isPaused())return false
  if(!ai.canComment(true))return 'wait'
@@ -79,14 +99,18 @@ if(live)askFn.posts=(topic,viewers,posts,onDone,offer)=>{
 const game=engine(w,e=>insert.run(e.t,e.kind,e.msg,e.a??null,e.b??null,e.place??null),askFn,live)
 const ai=brain(db,w,(p,o,target,task,d)=>{
  if(d&&!game.valid(d))return false
+ if(task.startsWith('【邻里互助】')){const accepted=game.finishNeighbor(p,target,o);if(accepted)save();return accepted}
  if(isNeedsTask(task)){const accepted=game.needDecision(p,task,o);if(accepted)save();return accepted}
  if(/^(回应神谕|感受托梦|梦醒回想)/.test(String(task||'')))delete p.oraclePending
+ const turn=d?.turn
  if(d&&!game.voice(p,o,d)){
   if(!o.speech)game.think(p,o.thought,'DeepSeek')
   save();return false
  }
+ if(d&&d.turn===turn)return true
+ if(d&&(d.ids.length>2||d.custody)){save();return true}
  if(task.includes('短梦')){
-  if(typeof o.dream==='string')game.log('梦境',p.name+' 梦见：'+o.dream.slice(0,120),p)
+  if(typeof o.dream!=='string'||!o.dream.trim()||!game.recordDream(p,o.dream))return false
  }else{
 
   const inPrison=!!(p.prison&&p.prison.until>w.t&&!p.prison.escaped)
@@ -96,6 +120,7 @@ const ai=brain(db,w,(p,o,target,task,d)=>{
    const aiTxt=o.thought.trim().slice(0,72)
    p.reaction={t:w.t,kind:p.reaction?.kind||'神谕',raw:p.reaction?.raw,effectSummary:p.reaction?.effectSummary,text:aiTxt}
    game.log('神谕',`🤖 ${p.name} 回应${p.reaction.kind}：「${aiTxt}」`,p,null,p.inside??p.at)
+   game.aiAuto?.applyIntentFromThought(p,o.thought,o.actionTool)
   }
   if(!inPrison&&typeof o.strategy==='string'&&o.strategy.trim()){
    const st=o.strategy.trim().slice(0,26)
@@ -128,6 +153,10 @@ const ai=brain(db,w,(p,o,target,task,d)=>{
     game.log('短视频',`🤖 ${p.name}（AI 自主创作${created.boostBudget?` · 投流 ¥${created.boostBudget}`:''}）发布了短视频《${created.title}》！`,p,null,p.inside??p.at)
    }
   }
+  if(!inPrison&&o.blueprint&&typeof target==='string'&&target.startsWith('wish-')){
+   try{game.control({op:'creation_propose_ai',id:p.id,to:target,v:o.blueprint})}
+   catch(err){game.log('创造',`${p.name} 的 AI 蓝图未通过安全校验，将由本地规则继续补全`,p)}
+  }
   if(!inPrison&&o.videoComment){
    const target=w.videos.find(v=>v.id===o.videoComment.videoId)
    addPostComment(w,target,p,o.videoComment.text,game.log)
@@ -154,9 +183,12 @@ if(!prev){
   game.step()
  }else{
   w.speed=1
-  for(const p of w.people){p.cash=0;p.memory=[];p.memories=[]}
-  for(const [id,shop] of w.shops.entries())shop.cash=id===53?3000:0
-  w.insurancePool=0
+  for(const p of w.people){p.memory=[];p.memories=[]}
+  if(clearEconomy){
+   for(const p of w.people)p.cash=0
+   for(const [id,shop] of w.shops.entries())shop.cash=id===53?3000:0
+   w.insurancePool=0
+  }
   db.exec('DELETE FROM events')
  }
  save()
@@ -174,7 +206,7 @@ const tickTimer=setInterval(()=>{
  if(stepping||!w.speed||Date.now()-activity>=4000)return
  w._aiPaused=ai.isPaused()
  const total=w.speed
- if(total<=15){transact(()=>{for(let i=0;i<total;i++)game.step()});return}
+ if(total<=15){try{transact(()=>{for(let i=0;i<total;i++)game.step()})}catch(err){console.error('模拟步进失败：',err?.stack||err)}return}
  stepping=true
  let left=total
  const batch=()=>{
@@ -195,6 +227,8 @@ return {db,w,ai,game,save,token,destroy(){clearInterval(tickTimer);try{db.close(
   if(cmd.op==='post_concurrency'){transact(()=>ai.setPostConcurrency(cmd.v),true);return}
   if(cmd.op==='background_concurrency'){transact(()=>ai.setBackgroundConcurrency(cmd.v),true);return}
   if(cmd.op==='needs_concurrency'){transact(()=>ai.setNeedsConcurrency(cmd.v),true);return}
+  if(cmd.op==='ai_category'){transact(()=>ai.setCategory(String(cmd.id),!!Number(cmd.v)),true);return}
+  if(cmd.op==='ai_preset'){transact(()=>ai.setPreset(String(cmd.v)),true);return}
   skipping=cmd.op==='skip'||cmd.op==='birthday'
  try{transact(()=>game.control(cmd),true)}finally{skipping=false}
 },touch(){activity=Date.now()}}
@@ -267,7 +301,7 @@ const server=createServer(async(req,res)=>{
     if(file!==':memory:'){
      for(const f of [file,file+'-wal',file+'-shm'])try{rmSync(f,{force:true})}catch{}
     }
-    active=initialize(keepToken)
+    active=initialize(keepToken,true)
    }else active.run(cmd)
    return json({ok:true})
   }
@@ -327,7 +361,7 @@ const server=createServer(async(req,res)=>{
   }
   if(path==='/favicon.ico'){res.writeHead(204);return res.end()}
   const isVendor=/^\/vendor\/(three|n8ao|pixi|assets)\/[a-zA-Z0-9_./-]+\.(js|mjs|gltf|glb|bin|png|jpg)$/.test(path)&&!path.includes('..')
-  if(!isVendor&&!['/','/setup.mjs','/map.mjs','/pixi_map.mjs','/three_town.mjs','/three_landscape.mjs','/three_actors.mjs','/furniture.mjs','/building_engine.mjs','/mesh.mjs','/gltf_kit.mjs','/sky_island.mjs','/geography.mjs','/audio.mjs','/actor.mjs','/village.mjs','/resident.mjs','/rooms.mjs','/blueprint.mjs','/world_maps.mjs','/street.mjs','/fishing.mjs','/app.mjs','/world.mjs','/style.css'].includes(path)){res.writeHead(404);return res.end()}
+  if(!isVendor&&!['/','/setup.mjs','/map.mjs','/pixi_map.mjs','/three_town.mjs','/three_landscape.mjs','/three_actors.mjs','/furniture.mjs','/building_engine.mjs','/mesh.mjs','/gltf_kit.mjs','/sky_island.mjs','/geography.mjs','/audio.mjs','/actor.mjs','/village.mjs','/resident.mjs','/rooms.mjs','/blueprint.mjs','/world_maps.mjs','/street.mjs','/fishing.mjs','/app.mjs','/world.mjs','/economy.mjs','/replay_dashboard.mjs','/style.css'].includes(path)){res.writeHead(404);return res.end()}
   const mime=path==='/'?'text/html; charset=utf-8'
    :path.endsWith('.css')?'text/css; charset=utf-8'
    :path.endsWith('.png')?'image/png'

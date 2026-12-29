@@ -1,3 +1,4 @@
+import {salaryFor} from './public/economy.mjs'
 import {outcome} from './life.mjs'
 import {distant,buildings as B,stamp,walkRoute,outdoors,isWeekend} from './public/world.mjs'
 
@@ -5,7 +6,7 @@ const day=1440,travel=135,grace=30,duration=35
 // 两个日程不能共用同一段出发、等候或活动时间。
 const conflicts=(a,time)=>Math.abs(a.time-time)<travel+grace+duration
 const cap=n=>Math.max(0,Math.min(100,n))
-const priority={成长:3,家庭:5,生死:5,急救:4,神谕:4,交通:4,约定:3,求助:3,异常:3,住房:3,招工:3,健康:2,教育:1}
+const priority={成长:3,家庭:5,生死:5,急救:4,神谕:4,交通:4,约定:3,求助:3,互助:3,异常:3,住房:3,招工:3,健康:2,教育:1}
 // 只保留有限的关键记忆。完整记录仍由 SQLite 存档，普通流水不会挤掉家庭大事。
 export function remember(p,e){
  if(!priority[e.kind])return
@@ -28,7 +29,7 @@ export function shiftInfo(p){
  const job=String(p?.job||'')
  const id=Number.isInteger(p?.id)?Math.abs(p.id):0
  const hasId=Number.isInteger(p?.id)
- const jitter=Math.max(-25,Math.min(25,Number(p?.shift)||0))
+ const jitter=Math.max(-43,Math.min(43,Number(p?.shift)||0))
  if(BAR_JOB.test(job)||p?.site===42){
   const late=hasId&&id%3===0
   return late?{kind:'night',start:1200+Math.round(jitter/3),duration:360}:{kind:'evening',start:1020+jitter,duration:300}
@@ -42,6 +43,12 @@ export function working(p,m,t=0){
  if(t&&isWeekend(t)&&!ESSENTIAL_JOBS.test(job))return false
  const s=shiftInfo(p)
  return s.kind==='day'?m>=s.start&&m<s.start+s.duration:inShift(m,s.start,s.duration)
+}
+export function paySchedule(p,t,industry){
+ const first=Math.floor(t/(30*day))*30*day
+ const workdays=ESSENTIAL_JOBS.test(String(p.job||''))?30:
+  Array.from({length:30},(_,i)=>first+i*day).filter(t=>!isWeekend(t)).length
+ return salaryFor(p,industry,workdays)
 }
 const outings={7:'散步',11:'逛广场',43:'观鸟',44:'读书'}
 // 用当前位置到家的直线距离估算步行时间，并给拐路、过街和提前量留余量。
@@ -141,6 +148,15 @@ export function calendar(w,log,go,relation){
  function cancel(p){
   for(const a of tasks.slice())if(a.ids.includes(p.id))finish(a,p.name+' 离世，安排取消')
  }
+ function canRelease(p){
+  return tasks.some(a=>a.ids.length===1&&a.ids[0]===p.id)
+ }
+ function release(p,msg='临时取消原安排'){
+  const a=tasks.find(a=>a.ids.length===1&&a.ids[0]===p.id)
+  if(!a)return false
+  finish(a,msg)
+  return true
+ }
  function blocked(p){
   if(p.emergency||p.ill||p.health<65)return '身体不适'
   if(p.hold>w.t||p.escortRole||p.journey||p.path&&p.plan?.cost)return '另有安排'
@@ -209,5 +225,5 @@ export function calendar(w,log,go,relation){
   }
  }
  prepare()
- return {tick,proposal,accept,cancel,onlineMeeting}
+ return {tick,proposal,accept,cancel,onlineMeeting,canRelease,release}
 }

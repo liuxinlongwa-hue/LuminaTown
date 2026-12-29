@@ -196,7 +196,7 @@ export function vehiclePose(v, t, x = v.x, y = v.y, yaw) {
     yaw = v.dirX || v.dirY ? Math.atan2(v.dirY || 0, v.dirX || 0) :
       next ? Math.atan2(next[1]-v.y,next[0]-v.x) : v.vertical ? Math.PI / 2 : 0
   }
-  const lane = parked ? (v.parkingSide || (v.kindLabel === '120二号救护车' ? 1 : -1)) * 42 : -16
+  const lane = parked ? (v.parkingSide || (v.kindLabel === '120二号救护车' ? 1 : -1)) * 42 : 16
   return { x: x - Math.sin(yaw) * lane, y: y + Math.cos(yaw) * lane, yaw }
 }
 
@@ -315,9 +315,10 @@ export function setLandExpansion(extra = []) {
   CURVED_ROADS.push({id:'east_expansion',kind:'street',pts});
   for (let x = 3940; x <= maxX - 120; x += 240) {
     for (const y of [-40, 280]) {
-      if (!islandAt(x, y, 150) || slots.some(s => Math.hypot(s.x-x,s.y-y) < MIN_SLOT_GAP)) continue;
+      const yaw = y < 120 ? 0 : Math.PI;
+      if (!islandAt(x, y, 150) || !isFootprintClear(x, y, yaw) || slots.some(s => Math.hypot(s.x-x,s.y-y) < MIN_SLOT_GAP)) continue;
       const island = nearestDistrictId(x,y);
-      slots.push({x,y,roadX:x,roadY:120,yaw:y<120?0:Math.PI,island,slot:slots.length,zone:DISTRICT_SPECS[island].zone});
+      slots.push({x,y,roadX:x,roadY:120,yaw,island,slot:slots.length,zone:DISTRICT_SPECS[island].zone});
     }
   }
   for (const district of islands) district.slots = slots.filter(s => s.island === district.id);
@@ -339,6 +340,17 @@ export const islands = DISTRICT_SPECS.map(spec => ({
 }));
 mainIsland.slots = slots;
 
+export function isFootprintClear(x, y, yaw = 0, hw = 54, hd = 38, roadMin = 30, waterPad = 4, islandMargin = 14) {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  for (const lx of [-hw, 0, hw]) {
+    for (const lz of [-hd, 0, hd]) {
+      const px = x + lx * c - lz * s, py = y + lx * s + lz * c;
+      if (!islandAt(px, py, islandMargin) || isInWater(px, py, waterPad) || nearestRoadInfo(px, py).dist < roadMin) return false;
+    }
+  }
+  return true;
+}
+
 // 兼容导出 bridges（对应跨湖拱桥两端）
 export const bridges = CURVED_ROADS.filter(r => r.kind === 'bridge').map((r, i) => ({
   a: i === 0 ? 1 : 2,
@@ -351,19 +363,31 @@ export function station(kind, id) {
   // 每个站点的占地块（机场 480×174 / 高铁 104×116 / 地铁 76×60）经零压路、零压水、
   // 零压楼、零压新区验证后选址；四个片区各有独立地铁站，两机场两高铁站分布南北。
   const presets = {
-    air:   [[-1680, 1090, -1680, 1040], [1860, 790, 1860, 740], [-1680, 1090, -1680, 1040], [1860, 790, 1860, 740]],
-    hsr:   [[-240, -1610, -240, -1560], [2400, -350, 2400, -300], [-240, -1610, -240, -1560], [2400, -350, 2400, -300]],
-    metro: [[-960, -830, -960, -780], [960, -770, 960, -720], [-1260, 550, -1260, 500], [120, 1150, 120, 1100]],
+    air: [{x:-1680,y:1090,gateY:1040,island:0},{x:1860,y:790,gateY:740,island:1},{x:-1680,y:1090,gateY:1040,island:2},{x:1860,y:790,gateY:740,island:3}],
+    // 8 座高铁站分内外两环：内环贴近四城区生活/就业点，外环负责跨区与空港方向联络。
+    hsr: [
+      {x:-620,y:-502,gateY:-463,island:0,name:'青岚文教站'},
+      {x:1273,y:-276,gateY:-237,island:1,name:'星港科创站'},
+      {x:-214,y:992,gateY:1031,island:2,name:'拾光商业站'},
+      {x:794,y:1692,gateY:1731,island:3,name:'南汐滨湖站'},
+      {x:-1619,y:-1111,gateY:-1072,island:0,name:'青岚北站'},
+      {x:1663,y:-1160,gateY:-1121,island:1,name:'星港北站'},
+      {x:-1446,y:277,gateY:316,island:2,name:'拾光西站'},
+      {x:2259,y:1029,gateY:1068,island:3,name:'南汐东站'},
+    ],
+    metro: [{x:-960,y:-830,gateY:-780,island:0},{x:960,y:-770,gateY:-720,island:1},{x:-1260,y:550,gateY:500,island:2},{x:120,y:1150,gateY:1100,island:3}],
   };
-  const p = (presets[kind] || presets.metro)[((id % 4) + 4) % 4];
-  const i = islands[((id % 4) + 4) % 4];
+  const list = presets[kind] || presets.metro;
+  const j = ((id % list.length) + list.length) % list.length;
+  const p = list[j];
+  const i = islands[p.island ?? (j % 4)];
   return {
     id: kind + id,
     island: i.id,
-    name: i.name.replace(/区$|中心$/, '') + ({ air: '机场', hsr: '高铁站', metro: '地铁站' })[kind],
-    x: p[0],
-    y: p[1],
-    gateY: p[3],
+    name: p.name || i.name.replace(/区$|中心$/, '') + ({ air: '机场', hsr: '高铁站', metro: '地铁站' })[kind],
+    x: p.x ?? p[0],
+    y: p.y ?? p[1],
+    gateY: p.gateY ?? p[3],
     waiting: 0,
   };
 }

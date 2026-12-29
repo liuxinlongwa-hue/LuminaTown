@@ -1,4 +1,5 @@
 import { generateBlueprint } from './blueprint.mjs';
+import { houseId, outdoors, baseCount } from './world.mjs';
 // public/rooms.mjs — 拾光镇室内家具布景（ES module，接入 blueprint.mjs 实现 2D/3D 100% 同源）
 const PI = Math.PI;
 const C = {
@@ -9,7 +10,7 @@ const C = {
 const BY_ID = { 0: 'market', 1: 'hospital', 2: 'school', 3: 'diner', 6: 'factory', 9: 'police', 45: 'cafe', 50: 'school', 51: 'school', 52: 'school' };
 const BY_KIND = { 0:'home', 1:'home', 2:'home', 3:'factory', 4:'factory', 5:'factory' };
 const POSES = [
-  [/睡|躺|歇息/, 'sleep'], [/洗澡|洗漱/, 'wash'], [/大扫除|扫地/, 'sweep'], [/拖地/, 'mop'],
+  [/看电视/, 'tv'], [/手机|刷视频|打游戏/, 'phone'], [/睡|躺/, 'sleep'], [/洗澡|洗漱/, 'wash'], [/大扫除|扫地/, 'sweep'], [/拖地/, 'mop'],
   [/织毛衣|织/, 'knit'], [/缝补|缝/, 'sew'], [/做晚饭|备餐|煮/, 'cook'],
   [/看书|看报|阅读|读书|学习|读|阅/, 'read'], [/笔记|备课|值班记录|核对账目|写/, 'write'],
   [/吃|餐|饭/, 'eat'], [/喝|咖啡|饮/, 'drink'],
@@ -18,12 +19,12 @@ const POSES = [
   [/工作|办公|忙|护|医|诊|收银|整理|理|打扫|清洁|扫|教|课|巡|值|写|做|煮|照|售/, 'work'], [/坐|休|发呆/, 'sit'],
 ];
 const FIT = {
-  sleep: ['sleep', 'sofa'], wash: ['work', 'open'], cook: ['work', 'chair'],
+  tv: ['tv', 'tv-floor'], phone: ['sofa', 'tv', 'chair', 'desk'], sleep: ['sleep', 'sofa'], wash: ['work', 'open'], cook: ['work', 'chair'],
   sweep: ['open', 'any'], mop: ['open', 'any'], knit: ['sofa', 'chair'], sew: ['sofa', 'chair'],
   read: ['read', 'desk', 'sleep', 'sofa', 'chair'], write: ['desk', 'work', 'chair'],
   sit: ['sofa', 'chair', 'desk'], eat: ['chair', 'sofa'], drink: ['chair', 'sofa'],
   work: ['work', 'desk', 'chair'], lift: ['open', 'work'], hammer: ['work', 'open'], shake: ['work'],
-  talk: ['sofa', 'chair', 'open', 'desk'], stretch: ['open', 'any'], idle: ['open', 'any', 'chair'],
+  talk: ['sofa', 'tv', 'chair', 'open', 'desk'], stretch: ['open', 'any'], idle: ['open', 'any', 'chair'],
 };
 const S = (x, y, yaw, k) => ({ x, y, yaw, k });
 function roomType(b) { const id = Number(b.id), k = Number(b.kind); return id >= 12 && id <= 41 ? 'home' : BY_ID[id] || BY_KIND[k] || 'office'; }
@@ -38,21 +39,33 @@ function arrange(ps, slots, bx, by) {
     }
     if (idx < 0) for (let i = 0; i < slots.length; i++) if (!used[i] && (slots[i].k === 'any' || slots[i].k === 'open')) { idx = i; break; }
     if (idx < 0) for (let i = 0; i < slots.length; i++) if (!used[i]) { idx = i; break; }
-    if (idx < 0) idx = out.length % slots.length;
+    if (idx < 0) {
+      const n = out.length - slots.length;
+      out.push({ x: bx - 56 + n % 9 * 14, y: by + 10 + Math.floor(n / 9) % 4 * 9, yaw: 0, z: 0, pose: 'idle', furniture: 'open' });
+      continue;
+    }
     used[idx] = true;
     const s = slots[idx];
     const isSofaSleep = pose === 'sleep' && s.k === 'sofa';
-    const zPos = pose === 'sleep' ? (s.k === 'sleep' ? 12.8 : 9.8) : (pose === 'sit' || pose === 'knit' || pose === 'sew') ? 3.5 : 0;
+    const seated = ['sofa', 'tv', 'chair', 'desk', 'read'].includes(s.k);
+    const sleeping = pose === 'sleep' && ['sleep', 'sofa'].includes(s.k);
+    const zPos = sleeping ? (s.k === 'sleep' ? 12.5 : 8) : seated ? 7 : 0;
     const syOff = isSofaSleep ? 3.5 : (s.k === 'sofa' ? 2.5 : (pose === 'sleep' && s.k === 'sleep' ? 2.5 : 0));
-    out.push({ x: bx + s.x, y: by + s.y + syOff, yaw: isSofaSleep ? PI / 2 : s.yaw, z: zPos, pose, furniture: s.k });
+    out.push({ x: bx + s.x, y: by + s.y + syOff, yaw: isSofaSleep ? PI / 2 : s.yaw, z: zPos, seated, pose, furniture: s.k });
   }
   return out;
 }
-export function roomScene(pen, b, ps) {
+export function canOpenRoom(w, b) {
+  return !!b && !outdoors.includes(b.id) && b.kind !== -1 &&
+    (b.id < baseCount || !!w.plots?.[b.id - baseCount]?.open);
+}
+export const roomOccupants = (w, id) => w.people.filter(p => !p.dead && p.inside === id);
+
+export function roomScene(pen, b, ps, items = ['bed'], minBeds = 0) {
   const bx = Number(b.x) || 0, by = Number(b.y) || 0;
   const box = (x, y, z, w, d, h, c, yaw = 0) => pen.box(bx + x, by + y, z, w, d, h, c, yaw);
   const ball = (x, y, z, rx, ry, rz, c) => pen.ball(bx + x, by + y, z, rx, ry, rz, c);
-  const T = roomType(b);
+  const T = houseId(b.id) ? 'home' : roomType(b);
   // 地板与半剖面墙体（无前墙、无屋顶）
   box(0, 0, -0.5, 136, 92, 1, C.floor);
   box(0, -45, 15, 136, 2, 30, C.wall);
@@ -76,16 +89,65 @@ export function roomScene(pen, b, ps) {
   const plant = (x, y, s = 1) => { box(x, y, 4 * s, 6 * s, 6 * s, 8 * s, C.pot); ball(x, y, 12 * s, 6 * s, 6 * s, 7 * s, C.leaf); ball(x + 3 * s, y - 2 * s, 16 * s, 4 * s, 4 * s, 5 * s, C.green); };
   let slots;
   if (T === 'home') {
-    bed(-50, -24, 24, 36); sofa(-46, 18, 34); table(0, -24, 28, 14, 13);
-    chair(-20, -24, PI / 2); chair(20, -24, -PI / 2); chair(0, -36, 0); chair(0, -12, PI);
-    counter(52, -24, 20, 40); box(52, -34, 10.8, 12, 12, 1.4, C.ink); box(52, -14, 10.8, 12, 12, 1.4, C.white);
-    box(20, 18, 0.2, 44, 28, 0.4, C.rug); table(20, 18, 20, 12, 9); plant(-62, 40); plant(62, 40);
-    slots = [
-      S(-50, -22, 0, 'sleep'), S(-52, 19, 0, 'sofa'), S(-40, 19, 0, 'sofa'),
-      S(0, -36, 0, 'chair'), S(0, -12, PI, 'chair'), S(-20, -24, PI / 2, 'chair'), S(20, -24, -PI / 2, 'chair'),
-      S(34, -34, PI / 2, 'work'), S(34, -14, PI / 2, 'work'), S(-40, 38, 0, 'open'), S(-12, 38, 0, 'open'),
-      S(16, 38, 0, 'open'), S(44, 38, 0, 'open'),
-    ];
+    const has = key => items.includes(key);
+    const sleeperCount = (ps || []).filter(p => /睡/.test(p?.action || '')).length;
+    const needBeds = Math.max(2, minBeds || 0, sleeperCount);
+    const bedCols = ['#8baebd', '#c98a7a', '#8aa88b', '#b89f6d', '#9e91ba', '#d09b72', '#7da2a8', '#c48f9b'];
+    if (needBeds >= 3) {
+      // 多人合住/大家庭自适应无重叠床位布局（最多支持 8+ 独立床位，绝不出现无床站着睡/躺地板）
+      box(0, 0, .05, 130, 86, .12, '#e1c8a3');
+      slots = [];
+      const cols = 4, xs = [-49, -16, 17, 50], ys = [-24, 24];
+      for (let i = 0; i < Math.min(8, needBeds); i++) {
+        const bx0 = xs[i % cols], by0 = ys[Math.floor(i / cols)];
+        bed(bx0, by0, 22, 32, bedCols[i % bedCols.length]);
+        slots.push(S(bx0, by0 + 2, 0, 'sleep'));
+      }
+      slots.push(S(-33, 0, 0, 'open'), S(0, 0, 0, 'open'), S(33, 0, 0, 'open'), S(-56, 0, 0, 'open'));
+    } else {
+      box(-28, -24, 6, 2, 39, 12, C.wall);
+      box(-50, -1, 6, 34, 2, 12, C.wall);
+      box(28, -25, 6, 2, 38, 12, C.wall);
+      box(32, 3, .05, 68, 70, .12, '#e1c8a3');
+      bed(-50, -25, 24, 34, '#8baebd');
+      bed(40, 20, 22, 34, '#c98a7a');
+      slots = [S(-50, -23, 0, 'sleep'), S(40, 22, 0, 'sleep'), S(-48, 37, 0, 'open'), S(-20, 37, 0, 'open'),
+        S(8, 37, 0, 'open'), S(36, 37, 0, 'open'), S(54, 19, 0, 'open'), S(35, -16, PI / 2, 'work')];
+    }
+    if (needBeds < 3) {
+      if (has('wardrobe')) box(-33.5, -26, 13, 7, 22, 26, C.wood);
+      if (has('rug')) box(-34, 18, .22, 52, 31, .4, C.rug);
+      if (has('sofa')) {
+        sofa(-38, 13, 32);
+        slots.push(S(-44, 14, 0, has('tv') ? 'tv' : 'sofa'), S(-32, 14, 0, has('tv') ? 'tv' : 'sofa'));
+      } else if (has('tv')) slots.push(S(-38, 13, 0, 'tv-floor'));
+      if (has('tv')) {
+        box(-38, 29, 3, 24, 7, 6, C.wood);
+        box(-38, 29, 12, 20, 1.6, 11, C.ink);
+        box(-38, 28, 12, 18, .45, 9, '#57909e');
+      }
+      if (has('table')) {
+        table(9, -16, 22, 15, 12);
+        chair(9, -30, 0); chair(9, -2, PI);
+        slots.push(S(9, -30, 0, 'chair'), S(9, -2, PI, 'chair'));
+      }
+      if (has('desk')) {
+        table(-10, -35, 24, 11, 12); chair(-10, -23, PI);
+        slots.push(S(-10, -23, PI, 'desk'));
+      }
+      if (has('bookshelf')) {
+        box(-12, -41, 11, 22, 6, 22, C.wood);
+        for (const z of [7, 15]) for (const x of [-19, -14, -9, -4]) box(x, -37.5, z, 3, 3, 5, x % 2 ? C.blue : C.cloth);
+      }
+      if (has('stove')) { counter(53, -23, 18, 20); box(53, -23, 10.4, 13, 12, 1, C.ink); }
+      if (has('fridge')) { box(59, -39, 13, 13, 11, 26, C.white); box(55, -33, 13, 1, 1, 7, C.steel); }
+      if (has('washer')) { box(59, 33, 6, 12, 14, 12, C.white); ball(59, 25.8, 6, 4.5, .5, 4.5, C.glass); }
+      if (has('lamp')) { box(-58, 9, 10, 1, 1, 20, C.steel); ball(-58, 9, 21, 4.5, 4.5, 3.5, C.paper); }
+      if (has('plant')) plant(62, 10);
+      if (has('piano')) { box(19, 16, 7, 19, 8, 14, C.ink); box(19, 20, 9, 17, 5, 1, C.white); }
+    } else if (has('rug')) {
+      box(0, 0, .22, 92, 14, .4, C.rug);
+    }
   } else if (T === 'hospital') {
     bed(-40, -22, 24, 34, '#9fc6d8'); bed(8, -22, 24, 34, '#9fc6d8');
     counter(50, -32, 22, 16, 9, C.white); box(50, -32, 10.8, 10, 8, 1.4, C.blue);
@@ -242,4 +304,49 @@ export function roomScene(pen, b, ps) {
     ];
   }
   return arrange(ps, slots, bx, by);
+}
+
+
+export function drawRoomPreview(c, b, people, items, drawPerson, W = 280, H = 186) {
+  const scale = Math.min(W / 165, H / 110);
+  const project = (x, y, z) => [W / 2 + (x + y * .22) * scale, H * .63 + (y * .64 - z) * scale];
+  const layers = [];
+  const face = (pts, color, shade) => {
+    c.beginPath();
+    pts.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y));
+    c.closePath(); c.fillStyle = color; c.fill();
+    if (shade) { c.fillStyle = shade; c.fill(); }
+  };
+  const pen = {
+    box(x, y, z, w, d, h, color, yaw = 0) {
+      const corners = [[-w/2,-d/2],[w/2,-d/2],[w/2,d/2],[-w/2,d/2]]
+        .map(([dx, dy]) => [x + dx*Math.cos(yaw) - dy*Math.sin(yaw), y + dx*Math.sin(yaw) + dy*Math.cos(yaw)]);
+      const bottom = corners.map(([x0,y0]) => project(x0,y0,z-h/2));
+      const top = corners.map(([x0,y0]) => project(x0,y0,z+h/2));
+      layers.push({ depth: z < .8 ? -100 + z : y + d/2 + z*.06, draw() {
+        for (let i = 0; i < 4; i++) {
+          const j = (i + 1) % 4;
+          if ((top[j][0] - top[i][0]) < 0) face([bottom[i], bottom[j], top[j], top[i]], color, i % 2 ? '#271b1626' : '#271b1644');
+        }
+        face(top, color);
+      } });
+    },
+    ball(x, y, z, rx, ry, rz, color) {
+      const [sx, sy] = project(x, y, z);
+      layers.push({ depth: y + ry + z*.06, draw() {
+        c.beginPath(); c.ellipse(sx, sy, rx*scale, Math.hypot(ry*.64,rz)*scale, 0, 0, Math.PI*2);
+        c.fillStyle = color; c.fill();
+      } });
+    },
+  };
+  const seats = roomScene(pen, { ...b, x: 0, y: 0 }, people, items);
+  const hits = seats.map((seat, i) => {
+    const [x, y] = project(seat.x, seat.y, seat.z);
+    const p = people[i];
+    layers.push({ depth: seat.y + 5, draw: () => drawPerson(p, seat, x, y, scale) });
+    return { x, y: y-(seat.pose === 'sleep' ? 5 : 12)*scale/1.7, p };
+  });
+  c.fillStyle = '#e5e9e1'; c.fillRect(0, 0, W, H);
+  for (const layer of layers.sort((a,b) => a.depth-b.depth)) layer.draw();
+  return hits;
 }

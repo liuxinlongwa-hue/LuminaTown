@@ -1,8 +1,10 @@
+import {ECONOMY} from './public/economy.mjs'
+import {paySchedule} from './agenda.mjs'
 // 本轮追加体验修复的专项验证：接待容量/排队、家具购买配送、湖中移出。
 import assert from 'node:assert/strict'
 import {create,engine} from './sim.mjs'
 import {buildings as B,receptionCapacity,doorPoint} from './public/world.mjs'
-import {getDeco,homeRating,furniturePrice} from './public/furniture.mjs'
+import {getDeco,homeRating,furniturePrice,FURNITURE} from './public/furniture.mjs'
 import {isInWater} from './public/geography.mjs'
 
 let seed=20261226
@@ -35,16 +37,16 @@ assert.ok(group.every(p=>p.queueFor==null),'排队叫号已清空')
 
 // 家具：默认只有床 → 网购 → 45 分钟送达 → 摆进家 → 住房评分上升
 const rich=w.people.find(p=>p.home!=null)
-const hid=rich.home; rich.cash=300
+const hid=rich.home; rich.cash=3000
 const before=homeRating(w,hid)
 assert.deepEqual(getDeco(w,hid).items,['bed'],'默认只有床')
 sim.control({op:'furnish',id:hid,v:'sofa',to:'online'})
 assert.equal(getDeco(w,hid).pending.length,1,'已进入配送中')
-assert.ok(rich.cash<300,'已扣款')
+assert.ok(rich.cash<3000,'已扣款')
 for(let i=0;i<50;i++)sim.step()
 assert.ok(getDeco(w,hid).items.includes('sofa'),'到货后沙发会出现')
 assert.ok(homeRating(w,hid)>before,'住房评分应上涨')
-assert.equal(furniturePrice('sofa','online'),Math.round(58*.9)+6)
+assert.equal(furniturePrice('sofa','online'),Math.round(FURNITURE.sofa.price*.9)+6)
 console.log('通过 · 容量排队叫号 / 家具下单配送到家评分 / 新住宅装修默认仅床')
 
 // 湖中移出：sim 步进绝不能把人留在水里（桥面走廊除外）
@@ -257,6 +259,38 @@ console.log('通过 · 容量排队叫号 / 家具下单配送到家评分 / 新
  assert.deepEqual([front.x,front.y],[-1034,414])
  assert.deepEqual([yielding.x,yielding.y],[-1196,371])
  console.log('通过 · 短路段安全倒车、后方行人保护、两车继续原行程')
+
+ // 车速可能一帧跨过旧判断线：预约已被占用时，后车必须提前停在路口盒外。
+ const holder=approaching(-1196,371,[-1034,414])
+ const boxWorld={t:100,people:[],cars:[holder]}
+ const boxRoad=traffic(boxWorld,()=>{},()=>{},()=>{})
+ assert.ok(boxRoad.advanceVehicle(holder,32,true))
+ const ux=(junction[0]+1196)/Math.hypot(junction[0]+1196,junction[1]-371)
+ const uy=(junction[1]-371)/Math.hypot(junction[0]+1196,junction[1]-371)
+ const follower={x:junction[0]-98*ux,y:junction[1]-98*uy,dirX:ux,dirY:uy,path:[junction,[-1034,414]]}
+ boxWorld.cars.push(follower)
+ boxRoad.advanceVehicle(follower,32,true)
+ assert.ok(Math.hypot(follower.x-junction[0],follower.y-junction[1])>=71.5,'有预约车辆时后车不能一帧冲进路口盒内')
+ console.log('通过 · 车速跨判断线时仍提前停在路口外')
+
+ // 拥堵绕行：先沿原路退回上一节点，再走真实替代道路；切换路线时不能瞬移。
+ const from=[-1196,371],to=[-1120,360],via=[-1034,414]
+ const ex=to[0]-from[0],ey=to[1]-from[1],el=Math.hypot(ex,ey),duX=ex/el,duY=ey/el
+ const waiting={x:from[0]+ex*.55,y:from[1]+ey*.55,dirX:duX,dirY:duY,path:[to,via],lastEdge:[from[0],from[1],duX,duY],dest:22,waitSince:60}
+ const blocking={x:to[0],y:to[1],path:[],stop:200}
+ const detourWorld={t:100,people:[],cars:[waiting,blocking]}
+ const detourRoad=traffic(detourWorld,()=>{},()=>{},()=>{})
+ const start=[waiting.x,waiting.y]
+ assert.ok(detourRoad.advanceVehicle(waiting,32,true))
+ assert.equal(waiting.detours,1,'持续受阻车辆应规划真实绕行')
+ assert.ok(Math.hypot(waiting.x-start[0],waiting.y-start[1])<1,'切换绕行路线不能瞬移车辆')
+ assert.deepEqual(waiting.path[0],from,'绕行应先平滑退回上一路口节点')
+ for(let i=0;i<4;i++){
+  const px=waiting.x,py=waiting.y;detourWorld.t++;detourRoad.advanceVehicle(waiting,32,true)
+  assert.ok(Math.hypot(waiting.x-px,waiting.y-py)<=45,'绕行路线必须逐帧沿道路行驶')
+ }
+ assert.ok(Math.hypot(waiting.x-start[0],waiting.y-start[1])<140,'绕行后应真实驶离原地而非跳跃到远处')
+ console.log('通过 · 拥堵车辆退回节点后平滑绕行，无瞬移')
 }
 
 {
@@ -303,7 +337,7 @@ console.log('通过 · 容量排队叫号 / 家具下单配送到家评分 / 新
  assert.equal(post.source,'deepseek')
  assert.equal(post.title,'赶早市')
  assert.deepEqual([post.views,post.likes,post.shares],[0,0,0])
- w.network.outage=false;w.t+=(6-w.t%24+24)%24
+ w.network.outage=false;w.t+=(6-w.t%72+72)%72
  const mock={posts(topic,viewers,posts,reply){
   const personId=viewers.find(p=>p.id!==post.authorId).id
   reply({recommendations:[post.id,'不存在'],reactions:[{personId,postId:post.id,view:true,like:true,share:true,comment:'我也逛过。'}]})
@@ -327,6 +361,7 @@ console.log('通过 · 容量排队叫号 / 家具下单配送到家评分 / 新
  resident.cash=0
  resident.skills.机械=100
  resident.values.进取=100
+ world.shops[53].cash=ECONOMY.treasury
  const start=world.t
  for(let i=0;i<31;i++)game.step()
  const tender=world.tenders.find(t=>t.key==='housing')
@@ -338,7 +373,7 @@ console.log('通过 · 容量排队叫号 / 家具下单配送到家评分 / 新
  game.control({op:'instgod',v:'ds:'+district.id+'|bid'})
  assert.equal(world.tenders.find(t=>t.districtId===district.id).status,'招标中')
  assert.ok(!district.plotIds?.length)
- world.shops[53].cash=2000
+ world.shops[53].cash=ECONOMY.treasury
  game.control({op:'instgod',v:'ds:'+district.id+'|bid'})
  const site=world.plots.find(p=>p.id===district.plotIds[0])
  assert.ok(site&&!site.open&&site.progress===0)
@@ -367,7 +402,7 @@ console.log('通过 · 容量排队叫号 / 家具下单配送到家评分 / 新
  assert.ok(Math.hypot(prison.x-B[10].x,prison.y-B[10].y)>=340)
 
  const [owner,buyer]=loaded.people.filter(p=>!p.dead&&p.age>=18&&p.id!==site.owner).slice(0,2)
- const reset=p=>Object.assign(p,{x:doorPoint(B[11])[0],y:doorPoint(B[11])[1],at:11,inside:null,cash:100,path:null,activity:null,duty:null,emergency:null,escortRole:null,prison:null,food:35,hold:0,stallAgain:0})
+ const reset=p=>Object.assign(p,{x:doorPoint(B[11])[0],y:doorPoint(B[11])[1],at:11,inside:null,cash:1000,path:null,activity:null,duty:null,emergency:null,escortRole:null,prison:null,food:35,hold:0,stallAgain:0})
  reset(owner);reset(buyer);loaded.weather=0
  const point=game.os.roadsideStallPoint(owner)
  assert.ok(point&&clearFootpath([owner.x,owner.y],point))
@@ -377,7 +412,7 @@ console.log('通过 · 容量排队叫号 / 家具下单配送到家评分 / 新
  assert.ok(fortune?.roadside)
  assert.ok(game.os.buyStall(buyer,fortune.id))
  assert.equal(game.os.buyStall(buyer,fortune.id),false)
- assert.deepEqual([owner.cash,buyer.cash,fortune.sales,fortune.total],[106,94,1,6])
+ assert.deepEqual([owner.cash,buyer.cash,fortune.sales,fortune.total],[1006,994,1,6])
  loaded.t=fortune.ends
  game.os.tick()
  assert.ok(fortune.closedAt)
@@ -401,7 +436,7 @@ console.log('通过 · 容量排队叫号 / 家具下单配送到家评分 / 新
  assert.ok(added)
  assert.equal(loaded.shops[53].cash,900)
  assert.ok(railway.timetable.some(t=>t.stopId===added.id&&t.destination===railway.stops[0].name))
- assert.ok(railway.timetable.some(t=>t.stopId===railway.stops[0].id&&t.destination===added.name))
+ assert.ok(railway.timetable.some(t=>t.stopId===railway.stops[railway.stops.length-2].id&&t.destination===added.name))
  console.log('通过 · 新档评标、新区预算不足、备料读档续建、旧档监狱迁移、路边摊收款退货及高铁审批')
 }
 
@@ -426,7 +461,7 @@ console.log('通过 · 容量排队叫号 / 家具下单配送到家评分 / 新
  for(const p of [tired,low])assert.equal(p.resting,true)
  assert.equal(tired.action,'坐下歇一会儿')
  assert.ok(tired.food>60)
- assert.ok(requests.some(r=>r.id===tired.id&&r.task.includes('先停工')))
+ assert.ok(!requests.some(r=>r.id===tired.id&&r.task.startsWith('【体力不足】')),'本地休息无需消耗模型请求')
  for(let i=0;i<14;i++){
   w.t+=14;game.step()
   if(tired.resting)assert.equal(tired.path,null)
@@ -476,25 +511,27 @@ for(const funds of [0,4,15]){
  for(const k of ['duty','activity','plan','emergency','resting','ill','meeting','mourning','escortRole','prison'])delete p[k]
  if(funds===4)delete p.budget.income
  w.t=1120;w.shops[6].cash=funds;g.step()
- const pay=Math.min(funds,8)
+ const pay=Math.min(funds,Math.round(paySchedule(p,w.t).day*1.5/8))
  assert.equal(p.cash,10+pay)
  assert.equal(w.shops[6].cash,funds-pay)
  assert.equal(p.budget.income,(funds===4?0:7)+pay)
  console.log('加班资金',funds,'实付',pay)
 }
-for(const funds of [0,99,100]){
+for(const funds of [0,ECONOMY.relief-1,ECONOMY.relief]){
  seed=20261226
  const w=create(),g=engine(w,()=>{}),p=w.people.find(x=>x.age>=18)
  for(const q of w.people)Object.assign(q,{due:99999,food:100})
  Object.assign(p,{cash:0,food:0,energy:90,health:90,bag:{},inside:p.home,path:null,due:99999})
  delete p.emergency;delete p.reliefCount
  w.shops[53].cash=funds;w.t=14;g.step()
- assert.equal(p.cash,funds>=100?100:0)
- assert.equal(p.reliefCount||0,funds>=100?1:0)
- assert.equal(w.shops[53].cash,funds>=100?funds-100:funds)
+ assert.equal(p.cash,funds>=ECONOMY.relief?ECONOMY.relief:0)
+ assert.equal(p.reliefCount||0,funds>=ECONOMY.relief?1:0)
+ const meal=w.financeFx?.find(fx=>fx.label==='社区采购助餐')
+ assert.equal(w.shops[53].cash,funds-(funds>=ECONOMY.relief?ECONOMY.relief:0)-(meal?.amount||0))
+ if(meal)assert.deepEqual([meal.to.placeId,meal.amount],[3,ECONOMY.communityMeal])
  if(funds===0){
-  w.shops[53].cash=100;p.food=0;w.t=29;g.step()
-  assert.equal(p.cash,100)
+  w.shops[53].cash=ECONOMY.relief;p.food=0;w.t=29;g.step()
+  assert.equal(p.cash,ECONOMY.relief)
   assert.equal(p.reliefCount,1)
  }
  console.log('国库救助',funds,'通过')

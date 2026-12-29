@@ -1,10 +1,13 @@
+import {ECONOMY} from './public/economy.mjs'
+import {paySchedule} from './agenda.mjs'
+import {payWage} from './economy.mjs'
 import {personality} from './observation.mjs'
 import {freeLots,buildings as B,roads as R,walkRoute,wallAt,walkable,doorPoint,walkY,projects,items,baseCount,sceneRoute,route,townMap,houseId,reserve,distant,east,south} from './public/world.mjs'
 import {educate,civic} from './civic.mjs'
-import {policyFactor,classifyZone,evaluateLocationScore,hitsWorldInfra,footprintOfBuilding} from './world_engine.mjs'
+import {nearestRoadInfo} from './public/geography.mjs'
+import {policyFactor,classifyZone,evaluateLocationScore,hitsWorldInfra,footprintOfBuilding,isSiteClear} from './world_engine.mjs'
 import {INDUSTRY_KEYS,getIndustry,inferIndustryKey,generateBrandName,pickScarceIndustry,scoreCustomerFit,industryOpen} from './industries.mjs'
 const rand=n=>Math.floor(Math.random()*n),pick=a=>a[rand(a.length)],chance=n=>Math.random()<n
-Object.assign(items,{牛肉:9,猪肉:7,五金工具:38})
 export function populate(w,fresh=false){
  w.plots??=[]
  townMap(w.plots,w.skyIslands)
@@ -31,7 +34,7 @@ export function populate(w,fresh=false){
    const owner=P.find(x=>!x.dead&&x.age>=22&&x.site===bizId)||P.find(x=>!x.dead&&x.age>=24&&x.cash>120&&!Object.values(w.shops).some(s=>s.boss===x.id))
    if(owner){w.shops[bizId].boss=owner.id;if(!owner.job.includes('老板'))owner.job=B[bizId].name+'老板'}
   }
-  if(w.shops[bizId].price==null)w.shops[bizId].price=bizId===47?30:bizId===42?28:bizId===45?16:bizId===46?22:18
+  if(w.shops[bizId].price==null)w.shops[bizId].price=bizId===47?ECONOMY.hotel:bizId===42?ECONOMY.bar:bizId===45?ECONOMY.cafe:bizId===46?ECONOMY.gym:ECONOMY.lunch
  }
  w.animals=['豆包','阿福','糯米','芝麻','小黄','年糕','奶糖','橘子'].map((name,i)=>{
   const at=[11,0,7,43,49,49,49,49][i],b=B[at]
@@ -84,8 +87,8 @@ function syncBossTitle(w,p){
   }
  }
 }
-export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
- const P=w.people,S=w.shops,car=w.car,gov=civic(w,log)
+export function town(w,log,say,go,trade,relation,advanceVehicle,observe,financeFx,aiAuto=null){
+ const P=w.people,S=w.shops,car=w.car,gov=civic(w,log,financeFx)
  function findRetailOffer(p,lot,minute=w.t%1440){
   const ind=getIndustry(lot.industryKey||inferIndustryKey(lot.name,lot.kind))
   if(!ind.retail)return null
@@ -122,6 +125,7 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
    p.motion={kind:'carry',until:w.t+40}
    action='购买五金工具'
   }
+  financeFx?.({name:p.name,placeId:lot.id},lot.id,quote.fee,action,true)
   log('交易',p.name+' 在'+lot.name+action+'，消费'+quote.fee+'元',p,null,lot.id)
   return action
  }
@@ -136,10 +140,12 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
     .sort((a,b)=>(b.skills?.[ind.skill]||0)-(a.skills?.[ind.skill]||0))[0]
    if(worker){worker.job=job;worker.site=l.id;log('招工',l.name+' 雇用 '+worker.name+' 担任'+job,worker,boss,l.id)}
   }
-  if(worker?.inside===l.id&&worker.paid!==day&&shop.cash>=24){
-   shop.cash-=24;worker.cash+=24;worker.paid=day
+  const dayPay=worker?paySchedule(worker,w.t,ind.mode).day:0
+  if(worker?.inside===l.id&&worker.paid!==day&&dayPay>0&&shop.cash>=dayPay){
+   const receipt=payWage(w,worker,l.id,dayPay,financeFx)
+   worker.paid=day
    worker.skills??={};worker.skills[ind.skill]=Math.min(100,(worker.skills[ind.skill]||0)+1)
-   log('交易',worker.name+' 领取日薪 ¥24',worker,boss,l.id)
+   log('交易',worker.name+' 日薪税前 ¥'+receipt.gross+'，到账 ¥'+receipt.net,worker,boss,l.id)
   }
   const limit=ind.retail==='tool'?5:ind.retail==='meal'?6:4
   const stock=shop.stock,count=Math.min(2,limit-(stock[ind.product]||0))
@@ -172,12 +178,11 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
  // 先比较地块，再按行业竞争和实际税率估算净收益。资金不足的方案不参与排序。
  function chooseSite(p,kind=null,key=null,target=null,divine=false,district=null){
   const options=freeLots(w.plots,4+(w.skyIslands?.length||0))
-  if(kind==null)options.push(...w.plots.filter(l=>l.closed&&l.open&&l.kind>=3))
   const keys=kind!=null&&kind<3?[null]:key?INDUSTRY_KEYS.filter(k=>k===key):INDUSTRY_KEYS
   let best
   for(const cell of options){
    if(target!=null&&cell.island!==target)continue
-   if(!cell.closed&&hitsWorldInfra(footprintOfBuilding(cell),w,14,district?.id))continue
+   if(!isSiteClear(w,cell,{districtId:district?.id,minGap:145,infraPad:14}))continue
    const competitors=new Map()
    for(const l of w.plots)if(!l.closed&&l.kind>=3&&Math.hypot(l.x-cell.x,l.y-cell.y)<820)
     competitors.set(l.industryKey,(competitors.get(l.industryKey)||0)+1)
@@ -204,6 +209,7 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
   const decision=chooseSite(p,kind,customIndustryKey,target,divine,district)
   if(!decision)return false
   const {cell,ik:preIndustryKey,...assessment}=decision
+  if((w.plots||[]).some(l=>l&&l.slot===cell.slot))return false
   const chosen={...cell,assessment,from:B.find(b=>b.island===cell.island)?.id??origin??11}
   let id=B.length
   const usedNames=new Set((w.plots||[]).map(x=>x.name))
@@ -231,9 +237,9 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
   p.cash-=spec.price
   lot.approval=w.t+gov.approve(p)
   lot.ready+=lot.approval-w.t
-  let seed=kind>=3?100:0,workers=P.filter(x=>!x.dead&&x.job==='维修工')
+  let seed=kind>=3?Math.min(ECONOMY.businessReserve,Math.floor(spec.price*.15)):0,workers=P.filter(x=>!x.dead&&x.job==='维修工')
   let wages=workers.length?Math.floor((spec.price-seed)*.35/workers.length):0
-  for(let x of workers)x.cash+=wages
+  for(let x of workers)payWage(w,x,'建设合同款',wages,financeFx,'建设劳务')
   S[53].cash+=spec.price-seed-wages*workers.length
   w.plots.push(lot);S.push({cash:seed,stock:{},boss:p.id,price:ind?.defaultPrice})
   townMap(w.plots,w.skyIslands)
@@ -272,15 +278,35 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
   for(let p of P){
    if(p.dead||p.age<18)continue
    let owner=P[w.owners[p.home]]
+   if(p.lease?.home===p.home){
+    if(w.t<p.lease.due)continue
+    if(owner&&!owner.dead&&owner.id!==p.id&&p.cash>=p.lease.rent){
+     p.cash-=p.lease.rent;owner.cash+=p.lease.rent;p.arrears=0
+     financeFx?.({name:p.name,placeId:p.home},{name:owner.name,placeId:p.home},p.lease.rent,'按约月租')
+     log('住房',p.name+' 支付月租 ¥'+p.lease.rent,p,owner,p.home)
+     p.lease.due+=30*1440
+     continue
+    }
+    if(owner&&!owner.dead&&owner.id!==p.id){
+     if((p.arrears=(p.arrears||0)+1)<ECONOMY.lateRentDays)continue
+     log('住房',p.name+' 租约到期且欠租，失去固定住所',p,owner,p.home)
+     if(p.inside===p.home)go(p,11,w.t)
+     p.home=null;p.arrears=0
+    }
+    delete p.lease
+   }
    if(p.home!=null&&owner&&owner!==p&&owner.id!==p.partner&&!p.parents.includes(owner.id)&&p.shop!==p.home){
-    if(p.cash>=8){p.cash-=8;owner.cash+=8;p.arrears=0;log('住房',p.name+' 向 '+owner.name+' 支付租金 8 元',p,owner,p.home)}
-    else if((p.arrears=(p.arrears||0)+1)>=3){
+    const rent=Math.ceil((ECONOMY.rent[B[p.home]?.kind]??ECONOMY.rent[0])/30)
+    if(p.cash>=rent){p.cash-=rent;owner.cash+=rent;p.arrears=0
+     financeFx?.({name:p.name,placeId:p.home},{name:owner.name,placeId:p.home},rent,'分摊房租')
+     log('住房',p.name+' 向 '+owner.name+' 支付日租 ¥'+rent,p,owner,p.home)
+    }else if((p.arrears=(p.arrears||0)+1)>=ECONOMY.lateRentDays){
      log('住房',p.name+' 连续欠租，失去固定住所',p,owner,p.home)
      if(p.inside===p.home)go(p,11,w.t)
      p.home=null;p.arrears=0
     }
    }
-   if(p.home==null&&p.cash>45&&chance(.5)){
+   if(p.home==null&&p.cash>ECONOMY.rent[0]&&chance(.5)){
     let choices=Object.keys(w.owners).map(Number).filter(id=>P.filter(x=>x.home===id&&!x.dead).length<(B[id].kind===2?5:2))
     if(choices.length){p.home=pick(choices);log('住房',p.name+' 搬进了'+B[p.home].name,p,P[w.owners[p.home]],p.home)}
    }
@@ -289,10 +315,14 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
  function industry(l){
   let s=S[l.id],boss=P[l.owner]
   if(l.closed||!l.open||l.kind<3||!s)return
-  if(!boss||boss.dead){
-   let heir=P.find(p=>!p.dead&&p.site===l.id)||P.find(p=>!p.dead&&p.age>=18)
+  if(!boss||boss.dead||boss.prison?.until>w.t){
+   let heir=P.find(p=>!p.dead&&!(p.prison?.until>w.t)&&p.site===l.id)
+    ||P.find(p=>!p.dead&&p.age>=18&&p.age<=62&&!(p.prison?.until>w.t)&&!p.instId&&!IS_PUBLIC_ROLE(p.job)&&p.job==='待业')
+    ||P.find(p=>!p.dead&&p.age>=18&&!(p.prison?.until>w.t))
    if(!heir)return
    s.boss=l.owner=heir.id;boss=heir
+   if(heir.site==null||heir.site===11)heir.site=l.id
+   log('经营',`${heir.name} 接管「${l.name}」日常经营，店铺保持有人值守`,heir,null,l.id)
   }
   // 100% 名副其实：按 industryKey 强绑定行业模式、原料、产出与客群
   if(!l.industryKey)l.industryKey=inferIndustryKey(l.name,l.kind)
@@ -319,18 +349,21 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
    s.cash-=upkeep
    l.profit=revenue-upkeep
    l.total=(l.total||0)+l.profit
+   l.mainBiz=ind.label+(ind.services?.[0]?' · '+ind.services[0]:'')
    l.source??=ind.label+' · '+ind.services[0]
    l.buyer=ind.audienceLabel
    l.hotBuzz=Math.max(0,(l.hotBuzz||0)-2)
    l.visitorsToday=0
    log('经营',l.name+'（'+ind.label+'）到店成交 '+actual+' 笔，实收 ¥'+revenue+'，支出 ¥'+upkeep,boss,null,l.id)
-   if(s.cash>180){const div=s.cash-130;boss.cash+=div;s.cash-=div}
+   if(s.cash>ECONOMY.businessReserve){const div=s.cash-ECONOMY.businessReserve;boss.cash+=div;s.cash-=div}
    return
   }
 
-  // === B) 真实工业供应链（煤矿→钢铁厂→建材厂/工坊/市政，木器厂→家具，烘焙→面包） ===
+  // === B) 真实工业供应链（煤矿→钢铁厂→建材/玻璃厂→市政基建/工坊/新房，木器厂→家具，烘焙→面包） ===
   const product=ind.product
   if(!product)return
+  l.mainBiz=`${ind.label}（主产${product}）`
+  l.audience=ind.audienceLabel
   // 清理非本行业库存，杜绝串货
   for(const k of Object.keys(s.stock))if(k!==product&&!(ind.inputs||[]).includes(k))delete s.stock[k]
   let staff=P.filter(p=>!p.dead&&p.site===l.id)
@@ -339,27 +372,41 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
    let recruit=P.filter(p=>!p.dead&&p.age>=18&&p.job==='待业'&&p!==boss).sort((a,b)=>(b.skills[skill]||0)-(a.skills[skill]||0))[0]
    if(recruit){
     recruit.job=ind.job||ind.label+'技工';recruit.site=l.id;staff.push(recruit)
-    log('招工',boss.name+' 雇用了 '+recruit.name+' 进入「'+l.name+'」，日薪 32 元',boss,recruit,l.id)
+    log('招工',boss.name+' 雇用 '+recruit.name+' 进入「'+l.name+'」，月薪参考 ¥'+paySchedule(recruit,w.t,ind.mode).month,boss,recruit,l.id)
    }
   }
   let start=s.cash
-  let fees=Math.min(7,s.cash);s.cash-=fees;S[8].cash+=fees
+  let fees=Math.min(18,s.cash);s.cash-=fees;S[8].cash+=fees
   for(let x of staff){
-   if(s.cash<32){x.site=11;x.job='待业';log('招工',x.name+' 因工厂无力发薪离职',x,boss,l.id);continue}
-   s.cash-=32;x.cash+=32
+   const day=Math.floor(w.t/1440),pay=paySchedule(x,w.t,ind.mode).day
+   if(x.paid===day||!pay)continue
+   if(s.cash<pay){x.site=11;x.job='待业';log('招工',x.name+' 因工厂无力发薪离职',x,boss,l.id);continue}
+   payWage(w,x,l.id,pay,financeFx)
+   x.paid=day
   }
   let n=0
+  const rawSources=new Set()
   for(let j=0;j<3+staff.length*6&&(s.stock[product]||0)<24;j++){
    for(let a of (ind.inputs||[]))if(!s.stock[a]){
-    // 上游采购：优先从同城对应工厂采购（如钢铁厂从煤矿买原煤，建材厂从钢铁厂买钢材！）
+    // 上游采购：优先从同城上游工厂采购，其次工坊/农场/超市，最后市政建材储备库
     const upstreamPlots=w.plots.filter(x=>x.open&&!x.closed&&x.id!==l.id&&(S[x.id]?.stock?.[a]||0)>0).map(x=>x.id)
-    let src=[...upstreamPlots,4,5,0].find(i=>S[i]&&(S[i].stock[a]||0)>0)
-    if(src!=null&&trade(S[src],s,a,1,Math.ceil((items[a]||12)*.75)))l.source=B[src].name
+    const unitCost=Math.ceil((items[a]||12)*.75)
+    let src=[...upstreamPlots,6,4,5,0].find(i=>S[i]&&(S[i].stock[a]||0)>0)
+    if(src!=null&&trade(S[src],s,a,1,unitCost)){
+     rawSources.add(B[src].name)
+     financeFx?.(l.id,src,unitCost,'采购原料 · '+a)
+    }else if(w.materials?.[a]>0&&s.cash>=unitCost){
+     w.materials[a]--;s.cash-=unitCost;S[53].cash=(S[53].cash||0)+unitCost
+     s.stock[a]=(s.stock[a]||0)+1
+     rawSources.add('市政建材库')
+     financeFx?.(l.id,53,unitCost,'调拨原料 · '+a)
+    }
    }
    if(!(ind.inputs||[]).every(a=>s.stock[a]))break
    for(let a of (ind.inputs||[]))s.stock[a]--
    s.stock[product]=(s.stock[product]||0)+2;n+=2
   }
+  if(rawSources.size)l.source=[...rawSources].join('、')
   let sold=0,buyers=[]
   let outlets=[]
   if(product==='原煤'){
@@ -367,32 +414,52 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
   }else if(product==='钢材'){
    outlets=[...w.plots.filter(x=>x.open&&!x.closed&&x.industryKey==='building_mat').map(x=>x.id),6,53]
   }else if(product==='建材'){
-   outlets=[53,6,...w.plots.filter(x=>x.kind>=0&&x.kind<3&&x.open).slice(0,4).map(x=>x.id)]
+   outlets=[53,6,...w.plots.filter(x=>x.open&&!x.closed&&x.id!==l.id&&x.kind>=3).slice(0,3).map(x=>x.id)]
   }else if(product==='宠物粮'){
    outlets=[49]
   }else if(product==='家具'){
-   outlets=[...w.plots.filter(x=>x.kind>=0&&x.kind<3&&x.open).slice(0,6).map(x=>x.id),0]
+   outlets=[0,47,6,...w.plots.filter(x=>x.kind>=0&&x.kind<3&&x.open).slice(0,4).map(x=>x.id)]
   }else{
-   outlets=[45,0]
+   outlets=[45,0,3]
   }
+  const unitPrice=Math.max(8,Math.round(s.price||ind.defaultPrice||items[product]||15))
   for(let to of outlets){
    let buyer=S[to];if(!buyer)continue
-   let price=Math.floor((items[product]||15)*.82)
-   let cap=to===53?18:to>=baseCount?6:to===45?10:20
-   let count=Math.max(0,Math.min(s.stock[product]||0,cap-(buyer.stock[product]||0),Math.floor((buyer.cash||0)/Math.max(1,price))))
-   if(count&&trade(s,buyer,product,count,price)){
+   let cap=to===53?24:to>=baseCount?8:to===45?12:20
+   let count=Math.max(0,Math.min(s.stock[product]||0,cap-(buyer.stock[product]||0),Math.floor((buyer.cash||0)/Math.max(1,unitPrice))))
+   if(count&&trade(s,buyer,product,count,unitPrice)){
+    const totalAmt=count*unitPrice
     sold+=count
     const day=Math.floor(w.t/1440)
     if(l.supplyDay!==day){l.supplyDay=day;l.supplySold=0;l.supplyRevenue=0}
-    l.supplySold+=count;l.supplyRevenue+=count*price
-    buyers.push(B[to]?.name||'下游客户')}
+    l.supplySold+=count;l.supplyRevenue+=totalAmt
+    financeFx?.(to,l.id,totalAmt,`采购${product} ×${count}`,true)
+    buyers.push(B[to]?.name||'下游客户')
+   }
   }
-  l.profit=s.cash-start;l.total=(l.total||0)+l.profit;l.buyer=buyers.join('、')||'等待下游订单'
-  log('经营',`${l.name}（${ind.label}）生产 ${n} 份${product}，售出 ${sold} 份，今日净现金流 ¥${l.profit}`,boss,null,l.id)
-  if(s.cash>150){let amount=s.cash-120;boss.cash+=amount;s.cash-=amount}
-  if(s.cash<15&&!sold){
-   if(boss.cash>200&&chance(.4)){boss.cash-=80;s.cash+=80;log('经营',boss.name+' 追加投资 80 元',boss,null,l.id)}
-   else{l.closed=true;for(let x of staff){x.job='待业';x.site=11}log('经营',l.name+' 因周转困难停业，工人离职',boss,null,l.id)}
+  // 建材/玻璃厂同步补给市政 w.materials（玻璃/混凝土/灯具），由城市金库真实付款
+  if(product==='建材'&&(s.stock[product]||0)>0&&w.materials&&(S[53]?.cash||0)>=unitPrice){
+   const lowMats=['玻璃','混凝土','灯具'].filter(m=>(w.materials[m]||0)<16)
+   for(const mat of lowMats){
+    if((s.stock[product]||0)<=0||(S[53].cash||0)<unitPrice)break
+    const qty=Math.min(s.stock[product],3,Math.floor(S[53].cash/unitPrice))
+    if(qty<=0)continue
+    s.stock[product]-=qty;w.materials[mat]=(w.materials[mat]||0)+qty
+    const amt=qty*unitPrice
+    S[53].cash-=amt;s.cash+=amt;sold+=qty
+    const day=Math.floor(w.t/1440)
+    if(l.supplyDay!==day){l.supplyDay=day;l.supplySold=0;l.supplyRevenue=0}
+    l.supplySold+=qty;l.supplyRevenue+=amt
+    financeFx?.(53,l.id,amt,`市政采购${mat} ×${qty}`,true)
+    if(!buyers.includes('镇政务厅'))buyers.push('镇政务厅')
+   }
+  }
+  l.profit=s.cash-start;l.total=(l.total||0)+l.profit;l.buyer=buyers.join('、')||ind.audienceLabel||'等待下游订单'
+  log('经营',`${l.name}（${ind.label}）生产 ${n} 份${product}，城内售出 ${sold} 份，今日净现金流 ¥${l.profit}`,boss,null,l.id)
+  if(s.cash>ECONOMY.businessReserve){let amount=s.cash-ECONOMY.businessReserve;boss.cash+=amount;s.cash-=amount;financeFx?.(l.id,boss,amount,'企业分红')}
+  if(s.cash<80&&!sold){
+   if(boss.cash>600&&chance(.45)){const inject=Math.min(400,Math.floor(boss.cash*.25));boss.cash-=inject;s.cash+=inject;financeFx?.(boss,l.id,inject,'老板注资');log('经营',`${boss.name} 向「${l.name}」追加周转资金 ¥${inject}`,boss,null,l.id)}
+   else if(s.cash<15){l.closed=true;for(let x of staff){x.job='待业';x.site=11}log('经营',l.name+' 因周转困难停业，工人离职',boss,null,l.id)}
   }
  }
  function report(kind,p,q,site,amount=0,force=false){
@@ -412,6 +479,7 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
   }
   log('治安',p.name+' 对 '+q.name+' 造成'+kind+(amount?'损失 '+amount+' 元':''),p,q,site)
   const event=observe?.start('治安',seen?p.name+'涉及'+kind:q.name+'发现失窃',site,seen?q:null,seen?[p,q]:[])
+  if(amount>0)q.memory=(q.memory||[]).concat({t:w.t,kind:'治安',msg:`在${B[site]?.name||'街上'}遭遇${kind}，损失 ¥${amount}`}).slice(-40)
   if(!seen)observe?.evidence(q,event,'亲历')
   if(seen && witness){
    const r=relation(witness,p)
@@ -419,8 +487,17 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
    r.witnessed=(r.witnessed??0)+1
   }
   let caller=witness&&chance((personality(witness).规则意识??50)/100)?witness:q
+  const pickLook=x=>x?{skin:x.look?.skin||'#f1cca8',hair:x.look?.hair||'#2d2520',top:x.look?.top||'#4f7ea3'}:null
+  const replay={
+   kind,site,siteName:B[site]?.name||'街道',t:w.t,inside:q.inside!=null,weather:w.weather??0,
+   suspectId:p.id,suspectName:p.name,suspectX:Math.round(p.x||0),suspectY:Math.round(p.y||0),suspectLook:pickLook(p),
+   victimId:q.id,victimName:q.name,victimX:Math.round(q.x||0),victimY:Math.round(q.y||0),victimLook:pickLook(q),
+   witnessName:witness?.name||null,witnessLook:pickLook(witness),
+   amount,seen
+  }
+  p.lastCrimeReplay=replay
   if(force||chance(seen?.85:.42)){
-   w.cases.push({kind,site,t:w.t,suspect:p.id,victim:q.id,amount,seen,caller:caller.id,eventId:event?.id})
+   w.cases.push({kind,site,t:w.t,suspect:p.id,victim:q.id,amount,seen,caller:caller.id,eventId:event?.id,replay})
    observe?.record(event,caller,'向警局报案')
    log('报警',caller.name+' 向警局报案 · '+B[site].name+'发生'+kind,caller,null,site)
   }
@@ -466,9 +543,15 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
   // 待命停在警局门口右侧专用停车位，严格位于行车道外侧（不再停在马路中央）
   const homeX=B[9].road.x,homeY=B[9].road.y
   const job=w.cases[0]
+  const parkPoliceCar=()=>{
+   car.x=homeX;car.y=homeY;delete car.path
+   const a=nearestRoadInfo(homeX,homeY).yaw,[dx,dy]=doorPoint(B[9])
+   car.parkingYaw=a
+   car.parkingSide=(dx-homeX)*(-Math.sin(a))+(dy-homeY)*Math.cos(a)<0?-1:1
+  }
   if(car.state==='待命'){
-   // 防止旧存档或漂移导致警车停在水池/草地/马路中央，待命时始终归位警局专用车位。
-   if(Math.hypot(car.x-homeX,car.y-homeY)>0){car.x=homeX;car.y=homeY;delete car.path}
+   // 防止旧存档或漂移导致警车停在水池/草地/马路中央或横停路中，待命时始终归位警局门前专用车位。
+   if(Math.hypot(car.x-homeX,car.y-homeY)>0||Math.abs((car.parkingYaw??99)-nearestRoadInfo(homeX,homeY).yaw)>.05)parkPoliceCar()
    if(!job&&w.t%360!==0)return
    let officer=P.filter(x=>!x.dead&&(x.job==='警察'||x.job==='民警')&&!x.duty&&!x.emergency&&!x.mourning&&!x.journey&&!x.escortRole&&!(x.prison?.until>w.t)&&x.action!=='睡觉'&&!(x.hold>w.t))
     .sort((a,b)=>Math.hypot(a.x-homeX,a.y-homeY)-Math.hypot(b.x-homeX,b.y-homeY))[0]
@@ -483,13 +566,15 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
    car.x=homeX;car.y=homeY;car.state='待命';delete car.officer;delete car.driver;delete car.driverId;delete car.purpose;delete car.dest;delete car.origin;delete car.path;return
   }
   if(car.state==='返回警局取车'){
-   if(officer.inside!==9){
+   const atCar=Math.hypot((officer.x||0)-car.x,(officer.y||0)-car.y)<90
+   if(officer.inside!==9&&!atCar){
     if(!officer.path?.length||officer.dest!==9){
      delete officer.journey;delete officer.commandTrip;delete officer.sheltered
      go(officer,9,w.t,'取车 · ')
     }
     return
    }
+   if(atCar){officer.path=null;officer.x=car.x;officer.y=car.y;officer.inside=null}
    if(!job){
     car.dest=pick([0,7,11,42]);car.origin=9;car.purpose='街面巡逻'
     car.path=route(car,B[car.dest]).slice(0,-1);car.state='巡逻中'
@@ -504,7 +589,7 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
    car.state='返程';car.path=route(car,B[9]).slice(0,-1)
   }
   if(job&&(car.state==='返回警局取车'||car.state==='巡逻中'||car.state==='返程')){
-   if(job.site===9&&!job.plate&&officer.inside===9){
+   if(job.site===9&&!job.plate&&(officer.inside===9||Math.hypot((officer.x||0)-car.x,(officer.y||0)-car.y)<90)){
     car.state='现场调查';car.until=w.t+10;officer.at=9;officer.action='警局内核查案件'
     log('出警',officer.name+' 在警局值班室直接核查 '+job.kind,officer,null,9)
     return
@@ -528,21 +613,42 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
    // 精确停靠在目标建筑前的马路边（禁止驶入公园池塘或院落）
    officer.x=car.x;officer.y=car.y;officer.motion={kind:'exit',until:w.t+2}
    car.state='现场调查';car.until=w.t+22;officer.at=job.site;officer.action=job.plate?'疏导交通并勘查现场':'询问当事人'
-   log('出警',officer.name+' 抵达现场调查'+job.kind,officer,null,job.site)
+   const q=P[job.victim],s=P[job.suspect]
+   if(!job.plate&&q&&!q.dead){
+    officer.chat=w.t+18;officer.chatWith=q.id;officer.bubble='您好，接到报警，请说说当时'+job.kind+'经过。';officer.until=w.t+14
+    q.chat=w.t+18;q.chatWith=officer.id;q.bubble='警察同志，刚才被'+(s?' '+s.name+' ':'人')+job.kind+'了 ¥'+(job.amount||0)+'！';q.until=w.t+14
+    q.action='配合民警作笔录'
+    if(q.inside===job.site){officer.inside=job.site}
+    aiAuto?.askPoliceInquiry(officer,q,s,job,'arrive')
+   }
+   log('出警',officer.name+' 抵达现场'+(q?'并向 '+q.name+' 询问':'调查')+job.kind+'经过',officer,q,job.site)
   }else if(car.state==='现场调查'&&w.t>=car.until){
-   let p=P[job.suspect],q=P[job.victim],found=job.seen&&p&&q&&chance(.8)&&!p.dead
+   let p=P[job.suspect],q=P[job.victim],found=p&&q&&!p.dead&&(job.seen?true:chance(.35))
+   officer.inside=null
    if(job.plate){
     log('出警',officer.name+' 完成'+job.kind+'现场勘查、登记车牌 '+job.plate+' 并恢复通行',officer,q,job.site)
    }else if(found){
-    let amount=Math.min(p.cash,job.amount)
+    let amount=Math.min(p.cash,job.amount||0)
     p.cash-=amount;q.cash+=amount
+    officer.bubble='已核实'+job.kind+'，追回 ¥'+amount+'，案件已登记处理。';officer.until=w.t+10
+    q.bubble='太谢谢警察同志了！';q.until=w.t+10
+    job._found=true;job._resolvedMsg=officer.name+' 核实了'+job.kind+'，警告 '+p.name+'，追回 ¥'+amount
     log('出警',officer.name+' 核实了'+job.kind+'，警告 '+p.name+'，追回 '+amount+' 元',officer,p,job.site)
-   }else log('出警','证据不足，'+job.kind+'案暂未查清',officer,null,job.site)
+    aiAuto?.askPoliceInquiry(officer,q,p,job,'resolved')
+   }else{
+    job._found=false;job._resolvedMsg='暂无足够目击线索，'+job.kind+'案（涉案 ¥'+(job.amount||0)+'）已登记待查'
+    log('出警',job._resolvedMsg,officer,null,job.site)
+    aiAuto?.askPoliceInquiry(officer,q,p,job,'resolved')
+   }
    car.origin=job.site;car.dest=9;car.path=route(car,B[9]).slice(0,-1);if(!car.path.length)return;car.state='返程';officer.action='返回警局';observe?.record(observe.eventById.get(job.eventId),officer,'调查完毕');w.cases.shift()
   }else if(car.state==='返程'){
-   officer.at=officer.inside=9;officer.due=w.t;delete officer.duty;delete car.officer;delete car.driver;delete car.driverId;delete car.purpose;delete car.dest;delete car.origin
+   parkPoliceCar()
+   const lane=(car.parkingSide||-1)*42,ya=car.parkingYaw||0
+   officer.x=homeX-Math.sin(ya)*lane;officer.y=homeY+Math.cos(ya)*lane
+   officer.at=9;officer.inside=null;officer.due=w.t;officer.action='停好警车，准备回警局'
+   delete officer.duty;delete car.officer;delete car.driver;delete car.driverId;delete car.purpose;delete car.dest;delete car.origin
    officer.motion={kind:'exit',until:w.t+2}
-   car.state='待命';car.x=homeX;car.y=homeY;delete car.path
+   car.state='待命'
   }
  }
  function animalLife(){
@@ -627,9 +733,9 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
      const losing=(l.profit??0)<0
      const ownerCount=w.plots.filter(x=>x.owner===boss.id).length
      if(transferred<2&&(ownerCount>=4||(losing&&chance(.15)))){
-      const buyer=P.find(x=>!x.dead&&x.age>=20&&x.id!==boss.id&&!x.prison&&!IS_PUBLIC_ROLE(x.job)&&x.cash>=140&&w.plots.filter(pl=>pl.owner===x.id).length===0)
+      const buyer=P.find(x=>!x.dead&&x.age>=20&&x.id!==boss.id&&!x.prison&&!IS_PUBLIC_ROLE(x.job)&&x.cash>=18000&&w.plots.filter(pl=>pl.owner===x.id).length===0)
       if(buyer){
-       const price=120
+       const price=15000
        buyer.cash-=price;boss.cash+=price
        const oldName=l.name
        l.owner=buyer.id;S[l.id].boss=buyer.id
@@ -693,7 +799,7 @@ export function town(w,log,say,go,trade,relation,advanceVehicle,observe){
     if(S[49].stock.宠物粮<4&&!w.plots.some(l=>l.kind===6&&l.open&&!l.closed)&&S[49].cash>=42){S[49].stock.宠物粮+=6;S[49].cash-=42}
     for(let a of w.animals){
      const owner=P[a.owner]
-     if(owner&&!owner.dead&&owner.cash>=10&&S[49].stock.宠物粮>0){S[49].stock.宠物粮--;owner.cash-=10;S[49].cash+=10;owner.mood=Math.min(100,owner.mood+5);log('宠物',owner.name+' 买粮喂养了'+a.name,owner,null,49)}
+     if(owner&&!owner.dead&&owner.cash>=items.宠物粮&&S[49].stock.宠物粮>0){S[49].stock.宠物粮--;owner.cash-=items.宠物粮;S[49].cash+=items.宠物粮;financeFx?.(owner,49,items.宠物粮,'购买宠物粮',true);owner.mood=Math.min(100,owner.mood+5);log('宠物',owner.name+' 买粮喂养了'+a.name,owner,null,49)}
     }
    }
    if(t%1440===0)housing()

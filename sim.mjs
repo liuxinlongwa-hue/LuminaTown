@@ -1,25 +1,37 @@
+import {ECONOMY,VEHICLE_OFFERS} from './public/economy.mjs'
+import {payWage,noteSale,settleSalesTax,billMedical} from './economy.mjs'
 import {outings} from './activities.mjs'
 import {appearance,fabrics} from './public/resident.mjs'
 import {decree,response} from './divine.mjs'
-import {buildings as B,items,jobs,work,roles,weather,windDirs,diurnalTemp,walkRoute,setInstitutions,wallAt,walkable,clearFootpath,onBridgeCorridor,sidewalk,doorPoint,localPoint,walkX,walkY,outdoors,baseCount,townMap,crossing,near as canTalk,affordable,reserve,distant,friends,seasonOf,seasonWeather,isWeekend,receptionCapacity,houseId} from './public/world.mjs'
+import {buildings as B,items,jobs,work,roles,weather,windDirs,diurnalTemp,walkRoute,setInstitutions,wallAt,walkable,clearFootpath,onBridgeCorridor,sidewalk,doorPoint,localPoint,walkX,walkY,outdoors,baseCount,townMap,crossing,near as canTalk,dialogueGroupLimit,custodyScene,affordable,reserve,distant,friends,seasonOf,seasonWeather,isWeekend,receptionCapacity,houseId,projects,homeCapacity} from './public/world.mjs'
 import {reflect,support,ensureEmotions,feel,decayEmotions,topEmotion} from './life.mjs'
 import {cityOS,ensureCityOS} from './cityos.mjs'
+import {createAiAutonomy} from './ai_autonomy.mjs'
+import {createCityLifePlus,ensureCityLifePlus} from './city_life_plus.mjs'
 import {transitSystem,ensureTransit} from './transit.mjs'
 import {worldEngine,ensureWorldEngine,evaluateLocationScore} from './world_engine.mjs'
-import {videoSystem,ensureVideos,suggestVideo} from './videos.mjs'
+import {videoSystem,ensureVideos,suggestVideo,refreshPlatformTrends} from './videos.mjs'
 import {lifeEvents,ensureLifeState,settleInheritance,executeAgentTool} from './life_events.mjs'
 import {societySystem} from './society.mjs'
 import {getIndustry,inferIndustryKey,scoreCustomerFit,industryOpen,industryHours} from './industries.mjs'
 import {FURNITURE,getDeco,homeRating,furniturePrice,FURNITURE_CHANNELS} from './public/furniture.mjs'
 import {distToSeg,islandAt,isInWater,nearestRoadInfo} from './public/geography.mjs'
 import {randomUUID} from 'node:crypto'
-import {assignAIVoice,speechTone,isInlineSoundTag,sanitizeInlineText} from './voice.mjs'
-import {calendar,remember,working,shiftInfo,returnHomeLead} from './agenda.mjs'
+import {assignAIVoice,speechTone,isInlineSoundTag,sanitizeInlineText,plainSpeechText} from './voice.mjs'
+import {calendar,remember,working,shiftInfo,returnHomeLead,paySchedule} from './agenda.mjs'
 import {educate} from './civic.mjs'
 import {traffic} from './traffic.mjs'
 import {cityObservation,perceive,personality,budgetEntry,cityRhythm,cityDashboard,itemPrice} from './observation.mjs'
 import {town,populate} from './town.mjs'
-import {initResidentVehicles,releaseParking,restoreParking} from './parking_state.mjs'
+import {initResidentVehicles,releaseParking,restoreParking,assignParking} from './parking_state.mjs'
+import {HOUSEHOLD_RULES,settleHousehold,takeSharedFood,planHouseholdGroceries} from './household.mjs'
+import {ensureDemography,activePopulationPolicy,recordDemographic,populationCensus,reviewPopulationPolicy} from './demography.mjs'
+import {ensureCreation,migrateCreationEffects,tickCreation,createWish,proposeBlueprint,startPrototype,useCreatedItem,listCreatedItem,buyCreatedItem,driveCreationSociety,MATERIALS} from './creation.mjs'
+import {ensureGameplayPlus,toggleStar,bumpTruman,triggerFestival,maybeGenerateDilemma,resolveDilemma,buildAnnualReport,checkJobPostings,tickGameplayPlus} from './gameplay_plus.mjs'
+import {runAutonomousBusiness} from './autonomous_biz.mjs'
+import {ensureFamilyLife,runFamilyFormation,FAMILY_MIXER_MINUTE} from './family_formation.mjs'
+const stapleFood=['便当','面包','蔬菜','鸡蛋','水果','果干','鲜鱼']
+const followThroughTools={生存绝境:['part_time','find_job'],饥饿求生分析:['part_time'],立足困境:['part_time','find_job','rent_home'],经营告急:['part_time']}
 const here=(p,id)=>p.inside===id||p.inside==null&&!p.path&&p.at===id&&outdoors.includes(id)
 const pick=a=>a[Math.floor(Math.random()*a.length)],rand=n=>Math.floor(Math.random()*n),chance=n=>Math.random()<n
 const clamp=x=>Math.max(0,Math.min(100,x))
@@ -220,10 +232,22 @@ export function go(p,id,t,why='前往',mode='auto'){
  if(wasInside){const [dx,dy]=doorPoint(a);p.x=dx;p.y=dy;p.leftDoor={id:a.id,t}}
  p.inside=null
  if(p.plan?.id!==id){delete p.plan;delete p.reason}
- const purposeful=/回家|上班|上学|紧急|医院|接.*放学/.test(String(why||''))
+  const purposeful=/回家|上班|上学|紧急|医院|接.*放学|联谊/.test(String(why||''))
  p.velocity=p.escortRole?Math.max(p.pace,14):p.plan?.run?19+rand(6):p.plan?.action==='在公园慢走'?4+rand(3):purposeful?Math.max(15,Math.round(p.pace*1.55)):Math.max(4,p.pace+rand(5)-2-(p.energy<30?2:0))
  const exit=wasInside&&!outdoors.includes(a.id)?doorPoint(a,56):null
  p.path=walkRoute(exit?{x:exit[0],y:exit[1],id:p.id,at:p.at}:p,b)
+ if(!p.path.length){
+  // 治本自愈：从独立机构（彩票中心/监狱/消防站等）或墙边脱困，先接入最近道路节点再正常寻路
+  const nr=nearestRoadInfo(p.x,p.y)
+  if(nr?.pt){
+   const snap={x:Math.round(nr.pt[0]),y:Math.round(nr.pt[1]),id:p.id,at:p.at}
+   const retry=walkRoute(snap,b)
+   if(retry.length){
+    if(wallAt(p.x,p.y)){p.x=snap.x;p.y=snap.y;p.path=retry}
+    else p.path=[[snap.x,snap.y],...retry]
+   }
+  }
+ }
  if(!p.path.length){p.path=null;p.action='道路不通';p.due=t+10;delete p.plan;return false}
  if(exit)p.path.unshift(exit)
  p.ridingBike=p.mobility==='bike'&&p.age>=10&&!p.duty&&mode==='auto'&&p.path.length>3
@@ -267,12 +291,33 @@ function transfer(from,to,a,n=1,price=items[a]){
 export function engine(w,save,ask=()=>{},live=false){
  populate(w)
  const P=w.people,S=w.shops
+ if(!w.economyVersion){
+  for(const [id,old,price] of [[3,18,ECONOMY.lunch],[45,16,ECONOMY.cafe],[46,22,ECONOMY.gym],[47,30,ECONOMY.hotel]])
+   if(S[id]?.price===old)S[id].price=price
+  w.economyVersion=1
+ }
   for(const p of P)appearance(p,P)
   // 旧档只迁移一次；新人物或换岗后由 rhythmJob 跟踪，避免夜班医生沿用白班睡眠钟。
   for(const p of P)if(!p.dead&&(p.rhythmVersion||0)<2){
    Object.assign(p,dailyRhythm(p.age,p.id,false,p.job));p.rhythmJob=p.job;p.rhythmVersion=2
   }
   for(const p of P)if(p.hygiene==null)p.hygiene=100
+  for(const p of P){
+   if(typeof p.bubble==='string')p.bubble=plainSpeechText(p.bubble)
+   if(typeof p.speechMarkup==='string')p.speechMarkup=sanitizeInlineText(p.speechMarkup)
+  }
+  // 新档错峰饮水：避免全城同一时刻从同一初始值跌到口渴线，集中冲向广场饮水点。
+  for(const p of P)if(p.hydration==null)p.hydration=55+(Math.abs(p.id)*17)%46
+  // 旧档一次性清理已堵在广场/公园饮水路上的人群和应急车辆锁死状态，下一分钟按分散饮水点重新规划。
+  if(!w.waterCrowdFixVersion){
+   for(const p of P)if(!p.dead&&String(p.action||'').startsWith('找饮水点')&&[7,11].includes(p.dest)&&!p.emergency){
+    p.path=null;p.wait=false;p.due=w.t;p.action='准备喝水';delete p.plan;delete p.trafficYieldUntil;delete p.detourUntil;delete p.travelMode
+   }
+   for(const v of [w.rescue,w.rescue2,w.car])if(v?.wait&&/等候|礼让|倒车|让出/.test(v.waitReason||'')){
+    v.wait=false;v.waitReason='';delete v.waitSince;delete v.yieldUntil;delete v.detourUntil;delete v.rerouteAfter;delete v.detourFailedUntil
+   }
+   w.waterCrowdFixVersion=1
+  }
   for(const p of P)if(p.needDecision?.status==='思考中'){
    p.needDecision.status='已中断';p.needDecision.done=w.t
   }
@@ -326,25 +371,39 @@ export function engine(w,save,ask=()=>{},live=false){
  function cityView(){
   return cityDashboard(w,observe,road.vehicles())
  }
- const road=traffic(w,log,die,go,observe),city=town(w,log,say,go,transfer,relation,road.advanceVehicle,observe)
+ const aiAuto=createAiAutonomy(w,{ask,log,relation,financeFx,go,B,homeCapacity})
+ ensureCityLifePlus(w)
+ const lifePlus=createCityLifePlus(w,{log,financeFx,aiAuto,B,pushBanner:(...a)=>pushBanner(...a)})
+ const road=traffic(w,log,die,go,observe),city=town(w,log,say,go,transfer,relation,road.advanceVehicle,observe,financeFx,aiAuto)
  ensureCityOS(w)
  const os=cityOS(w,log,B,feel,relation,(winner,tender)=>{
   if(city.build(winner,tender.kind,true,11,tender.industryKey,tender.zone,tender))return w.plots.at(-1)
   return null
- })
+ },financeFx,aiAuto)
  ensureTransit(w)
  initResidentVehicles(w)
- const transit=transitSystem(w,log,suspect=>{city.report('线上风险言论',suspect,suspect,9,0,true)},road.advanceVehicle)
+ ensureCreation(w)
+ ensureGameplayPlus(w)
+ migrateCreationEffects(w)
+ ensureDemography(w)
+ ensureFamilyLife(w)
+ for(const [key,spec] of Object.entries(MATERIALS)){if(items[key]==null)items[key]=spec.price}
+ const transit=transitSystem(w,log,suspect=>{city.report('线上风险言论',suspect,suspect,9,0,true)},road.advanceVehicle,financeFx)
  ensureWorldEngine(w)
- const we=worldEngine(w,log,{city})
+ const we=worldEngine(w,log,{city,financeFx})
  ensureVideos(w)
+ refreshPlatformTrends(w)
  const videos=videoSystem(w,log,{go,city,schedule,ask,observe})
  ensureLifeState(w)
- const life=lifeEvents(w,log,{go,die,call120:road.call120,dispatch120:road.dispatch120,observe})
+ const life=lifeEvents(w,log,{go,die,call120:road.call120,dispatch120:(p,q)=>{
+  const dispatched=road.dispatch120(p,q)
+  if(dispatched&&q){support(p,q,relation(p,q),w.t,'倒地时帮忙叫了救护车');q.helped=(q.helped||0)+1}
+  return dispatched
+ },observe,financeFx})
  // 初始化道德值与坏人倾向（确保 150 人里有天生偏执/贪婪的少数派，也有受挫黑化的可能）
- w.wanted??=[];w.coldCases??=[];w.listings??=[];w.insurancePool??=800
+ w.wanted??=[];w.coldCases??=[];w.listings??=[];w.insurancePool??=ECONOMY.insurance
  if(!P.some(x=>x.moral!=null)){
-  const badCands=P.filter(x=>!x.dead&&x.age>=20&&!x.instId).sort((a,b)=>(a.cash||0)-(b.cash||0)).slice(0,6)
+  const badCands=P.filter(x=>!x.dead&&x.age>=20&&!x.instId&&!/老板|教师|医生|法官|警察|民警|市长/.test(x.job||'')).sort((a,b)=>(a.cash||0)-(b.cash||0)).slice(0,2)
   for(const x of P){
    x.moral=badCands.includes(x)?(18+rand(20)):(68+rand(30))
    if(badCands.includes(x)){x.trait=pick(['贪心','急躁']);x.badSeed=true}
@@ -372,49 +431,84 @@ export function engine(w,save,ask=()=>{},live=false){
    appearance(np,P);educate(np);ensureEmotions(np);P.push(np);reflect(np,P,w.t,log)
   }
  }
- const pushBanner=(theme,title,detail)=>{
+ const pushBanner=(theme,title,detail,action=null)=>{
   w.banners??=[]
   w.bannerSeq=(w.bannerSeq||0)+1
-  w.banners.push({id:w.bannerSeq,theme,title,detail,t:w.t})
+  w.banners.push({id:w.bannerSeq,theme,title,detail,t:w.t,action})
   if(w.banners.length>12)w.banners.shift()
  }
+ // 每笔已结算的资金流只记一条，两端共享同一金额和用途。
+ function financeFx(from,to,amount,label,sale=false){
+  if(!Number.isFinite(amount)||amount<=0||from==null||to==null)return
+  const account=x=>Number.isInteger(x)?{name:x===53?'城市金库':B[x]?.name,placeId:x}:typeof x==='string'?{name:x}:{name:x.name,placeId:x.placeId??x.inside??x.home??x.at}
+  const debit=account(from),credit=account(to)
+  if(sale&&Number.isInteger(to))noteSale(w,to,amount)
+  if(!debit.name||!credit.name||(!Number.isInteger(debit.placeId)&&!Number.isInteger(credit.placeId)))return
+  w.financeFx??=[]
+  w.financeFxSeq=(w.financeFxSeq||0)+1
+  w.financeFx.push({id:w.financeFxSeq,from:debit,to:credit,amount,label,t:w.t})
+  // 个人与商户所得税可能在同一分钟结算，保留整批收支供地点面板回看。
+  if(w.financeFx.length>380)w.financeFx.splice(0,w.financeFx.length-380)
+ }
+ const residentAccount=(p,placeId=p.inside??p.home??p.at)=>({name:p.name,placeId})
  const sentenceToPrison=(offender,crime,hours,fine=0)=>{
+  const forfeiture=/重案|抢劫|诈骗|受贿|重大/.test(crime)
+  const assessedFine=fine>0?(forfeiture?ECONOMY.seriousFine:ECONOMY.ordinaryFine):0
+  const paidFine=Math.min(offender.cash||0,assessedFine)
+  if(paidFine>0){
+   offender.cash-=paidFine;S[53].cash+=paidFine
+   financeFx(offender,53,paidFine,'法院罚金')
+  }
   const prisonInst=(w.institutions||[]).find(x=>x.kind==='prison')
   const courtInst=(w.institutions||[]).find(x=>x.kind==='court')
   const judge=courtInst?.staffIds?.length?P[courtInst.staffIds[0]]:null
   // 1) 入狱没收名下全部超额现金（仅留 ¥100 生活费），全部充公入国库！
   let confiscatedCash=0
-  if((offender.cash||0)>100){
-   confiscatedCash=Math.round(offender.cash-100)
-   offender.cash=100
+  if(forfeiture&&(offender.cash||0)>ECONOMY.livingReserve){
+   confiscatedCash=offender.cash-ECONOMY.livingReserve
+   offender.cash=ECONOMY.livingReserve
    if(S[53])S[53].cash+=confiscatedCash
+   financeFx(offender,53,confiscatedCash,'依法没收现金')
   }
   // 2) 名下所有房产由拾光法院依法拍卖，所得款项全部充公！
-  const ownedHouses=Object.entries(w.owners||{}).filter(([,oid])=>oid===offender.id).map(([hid])=>Number(hid))
+  const ownedHouses=Object.entries(forfeiture?w.owners||{}:{}).filter(([,oid])=>oid===offender.id).map(([hid])=>Number(hid))
   let auctionHouseIncome=0,soldHouseNames=[]
   for(const hid of ownedHouses){
    const hName=B[hid]?.name||`房产#${hid}`
-   const buyer=P.find(x=>x.id!==offender.id&&!x.dead&&!x.prison&&x.age>=20&&(x.cash||0)>=220)
+   // 后来新建的房子：户主入狱后直接收回拆除，恢复成普通空地皮
+   if(hid>=baseCount){
+    const plot=(w.plots||[])[hid-baseCount]
+    if(plot){
+     plot.open=false;plot.closed=true;plot.reclaimed=true;plot.progress=0;plot.state='已回收空地';plot.owner=null
+     delete plot.contractReserve;delete plot.openAt
+    }
+    delete w.owners[hid]
+    for(const r of P){
+     if(r.home===hid)r.home=null
+     if(r.inside===hid){r.inside=null;r.at=11;r.path=null;r.x=B[11].x;r.y=B[11].y}
+    }
+    soldHouseNames.push(`${hName}(已收回拆除还原为空地)`)
+    continue
+   }
+   const buyer=P.find(x=>x.id!==offender.id&&!x.dead&&!x.prison&&x.age>=20&&(x.cash||0)>=90000)
    if(buyer){
-    const bid=200+rand(60)
+    const bid=Math.min(buyer.cash,60000+rand(30000))
     buyer.cash-=bid
     if(S[53])S[53].cash+=bid
+    financeFx(buyer,53,bid,'法拍住宅款')
     w.owners[hid]=buyer.id
     auctionHouseIncome+=bid
     soldHouseNames.push(`${hName}(被${buyer.name}拍得¥${bid})`)
    }else{
-    const baseVal=160
-    if(S[53])S[53].cash+=baseVal
     delete w.owners[hid]
-    auctionHouseIncome+=baseVal
-    soldHouseNames.push(`${hName}(法院收储拍卖¥${baseVal})`)
+    soldHouseNames.push(`${hName}(法院收储待拍)`)
    }
    if(offender.home===hid)offender.home=null
   }
   // 3) 名下所有新建商铺查封法拍，店铺资金充公；若为核心民生店（超市/餐厅/农场/工坊等）老板则强制移交新任负责人，避免全城断货！
   let closedShops=0,shopCashConf=0
   for(const l of w.plots||[]){
-   if(l&&l.owner===offender.id&&l.open&&!l.closed&&l.kind>=3){
+   if(forfeiture&&l&&l.owner===offender.id&&l.open&&!l.closed&&l.kind>=3){
     l.closed=true;l.owner=null;closedShops++
     if(S[l.id]&&S[l.id].cash>0){
      const sc=Math.round(S[l.id].cash)
@@ -434,7 +528,7 @@ export function engine(w,save,ask=()=>{},live=false){
   const totalPublic=confiscatedCash+auctionHouseIncome+shopCashConf
   // 4) 深刻写入个人永久记忆与 confiscation 档案，供在狱中与出狱后 AI 深度懊悔反思！
   if(totalPublic>0||ownedHouses.length>0||closedShops>0){
-   const detailTxt=`因「${crime}」入狱，名下财产被法院依法没收充公（充公现金 ¥${confiscatedCash+shopCashConf}、拍卖房产 ${ownedHouses.length} 套、查封商铺 ${closedShops} 家，合计充公 ¥${totalPublic}），仅留 ¥100！为了这点事丢光了一切！`
+   const detailTxt=`因「${crime}」入狱，名下财产被法院依法没收充公（充公现金 ¥${confiscatedCash+shopCashConf}、拍卖房产 ${ownedHouses.length} 套、查封商铺 ${closedShops} 家，合计充公 ¥${totalPublic}），仅留生活预留款。为了这点事丢光了一切！`
    offender.confiscation={cash:confiscatedCash+shopCashConf,houses:ownedHouses.length,shops:closedShops,total:totalPublic,crime,t:w.t,text:detailTxt}
    offender.memory??=[]
    offender.memory.push({t:w.t,kind:'财产没收',msg:detailTxt})
@@ -445,24 +539,58 @@ export function engine(w,save,ask=()=>{},live=false){
   const extraDoubleMin=wasEscaped?Math.max(240,(offender.prison.remainWhenEscaped||360)*2):0
   const totalMin=wasEscaped?extraDoubleMin:hours*60
   const totalHours=Math.round(totalMin/60)
-  offender.prison={since:w.t,until:w.t+totalMin,crime:wasEscaped?`${crime}（越狱抓回刑期翻倍）`:crime,reform:0}
+  const replay=offender.lastCrimeReplay||{
+   kind:/抢劫/.test(crime)?'抢劫':/入室|闯入/.test(crime)?'闯入':/失窃|偷/.test(crime)?'失窃':/伤人|殴/.test(crime)?'伤人':/越狱/.test(crime)?'越狱':crime,
+   site:offender.at??11,siteName:B[offender.at??11]?.name||'街道',t:w.t,
+   suspectId:offender.id,suspectName:offender.name,victimName:'当事人',witnessName:null,amount:assessedFine||0,seen:true
+  }
+  offender.prison={since:w.t,until:w.t+totalMin,crime:wasEscaped?`${crime}（越狱抓回刑期翻倍）`:crime,reform:0,replay}
   offender.path=null;offender.inside=null;delete offender.duty;delete offender.hold;delete offender.stay
   if(prisonInst){offender.x=prisonInst.x;offender.y=prisonInst.y+12}
   offender.action=`🔒 在拾光监狱服刑（${offender.prison.crime}）`
   for(const wt of w.wanted||[])if(wt.id===offender.id&&wt.active)wt.active=false
   const assetMsg=totalPublic>0||ownedHouses.length||closedShops
-   ?` · 没收充公 ¥${totalPublic}（留 ¥100）${ownedHouses.length?` · 法拍房产 ${ownedHouses.length} 套`:''}${closedShops?` · 查封商铺 ${closedShops} 家`:''}`
+   ?` · 没收充公 ¥${totalPublic}（保留生活费）${ownedHouses.length?` · 法拍房产 ${ownedHouses.length} 套`:''}${closedShops?` · 查封商铺 ${closedShops} 家`:''}`
    :' · 名下无大额财产（保留现有余额）'
   log('法治',`⚖ 拾光人民法院${judge?'法官 '+judge.name+' ':''}公开宣判：${offender.name} 犯「${offender.prison.crime}」，判处拾光监狱服刑 ${totalHours} 小时${wasEscaped?'（越狱逃跑刑期翻倍！）':''}${assetMsg}！${soldHouseNames.length?' 拍卖明细：'+soldHouseNames.join('、'):''}`,offender,judge,53)
   pushBanner('law',`⚖ 法院宣判与财产充公 · ${offender.name} 入狱服刑 ${totalHours}h`,`罪名「${offender.prison.crime}」${assetMsg}`)
+  aiAuto?.seedRumor({kind:'法治',msg:`${offender.name} 因「${offender.prison.crime}」被判入狱 ${totalHours} 小时${assetMsg?'，'+assetMsg.trim():''}`,place:53,seedIds:[offender.id,judge?.id].filter(x=>x!=null),moodDelta:-2,aiReact:true})
+  aiAuto?.triggerReflection(offender,`我因「${offender.prison.crime}」被判入狱 ${totalHours} 小时`,'入狱反省')
  }
- const soc=societySystem(w,log,{go,relation,sendToPrison:sentenceToPrison,pushBanner,ask})
+ const soc=societySystem(w,log,{go,relation,sendToPrison:sentenceToPrison,pushBanner,ask,financeFx,aiAuto})
  for(const p of P)if(p.remoteCity)delete p.remoteCity
  // 启动自愈：修复旧档遗留的在押犯人跑出狱/超额现金未充公、未成年童工、核心民生店老板坐牢断货、过期促销标签及赞>播数据
  {
   const prisonInst=(w.institutions||[]).find(x=>x.kind==='prison')
+  for(const ins of w.institutions||[]){
+   (ins.staffIds||[]).forEach((sid,idx)=>{
+    const sp=P[sid]
+    if(sp&&!sp.dead){
+     sp.instId=ins.id;sp.site=null
+     if(/法官|民警|狱警|消防员|急救医生|官兵/.test(ins.role||''))sp.job=ins.role
+     if(/工作中/.test(sp.action||''))sp.action=`工作中 · ${sp.job}`
+     if(sp.inside===9||sp.inside===53||sp.inside===1){
+      sp.inside=null;sp.path=null
+      const ang=(idx*1.6)%6.283
+      sp.x=Math.round((ins.x||0)+Math.cos(ang)*22)
+      sp.y=Math.round((ins.y||0)+Math.sin(ang)*16)
+     }
+    }
+   })
+  }
   for(const p of P){
    if(p.dead)continue
+   if(p.inside==null&&!(p.prison?.until>w.t)&&(wallAt(p.x,p.y)||/道路不通|绕不开/.test(p.action||''))){
+    const nr=nearestRoadInfo(p.x,p.y)
+    if(nr?.pt){
+     // 移至道路右侧人行道而非车道中心，并清掉失效状态让下一拍立刻重新规划出发
+     const ny=nr.yaw||0
+     p.x=Math.round(nr.pt[0]-Math.sin(ny)*24)
+     p.y=Math.round(nr.pt[1]+Math.cos(ny)*24)
+    }
+    p.path=null;p.hold=0;delete p.plan;delete p.journey;delete p.lotteryTrip
+    p.due=w.t;p.action='准备出发'
+   }
    if(p.age<14&&p.job&&!['婴儿','幼儿','学生'].includes(p.job)){
     p.job=p.age<6?'幼儿':'学生';p.site=p.age<6?(p.home??7):1
    }
@@ -501,12 +629,12 @@ export function engine(w,save,ask=()=>{},live=false){
    save(e)
    for(let x of new Set([p,q,...more]))if(x){
    remember(x,e)
-   x.memory.push({t:w.t,msg,kind});if(x.memory.length>40)x.memory.shift()
+   x.memory.push({t:w.t,msg,kind,peer:x===p?q?.id:p?.id});if(x.memory.length>40)x.memory.shift()
    if(['家庭','异常','神谕','生死'].includes(kind))x.key=msg
   }
  }
  let dialogues=[]
- for(let p of P){delete p.chatWith;delete p.chat;delete p.reply;delete p.until}
+ for(let p of P){delete p.chatGroup;delete p.chatWith;delete p.chat;delete p.reply;delete p.until}
  const near=(p,q)=>canTalk(p,q,w)
  function think(p,text,source='生活感受'){
   if(typeof text!=='string'||!text.trim()||p.dead)return
@@ -529,7 +657,8 @@ export function engine(w,save,ask=()=>{},live=false){
   if(p.resting&&(night||p.path)){delete p.resting;p.action=night?'准备睡觉':'歇好了';p.due=w.t}
   if(night)return false
   if(p.path)return false
-  if(p.energy>=55){
+  const recoverGoal=p.inside==null?45:55
+  if(p.energy>=recoverGoal){
    if(p.resting){delete p.resting;p.action='歇好了';p.due=w.t}
    return false
   }
@@ -635,11 +764,39 @@ export function engine(w,save,ask=()=>{},live=false){
   log('梦境',p.name+' 梦见了'+p.dreamRecall,p)
   react(p,'托梦',p.dreamRecall)
  }
+ function dreamMemory(p){
+  const after=Math.max(w.t-7*1440,p.lastDreamMemoryAt??-Infinity)
+  const significant=(p.memories||[]).findLast(e=>e.t>after&&['家庭','生死','急救','异常','神谕','互助'].includes(e.kind))
+  return significant||p.memory.findLast(e=>e.t>after&&['日常','生产','交易','约定','求助','健康'].includes(e.kind)&&
+   !/补充了饮水|起床|准备睡觉/.test(e.msg))
+ }
+ function recordDream(p,text){
+  if(p.dead||!sleeping(p))return false
+  const e=dreamMemory(p)
+  if(typeof text==='string'&&text.trim()){
+   if(e)p.lastDreamMemoryAt=e.t
+   log('梦境',p.name+' 梦见：'+text.trim().slice(0,120),p)
+   return true
+  }
+  if(!e)return false
+  p.lastDreamMemoryAt=e.t
+  // 日记记录梦里回想起的片段，素材来自亲历；没有新素材的夜晚不补一段套话。
+  log('梦境',p.name+' 梦里想起：「'+e.msg.slice(0,72)+'」',p)
+  return true
+ }
+ function sleepDream(p){
+  const e=dreamMemory(p)
+  const significant=e&&['家庭','生死','急救','异常','神谕','互助'].includes(e.kind)&&w.t-e.t<2*1440
+  if(significant&&w.t-(p.lastAiDreamDay??-Infinity)>=3*1440&&ask(p,'根据经历做一个短梦，梦境不代表事实')===true){
+   p.lastAiDreamDay=w.t;return
+  }
+  recordDream(p)
+ }
  function wakeDream(p){
   const str=p.dreamRecall;delete p.dreamRecall
   react(p,'梦醒',str)
  }
- function heard(p,q){
+ function heard(p,q,group=false){
   for(let [x,y] of [[p,q],[q,p]]){
    let r=relation(x,y)
    r.talks++;r.contact=r.lastChat=w.t;r.like=Math.min(100,r.like+rand(6));r.trust++
@@ -657,6 +814,7 @@ export function engine(w,save,ask=()=>{},live=false){
    q.memory.push({t:w.t,msg:'听 '+p.name+' 说：'+gossip.msg,kind:'日常',source:'传闻',confidence:32})
    if(q.memory.length>40)q.memory.shift()
   }
+  if(group)return
   const r=p.rel[q.id],s=q.rel[p.id]
   if(p.partner==null&&q.partner==null&&r.like>20&&s.like>20&&eligible(p,q,P)&&chance(.3)){
    r.love+=15;s.love+=15
@@ -674,13 +832,16 @@ export function engine(w,save,ask=()=>{},live=false){
    if(r.love===4)log('家庭',p.name+' 和 '+q.name+' 互有好感，约好放学后一起散步。',p,q)
   }
  }
- function say(p,msg,q,kind='对话',tone){
-  if(!near(p,q)||!msg?.trim())return false
+ function say(p,msg,q,kind='对话',tone,others=[]){
+  const clean=plainSpeechText(msg)
+  if(!near(p,q)||!clean)return false
   q.until=0
-  p.bubble=msg.trim().slice(0,60);delete p.speechMarkup;p.listener=q.id;p.voice=kind;p.until=w.t+Math.max(18,Math.ceil(p.bubble.length/2.2))*Math.max(1,w.speed)
+  for(const listener of others)listener.until=0
+  p.bubble=clean.slice(0,60);delete p.speechMarkup;p.listener=q.id;p.voice=kind;p.until=w.t+Math.max(18,Math.ceil(p.bubble.length/2.2))*Math.max(1,w.speed)
   p.speechId=randomUUID();p.speechAt=Date.now();p.speechTone=speechTone(p,p.bubble,tone)
   delete p.speechBeat
-  log(kind,p.name+' 对 '+q.name+'说：“'+p.bubble+'”',p,q)
+  const listeners=[q,...others].map(x=>x.name).join('、')
+  log(kind,p.name+' 对 '+listeners+'说：“'+p.bubble+'”',p,q,p.inside??p.at,others)
   return true
  }
  function stopOne(d){
@@ -689,7 +850,7 @@ export function engine(w,save,ask=()=>{},live=false){
   for(let id of d.ids){
    let p=P[id]
    if(!p)continue
-   delete p.chatWith;delete p.chat
+   delete p.chatGroup;delete p.chatWith;delete p.chat
    p.nextTalk=w.t+18+rand(35)
   }
   dialogues.splice(idx,1)
@@ -700,97 +861,185 @@ export function engine(w,save,ask=()=>{},live=false){
   for(const d of dialogues.slice())stopOne(d)
  }
  function valid(d){
-  if(!d||!dialogues.includes(d)||d.deadline<w.t||w.speed>20)return false
-  let [p,q]=d.ids.map(i=>P[i])
-  return near(p,q)&&!p.resting&&!q.resting&&p.chatWith===q.id&&q.chatWith===p.id&&p.inside===d.place
+  if(!d||!dialogues.includes(d)||d.deadline<w.t||w.speed>5)return false
+  const members=d.ids.map(id=>P[id])
+  return members.every((p,i)=>p?.chatGroup===d.ids[0]&&p.chat>w.t-1&&p.inside===d.place&&!p.resting&&
+   custodyScene(p,w.t)===d.custody&&(d.place!==47||p.hotelRoom===d.room)&&
+   members.slice(i+1).every(q=>near(p,q)))
+ }
+ function focusConversation(d){
+  const speaker=P[d.speaker]
+  const target=P[d.previousSpeaker??d.ids.find(id=>id!==d.speaker)]
+  for(const id of d.ids){
+   P[id].chatWith=id===speaker.id?target.id:speaker.id
+   P[id].chat=d.deadline
+  }
+  return target
  }
  function voice(p,obj,d){
   if(!valid(d)||d.speaker!==p.id)return false
-  let q=P[p.chatWith],rawLine=typeof obj.speech==='string'?obj.speech.trim().slice(0,120):''
-  let line=sanitizeInlineText(rawLine).replace(/\[[^\]]+\]/g,'').trim().slice(0,60)
-  let repeat=p.memory.slice(-12).some(e=>e.kind==='AI对话'&&e.msg.endsWith('“'+line+'”'))
-  if(!line||repeat||/^(你好啊?|您好|嗨|哈喽|早安|早上好|最近过得怎么样|早饭吃了没)[，。！？!?.~～]*$/.test(line)){
-   // 模型偶发空句或只回寒暄时保留对话组，给同一说话人一次补全机会。
+  // 若 AI 一次性返回了整段多轮对话剧本（script 数组），立即缓存后续台词并按节拍逐句演出，仅消耗 1 次 API 请求！
+  if(!d.scriptLoaded&&Array.isArray(obj.script)&&obj.script.length){
+   const clean=obj.script
+    .filter(s=>s&&Number.isInteger(Number(s.speakerId))&&d.ids.includes(Number(s.speakerId))&&typeof s.speech==='string'&&s.speech.trim())
+    .map(s=>({speakerId:Number(s.speakerId),speech:s.speech.trim(),speechTone:s.speechTone||s.emotion,speechBeat:s.speechBeat,thought:s.thought,voiceStyle:s.voiceStyle,voicePace:s.voicePace,voiceCadence:s.voiceCadence}))
+   if(clean.length>=2){
+    d.scriptLoaded=true
+    d.limit=Math.max(d.limit,clean.length)
+    d.script=clean.slice(1)
+    const first=clean[0]
+    d.speaker=first.speakerId
+    p=P[first.speakerId]||p
+    obj={...obj,speech:first.speech,speechTone:first.speechTone||obj.speechTone,speechBeat:first.speechBeat||obj.speechBeat,thought:first.thought||obj.thought,nextSpeaker:clean[1].speakerId,finish:false}
+   }
+  }
+  const group=d.ids.length>2,q=P[p.chatWith]
+  const others=group?d.ids.filter(id=>id!==p.id&&id!==q.id).map(id=>P[id]):[]
+  const rawLine=typeof obj.speech==='string'?obj.speech.trim().slice(0,120):''
+  const line=plainSpeechText(rawLine).slice(0,60)
+  const repeat=p.memory.slice(-12).some(e=>e.kind==='AI对话'&&e.msg.endsWith('“'+line+'”'))
+  const impossible=d.custody&&/(?:^|[，。！？、])(?:我|我们|咱们)?(?:刚才|刚刚|刚|正在|现在)(?:还|又)?(?:刷(?:到|了|完|着)?(?:会儿|半天)?(?:抖音|短视频|手机)|在(?:酒吧|网吧|咖啡馆|超市|外面逛)|逛(?:商场|超市)|出狱了)/.test(line)
+  if(!line||repeat||impossible||/^(你好啊?|您好|嗨|哈喽|早安|早上好|最近过得怎么样|早饭吃了没)[，。！？!?.~～]*$/.test(line)){
    d.misses=(d.misses||0)+1
    if(d.misses<=2){d.waiting=false;d.next=w.t+1;return true}
    stopOne(d);return false
   }
   d.misses=0
-  if(!say(p,line,q,'AI对话',obj.speechTone))return false
+  if(!say(p,line,q,'AI对话',obj.speechTone,others))return false
   p.speechMarkup=sanitizeInlineText(rawLine)
   if(isInlineSoundTag(obj.speechBeat)||['轻笑','叹气','轻咳'].includes(obj.speechBeat))p.speechBeat=obj.speechBeat
   if(!p.volcSpeaker)assignAIVoice(p,obj.voiceStyle,obj.voicePace,obj.voiceCadence)
-  if(!d.turn){
-   heard(p,q)
+  if(group){
+   if(!d.spoken.includes(p.id))for(const id of d.ids){
+    if(id!==p.id&&!d.spoken.includes(id))heard(p,P[id],true)
+   }
+  }else if(!d.turn){
+   heard(p,q,!!d.custody)
    p.nextTalk=q.nextTalk=w.t+32
   }
-  if(d.offer){
-   if(obj.accept===true)schedule.accept(p,q,d.offer,line)
-   delete d.offer
-  }else if(!d.reason&&d.turn<d.limit-1&&obj.finish!==true){
-   const offer=schedule.proposal(p,q,obj.invite)
-   if(offer)d.offer={...offer,line}
+  if(!group&&!d.custody){
+   if(d.offer){
+    if(obj.accept===true)schedule.accept(p,q,d.offer,line)
+    delete d.offer
+   }else if(!d.reason&&d.turn<d.limit-1&&obj.finish!==true){
+    const offer=schedule.proposal(p,q,obj.invite)
+    if(offer)d.offer={...offer,line}
+   }
   }
-  d.turn++;d.speaker=q.id;d.last=line
+  d.turn++
+  if(!d.spoken.includes(p.id))d.spoken.push(p.id)
+  d.previousSpeaker=p.id;d.last=line
+  if(group||d.custody){
+   d.lines.push({id:p.id,line})
+   if(d.lines.length>3)d.lines.shift()
+  }
+  const next=d.ids.filter(id=>id!==p.id)
+  const unheard=next.filter(id=>!d.spoken.includes(id))
+  const candidates=unheard.length?unheard:next
+  d.speaker=candidates.includes(obj.nextSpeaker)?obj.nextSpeaker:candidates[0]
   d.deadline=w.t+65*Math.max(1,w.speed)
-  p.chat=q.chat=d.deadline
+  for(const id of d.ids)P[id].chat=d.deadline
   const farewell=/先不说了|回头再说|你忙你的|先走了|先这样|改天再聊|不打扰了|聊完了/.test(line)
-  // 首句不能用 finish 提前掐断，至少让对方有一次完整回应。
-  d.done=d.turn>=d.limit||d.turn>=2&&(obj.finish===true||farewell)
-  if(d.done){
-   p.nextTalk=q.nextTalk=w.t+38
-   relation(p,q).lastChat=relation(q,p).lastChat=w.t
-  }
-  // 短话结束后尽快接话，保留字幕有效期供移动镜头时合成。
+  const hasMoreScript=Array.isArray(d.script)&&d.script.length>0
+  d.done=!hasMoreScript&&(d.turn>=d.limit||d.spoken.length===d.ids.length&&(obj.finish===true||farewell))
+  if(d.done)for(const a of d.ids)for(const b of d.ids)if(a!==b)relation(P[a],P[b]).lastChat=w.t
   d.next=d.done?p.until:Math.min(p.until,w.t+(Math.ceil(line.length/3.8)+2)*Math.max(1,w.speed));d.waiting=false
   return true
  }
  function turn(d){
-  let p=P[d.speaker],q=P[p.chatWith]
-  let task=d.turn?'回应对方刚才说的具体内容。':d.reason?'你不认识对方，直接说明来意：'+d.reason:'根据眼前情况、你正在做的事或亲身经历，找一个具体话题。'
-  task+=d.turn===d.limit-1?'这是最后一句，自然收尾。':'如果聊完了可以结束。'
+  // 优先消费单次 AI 请求缓存好的多轮剧本，零额外 API 请求与等待延迟，逐句自然播放！
+  if(Array.isArray(d.script)&&d.script.length>0){
+   const item=d.script.shift()
+   const sp=P[item.speakerId]
+   if(sp&&!sp.dead&&valid(d)){
+    d.speaker=sp.id
+    const nextItem=d.script[0]
+    const last=d.script.length===0
+    const ok=voice(sp,{...item,nextSpeaker:nextItem?.speakerId,finish:last},d)
+    if(ok)return true
+   }
+   d.script=[]
+  }
+  const p=P[d.speaker],q=focusConversation(d)
+  const group=d.ids.length>2
+  let task=''
+  if(!d.turn&&!d.scriptLoaded){
+   const cast=d.ids.map(id=>{
+    const x=P[id];if(!x)return ''
+    const rel=id===p.id?'发起者':`与发起者关系(好感${p.rel[id]?.like||0}/信任${p.rel[id]?.trust||0}${p.rel[id]?.note?'·'+p.rel[id].note:''})`
+    const mem=(x.memory||[]).slice(-3).map(e=>e.msg).join('；')||'无'
+    return `[id:${x.id}] ${x.name}(${x.age}岁·${x.sex}·${x.job}·${x.trait}·¥${Math.round(x.cash||0)}·心情${x.mood}·${rel}；近况:${mem})`
+   }).filter(Boolean).join('\n')
+   const cause=d.reason?`话题起因：${d.reason}`:(d.opening?`开场线索：${d.opening.slice(0,110)}`:'根据现场和各自近期经历自然开口')
+   task=`【一次性生成整段自然对话剧本】\n在场人员：\n${cast}\n${cause}\n请一次性返回完整 JSON：在 script 数组中编排 ${group?'4~6':'3~5'} 句自然连贯、有来有回、带真实人情味和自然收尾的多轮对话（切勿写「你好啊/最近怎么样」等客套水词）：\nscript:[{speakerId:人员id数字, speech:"口语台词", speechTone:"情绪", thought:"简短内心想法"}]\n并同时把第1句填入 speech 字段以兼容旧格式。`
+  }else{
+   task=d.turn?(group?'接住刚才有意义的一句，给出你自己的回应。':'回应对方刚才说的具体内容。'):
+    d.reason?'从这个话题开口：'+d.reason:'根据眼前情况或亲身经历，找一个具体话题。'
+   if(d.misses)task+=' 重新从当前现场接话，已发生的事和以后想做的事要说清楚。'
+   if(!d.turn&&d.opening)task+=' 开场可用亲历或所知线索：'+d.opening.slice(0,110)
+   task+=d.turn===d.limit-1?'这是最后一句，自然收尾。':'如果聊完了可以结束。'
+  }
   if(d.offer)task+='对方提出了邀约。愿意才明确答应并填写 accept:true，不方便就婉拒。'
   if(!p.voiceProfile&&!p.volcSpeaker)task+=`首次给出 speech 时，按自己${p.sex}、${p.age}岁、性格${p.trait}及生活经历确定长期声音设定。填写 voiceStyle（明亮、柔和、沉稳之一）、voicePace（慢、适中、快之一）、voiceCadence（平稳、轻快、舒缓之一）。当前这句的情绪单独用 speechTone。`
   d.waiting=true
-  let result=ask(p,task,q.id,d)
+  const result=ask(p,task,q.id,d)
   if(result!==true)d.waiting=false
   return result
  }
- function converse(p,q,reason){
-  const maxConc=Math.max(1,Math.min(10,Number(w.aiDialogueConcurrency??w.aiConcurrency??2)||2))
-  if(dialogues.length>=maxConc||!near(p,q)||p.resting||q.resting||Math.min(p.energy,q.energy)<=26||w.speed>20)return
-  if(dialogues.some(x=>x.ids.includes(p.id)||x.ids.includes(q.id)))return
-  let d={reason,ids:[p.id,q.id],place:p.inside,speaker:p.id,turn:0,limit:2+rand(3),deadline:w.t+65*Math.max(1,w.speed)}
-  if(ask.reserve&&!ask.reserve(d))return
+ function converse(p,q,reason,opening,others=[]){
+  const members=[p,q,...others],custody=custodyScene(p,w.t)
+  if(dialogues.length>=dialogueGroupLimit(w.aiDialogueConcurrency??w.aiConcurrency)||w.speed>5||
+   members.some((x,i)=>x.chatGroup!=null||x.resting||x.energy<=26||custodyScene(x,w.t)!==custody||
+   (p.inside===47&&p.hotelRoom!==x.hotelRoom)||members.slice(i+1).some(y=>!near(x,y))))return false
+  const ids=members.map(x=>x.id)
+  const d={reason,opening,ids,place:p.inside,room:p.hotelRoom,custody,speaker:p.id,turn:0,spoken:[],lines:[],
+   limit:ids.length===2?2+rand(3):2*ids.length,deadline:w.t+65*Math.max(1,w.speed)}
+  if(ask.reserve&&!ask.reserve(d))return false
   dialogues.push(d)
-  for(let [x,y] of [[p,q],[q,p]]){x.chatWith=y.id;x.chat=d.deadline}
-  if(turn(d)!==true){
-   stopOne(d)
+  for(const member of members)member.chatGroup=ids[0]
+  if(turn(d)===true)return true
+  stopOne(d)
+  return false
+ }
+ const conversationActivities=['晨跑','在公园慢走','在森林观鸟','读书做笔记','做力量训练','在广场下棋','在广场跳舞']
+ function conversationTopic(p,q){
+  const shared=p.memories?.findLast(e=>e.peer===q.id&&w.t-e.t<7*1440)
+  if(shared)return shared.msg
+  const seen=p.observations?.find(e=>e.confidence>=50&&w.t-e.t<360&&!q.observations?.some(x=>x.event===e.event))
+  if(seen)return seen.source+'：'+seen.msg
+  if(!p.path&&!q.path&&p.action===q.action&&conversationActivities.includes(p.action))return p.action
+ }
+ function startGroup(p,q,topic,free){
+  const members=[p,q]
+  for(const x of free){
+   if(members.length===4)break
+   if(x.chatGroup!=null||members.includes(x)||(p.inside===47&&x.hotelRoom!==p.hotelRoom)||members.some(y=>!near(x,y)||distant(x,y,w.t)))continue
+   const sameActivity=conversationActivities.includes(p.action)&&members.every(y=>!y.path&&y.action===p.action)&&!x.path&&x.action===p.action
+   if(sameActivity||members.some(y=>friends(x,y,w.t)))members.push(x)
   }
+  return converse(p,q,'',topic,members.slice(2))
  }
  function talkStep(){
+  let closed=false
   for(const d of dialogues.slice()){
-   if(!valid(d)){stopOne(d);continue}
+   if(!valid(d)){stopOne(d);closed=true;continue}
    if(d.waiting||w.t<d.next)continue
-   if(d.done||turn(d)===false)stopOne(d)
+   if(d.done||turn(d)===false){stopOne(d);closed=true}
   }
-  // 主动补满真 DeepSeek AI 并发对话池：街头路人偶遇也可停步寒暄，室内同店也可畅聊，大幅提升鲜活感！
-  const maxConc=Math.max(1,Math.min(10,Number(w.aiDialogueConcurrency??w.aiConcurrency??2)||2))
-  if(live&&!w._aiPaused&&w.speed<=20&&dialogues.length<maxConc){
-   const mDayTalk=w.t%1440
-   const lateNight=mDayTalk>=1380||mDayTalk<330
-   const free=P.filter(x=>!x.dead&&x.age>=12&&!(x.prison?.until>w.t)&&!x.ill&&!x.forced&&!x.duty&&!x.emergency&&!x.mourning&&!x.journey&&!x.wait&&x.chatWith==null&&!(x.hold>w.t)&&!(x.nextTalk>w.t)&&!['睡觉','午睡'].includes(x.action)&&(!lateNight||x.inside===42||x.inside===47))
-   for(let i=free.length-1;i>0;i--){const j=rand(i+1);[free[i],free[j]]=[free[j],free[i]]}
-   let started=0
-   for(const a of free){
-    if(dialogues.length>=maxConc||started>=2)break
-    if(a.chatWith!=null)continue
-    const b=free.find(x=>x!==a&&x.chatWith==null&&near(a,x)&&!(a.rel?.[x.id]?.lastChat>w.t-60))
-    if(!b)continue
-    const hotV=chance(0.18)?w.videos?.find(v=>v.isHot)?.title:null
-    const reason=hotV?`顺口聊一句全城热议的《${hotV.slice(0,16)}》`:''
-    converse(a,b,reason)
-    started++
+  const maxConc=dialogueGroupLimit(w.aiDialogueConcurrency??w.aiConcurrency)
+  if(!live||w._aiPaused||w.speed>5||dialogues.length>=maxConc||!closed&&w.t%6!==0)return
+  const lateNight=w.t%1440>=1380||w.t%1440<330
+  const free=P.filter(x=>!x.dead&&x.age>=12&&!(x.prison?.until>w.t)&&!x.ill&&!x.forced&&!x.duty&&!x.emergency&&!x.mourning&&
+   !x.journey&&!x.wait&&!x.resting&&x.energy>26&&x.chatGroup==null&&!(x.hold>w.t)&&!(x.nextTalk>w.t)&&
+   !sleeping(x)&&(!lateNight||x.inside===42||x.inside===47))
+  for(let i=free.length-1;i>0;i--){const j=rand(i+1);[free[i],free[j]]=[free[j],free[i]]}
+  for(const a of free){
+   if(dialogues.length>=maxConc)break
+   if(a.chatGroup!=null)continue
+   for(const b of free){
+    if(b.chatGroup!=null||!near(a,b)||distant(a,b,w.t)||a.rel[b.id]?.lastChat>w.t-60)continue
+    const topic=conversationTopic(a,b)
+    if(topic&&startGroup(a,b,topic,free))break
    }
   }
  }
@@ -835,7 +1084,22 @@ export function engine(w,save,ask=()=>{},live=false){
   educate(c);P.push(c);reflect(c,P,w.t,log)
   linkFamily(c,mother,father,P,w.t)
   delete mother.pregnancy
-  mother.postpartumUntil=w.t+2*1440
+  const popPolicy=activePopulationPolicy(w)
+  mother.postpartumUntil=w.t+(2+(popPolicy.parentalLeaveDays||0))*1440
+  if(popPolicy.parentalLeaveDays>0)mother.parentalLeaveUntil=w.t+popPolicy.parentalLeaveDays*1440
+  const grant=Math.min(popPolicy.birthGrant||0,S[53]?.cash||0)
+  if(grant>0){
+   S[53].cash-=grant
+   const share=father&&!father.dead?Math.floor(grant/2):0
+   mother.cash=(mother.cash||0)+grant-share
+   financeFx(53,residentAccount(mother,mother.home??mother.inside??1),grant-share,'生育补贴')
+   if(father&&!father.dead){
+    father.cash=(father.cash||0)+share
+    financeFx(53,residentAccount(father,father.home??father.inside??1),share,'生育补贴')
+   }
+   log('政务',`👶 ${mother.name} 家庭领取《${popPolicy.title}》生育礼包 ¥${grant}`,mother,father,53)
+  }
+  recordDemographic(w,'birth',w.t)
   mother.mood=clamp(mother.mood+20);mother.energy=Math.max(mother.energy,60)
   feel(mother,'欣喜',80);feel(mother,'焦虑',-15)
   mother.action='照看刚出生的'+c.name;mother.due=w.t+30
@@ -844,15 +1108,18 @@ export function engine(w,save,ask=()=>{},live=false){
   log('家庭',mother.name+' 在镇医院顺利生下了'+(c.sex==='女'?'女儿':'儿子')+'「'+c.name+'」'+(father?'（父亲：'+father.name+'）':'')+'。',mother,father,1,[c])
   addRumor('新生',mother.name+' 在镇医院生下了「'+c.name+'」',mother,2)
   w.birthCard={id:c.id,name:c.name,sex:c.sex,parents:[mother.name,father?.name].filter(Boolean),t:w.t,weather:w.weather}
+  pushBanner('birth',`👶 新生命降临 · ${c.name}`,`${mother.name}${father ? ' 与 ' + father.name : ''}在拾光医院迎来了新生命 · 点击跟随`,{kind:'person',id:c.id})
   return c
  }
  function die(p,cause='去世'){
   delete p.activity;delete p.order;delete p.forced;delete p.plan;delete p.idea;delete p.reply;delete p.date;delete p.oracleBeat;delete p.pregnancy;p.hold=0;p.dead=true;p.died=w.t;p.cause=cause;p.health=0;p.action='已离世 · '+cause;p.path=null;p.until=0
   delete p.deathAt;delete p.dream;delete p.dreamRecall
   delete p.emergency;delete p.mourning;road.funeral(p)
+  recordDemographic(w,'death',w.t)
+  pushBanner('death',`🕯️ 居民离世 · ${p.name}`,`${p.age} 岁 · ${cause} · 点击跟随并查看生平`,{kind:'person',id:p.id})
   schedule.cancel(p)
   inherit(p)
-  settleInheritance(w,p,log)
+  settleInheritance(w,p,log,aiAuto)
   log('生死',p.name+' '+cause+'。',p,P[p.partner])
   addRumor('生死',p.name+' '+cause,p,0)
   for(let x of P)if(x!==p&&!x.dead&&(x.rel[p.id]||x.id===p.partner||p.parents?.includes(x.id)||x.parents?.includes(p.id))){
@@ -885,13 +1152,29 @@ export function engine(w,save,ask=()=>{},live=false){
   return candidates.find(([,end])=>ticket<end)?.[0]
  }
  function meet(p,q){
-  if(p.meeting!=null||q.meeting!=null||!near(p,q)||p.chat>w.t||q.chat>w.t||p.wait||q.wait)return
+  if(custodyScene(p,w.t)||custodyScene(q,w.t)||p.meeting!=null||q.meeting!=null||!near(p,q)||p.chat>w.t||q.chat>w.t||p.wait||q.wait)return
   let r=p.rel[q.id],s=q.rel[p.id]
   let hurried=x=>x.path&&(x.journey||x.escortRole||x.commandTrip||x.plan?.run||x.order||x.food<25||x.action.includes('上班')||x.trait==='急躁')
   let passing=hurried(p)||hurried(q)
   if(p.food<15||q.food<15||passing||r?.lastChat>w.t-180||s?.lastChat>w.t-180)return
-  if(p.age>=18&&q.age>=18&&p.job!=='警察'&&q.job!=='警察'&&q.cash>20&&!(p.offense>w.t)&&p.inside==null&&((p.cash<12&&p.food<36)||p.trait==='贪心')&&chance(.035)){
-   city.report(chance(.33)?'抢劫':'失窃',p,q,q.at,10+rand(45));return
+  if(p.age>=18&&q.age>=18&&p.job!=='警察'&&q.job!=='警察'&&p.job!=='民警'&&q.job!=='民警'&&!p.prison&&!q.prison&&q.cash>=500&&!(p.offense>w.t)&&p.inside==null){
+   const desperate=(p.cash<150&&p.food<45)||p.trait==='贪心'||(p.moral??60)<40
+   const mins=((w.t%1440)+1440)%1440
+   const nightRisk=(mins<360||mins>=1200)?2.2:1.0
+   const wealthFactor=q.cash>=20000?3.2:q.cash>=5000?2.0:q.cash>=1500?1.35:1.0
+   const reformDeter=p.criminalRecord?.length&&p.moral>=55?0.3:1.0
+   if(desperate&&chance(Math.min(.22,.025*nightRisk*wealthFactor*reformDeter))){
+    const isRobbery=chance(q.cash>=5000?.58:.40)
+    const rate=isRobbery?(.08+Math.random()*.14):(.04+Math.random()*.08)
+    const loot=isRobbery?Math.max(100,Math.min(8000,Math.round(q.cash*rate))):Math.max(50,Math.min(2500,Math.round(q.cash*rate)))
+    const kind=isRobbery?'抢劫':'失窃'
+    city.report(kind,p,q,q.at,loot,isRobbery||loot>=300)
+    if(isRobbery){
+     q.action='遭抢劫后报警求助'
+     q.reaction={kind:'报警',text:`不好！我被抢了 ¥${loot}，我要马上报警！`,t:w.t}
+    }
+    return
+   }
   }
   // 同处广场、路过、只有空关系条目，都不构成认识。
   const known=r?.contact!=null||r?.lastChat!=null||p.partner===q.id||p.parents.includes(q.id)||q.parents.includes(p.id)||
@@ -903,65 +1186,36 @@ export function engine(w,save,ask=()=>{},live=false){
    if(mutual)reason='你也认识'+mutual.name+'吗？你们怎么认识的？'
    else if(!p.path&&!q.path&&p.action===q.action&&['晨跑','在公园慢走','在森林观鸟','读书做笔记','做力量训练'].includes(p.action))reason='我也在'+p.action+'，你经常来这儿吗？'
   }
-  if(!known&&!reason&&live&&!w._aiPaused&&chance(0.35)){
-   const hotV=w.videos?.find(v=>v.isHot)?.title
-   reason=hotV?`聊聊刚刷到的视频《${hotV.slice(0,18)}》`:`打个招呼，聊聊拾光城最近的新鲜事`
-  }
   if(!known&&!reason)return
   if(distant(p,q,w.t))return
   if(p.trait==='贪心'&&q.cash>p.cash+300&&chance(.25))feel(p,'羡慕',12)
   else if(p.values?.进取>65&&q.cash>p.cash+500&&chance(.15))feel(p,'羡慕',8)
   if(known&&(r?.trust<0||s?.trust<0)&&p.partner!==q.id&&chance(.8))return
-  q.nextTalk=p.nextTalk=w.t+12+rand(23)
+  const encounterCooldown=w.t+12+rand(23)
+  if(!live)q.nextTalk=p.nextTalk=encounterCooldown
   let secret=p.partner!=null||q.partner!=null
   // 松风酒店并发多房间入住（支持最多 6 间独立客房同时登记，不再全店互斥）
   const usedRooms=new Set(P.filter(x=>!x.dead&&(x.inside===47||x.path&&x.dest===47)&&x.hotelRoom).map(x=>x.hotelRoom))
   const freeRoom=HOTEL_ROOMS.find(r=>!usedRooms.has(r))
-  if(freeRoom&&eligible(p,q,P)&&p.partner!==q.id&&q.partner!==p.id&&[p,q].every(x=>!x.path&&!x.activity&&x.cash>=15&&x.mood>35&&!(x.hold>w.t)&&!(x.privateUntil>w.t))&&known&&r?.like>8&&s?.like>8&&chance(secret?.12:([42,45].includes(p.inside)||w.t%1440>=1020?.32:.12))){
+  if(freeRoom&&eligible(p,q,P)&&p.partner!==q.id&&q.partner!==p.id&&[p,q].every(x=>!x.path&&!x.activity&&x.cash>=ECONOMY.hotel/2&&x.mood>35&&!(x.hold>w.t)&&!(x.privateUntil>w.t))&&known&&r?.like>8&&s?.like>8&&chance(secret?.12:([42,45].includes(p.inside)||w.t%1440>=1020?.32:.12))){
    for(let x of [p,q]){
     x.date=x===p?q.id:p.id;x.hotelRoom=freeRoom
-    x.cash-=15;S[47].cash+=15;go(x,47,w.t,'前往松风酒店 '+freeRoom+' 房 · ');x.hold=w.t+1
+    x.cash-=ECONOMY.hotel/2;S[47].cash+=ECONOMY.hotel/2;financeFx(residentAccount(x,47),47,ECONOMY.hotel/2,'旅店住宿',true);go(x,47,w.t,'前往松风酒店 '+freeRoom+' 房 · ');x.hold=w.t+1
    }
-   w.hotelRegistry.unshift({roomNo:freeRoom,names:[p.name,q.name],idCards:[p.idCard,q.idCard],ids:[p.id,q.id],checkIn:w.t,checkOut:w.t+90,fee:30,note:secret?'私密双人入住':'双人入住登记'})
+   w.hotelRegistry.unshift({roomNo:freeRoom,names:[p.name,q.name],idCards:[p.idCard,q.idCard],ids:[p.id,q.id],checkIn:w.t,checkOut:w.t+90,fee:ECONOMY.hotel,note:secret?'私密双人入住':'双人入住登记'})
    if(w.hotelRegistry.length>60)w.hotelRegistry.length=60
-   save({t:w.t,kind:'私密',msg:p.name+'（'+p.idCard.slice(-6)+'）和 '+q.name+'（'+q.idCard.slice(-6)+'）登记入住松风酒店 '+freeRoom+' 房（共 30 元）',a:p.id,b:q.id,place:47})
+   save({t:w.t,kind:'私密',msg:p.name+'（'+p.idCard.slice(-6)+'）和 '+q.name+'（'+q.idCard.slice(-6)+'）登记入住松风酒店 '+freeRoom+' 房（共 '+ECONOMY.hotel+' 元）',a:p.id,b:q.id,place:47})
    return
   }
   if(known&&(p.inside===47||p.partner===q.id&&w.t%1440>1100))intimate(p,q)
   if(live){
-   if(!w._aiPaused&&!(p.hold>w.t||q.hold>w.t)&&!p.mourning&&!q.mourning)converse(p,q,reason)
+   const topic=conversationTopic(p,q)
+   if((reason||topic)&&!w._aiPaused&&!(p.hold>w.t||q.hold>w.t)&&!p.mourning&&!q.mourning&&converse(p,q,reason,topic))
+    q.nextTalk=p.nextTalk=encounterCooldown
    return
   }
-  // 没有 AI 参与时不生成无意义的本地假闲聊
-  return
-  if(chance(.65))return
-  r=relation(p,q);s=relation(q,p)
-  const offer=known&&r.trust>=0&&chance(.12+p.values.交往/300)&&schedule.proposal(p,q,{day:1,minute:1150+rand(50),place:pick([7,11,44])})
-  let line=reason||'我想'+p.goal+'。'
-  if(offer){
-   line='明天'+Math.floor(offer.time%1440/60)+'点'+String(offer.time%60).padStart(2,'0')+'分，在'+B[offer.place].name+'见面好吗？'
-   offer.line=line
-  }else if(!reason){
-   if(p.reason&&chance(.3))line=pick(['我'+p.reason+'，你呢？','今天'+p.reason+'，一起吗？'])
-   else if(p.food<25&&chance(.5))line='我快饿坏了，附近还有吃的吗？'
-   else if(r.talks>2&&q.mood<35&&chance(.45))line='看你这两天没什么精神，想聊聊吗？'
-   else if(p.odd&&chance(.6)){line='你听说了吗？'+p.odd;q.odd=p.odd}
-   else if(p.trait==='急躁'&&chance(.4)){line='让开点，别挡着我！';s.like-=12;s.trust-=6;q.mood=clamp(q.mood-6)}
-   else if(p.cash>50&&q.cash<50&&p.trait==='热心'){p.cash-=20;q.cash+=20;line='这20元先拿去应急吧。';s.trust+=12;support(q,p,s,w.t);p.helped=(p.helped||0)+1;log('交易',p.name+' 接济了 '+q.name+' 20元',p,q)}
-  }
-  for(let [x,y] of [[p,q],[q,p]]){x.chat=w.t+7;x.chatWith=y.id}
-  if(say(p,line,q)){
-   heard(p,q)
-   let answer=reason?(p.food<25?'超市里有吃的。':p.ill?'去镇医院看看吧。':p.action==='初来乍到'?'可以先找个地方住下。':'你好，我叫'+q.name+'。'):line.startsWith('你听说')?pick(['我也注意到了，得记下来。','真有这回事？','去问问别人吧。']):line.startsWith('让开')?'你怎么能这样说话？':line.includes('20元')?'谢谢你，我会记得的。':pick(['好呀，回头见。','嗯，我也这么想。','今天有点忙，晚些再聊吧。'])
-   const yes=offer&&s.trust>=0&&q.mood>25&&chance(.48+q.values.交往/200)
-   q.reply={id:p.id,line:offer?(yes?'好，明天在那里见。':'明天我想自己待一会儿。'):answer,t:w.t+2,offer:yes?offer:null}
-  }
  }
- function reply(p){
-  const {id,line,offer}=p.reply,q=P[id]
-  if(say(p,line,q)&&offer)schedule.accept(p,q,offer,line)
-  delete p.reply
- }
+
  function buy(p,a){
   let id=[...([0,3,4,5,6].includes(p.inside)?[p.inside]:[]),0,3,4,5,6,...P.filter(x=>x.shop!=null).map(x=>x.shop)].find(i=>S[i].stock[a]>0)
   if(id==null)return false
@@ -973,12 +1227,14 @@ export function engine(w,save,ask=()=>{},live=false){
    if(p.cash>=price+eggPrice){
     S[id].stock.鸡蛋--;S[id].cash+=eggPrice;p.cash-=eggPrice;add(p.bag,'鸡蛋',1)
     budgetEntry(p,w.t,'food',eggPrice)
+    financeFx(residentAccount(p,id),id,eggPrice,'购买鸡蛋',true)
     log('交易',p.name+' 花'+eggPrice+'元多买了一个鸡蛋备用',p)
    }
   }
   let n=p.cash>price*3&&S[id].stock[a]>2&&['面包','便当','鸡蛋','蔬菜'].includes(a)?2:1
   if(transfer(S[id],{get cash(){return p.cash},set cash(v){p.cash=v},stock:p.bag},a,n,price)){
    if(['蔬菜','鸡蛋','面包','便当','水果'].includes(a))budgetEntry(p,w.t,'food',price*n)
+   financeFx(residentAccount(p,id),id,price*n,'购买'+a+(n>1?' ×'+n:''),true)
    log('交易',p.name+' 在'+B[id].name+'花'+price*n+'元买了'+n+'份'+a,p);p.motion={kind:'carry',until:w.t+32};p.action='购买'+a;p.due=w.t+6
    if(a==='衣物'){
     if(!Array.isArray(p.wardrobe)||!p.wardrobe.length)p.wardrobe=[...new Set([p.look.top,p.look.spare].filter(Boolean))]
@@ -991,6 +1247,7 @@ export function engine(w,save,ask=()=>{},live=false){
   }
  }
  function produce(p){
+  if(p.site==null||!S[p.site]?.stock)return
   let shop=S[p.site],a
   if(p.site===42){
    if((shop.stock.果酒||0)>20)return
@@ -1042,7 +1299,7 @@ export function engine(w,save,ask=()=>{},live=false){
   if(food){q.bag[food]--;add(p.bag,food,1)}
   else{q.cash-=amount;p.cash+=amount}
   q.gave=w.t+300;p.mood=clamp(p.mood+12);relation(p,q).trust+=10
-  support(p,q,relation(p,q),w.t);q.helped=(q.helped||0)+1
+  support(p,q,relation(p,q),w.t,food?'挨饿时分给我'+food:'缺钱时接济我');q.helped=(q.helped||0)+1
   log('求助',q.name+' 给了 '+p.name+' '+(food||amount+'元'),p,q)
  }
  function mind(p){
@@ -1051,29 +1308,15 @@ export function engine(w,save,ask=()=>{},live=false){
    if(p.ill||p.health<45)feel(p,'焦虑',4)
    if(p.arrears>0||p.cash<20)feel(p,'焦虑',3)
   }
-  if(p.age>=6&&!['睡觉','午睡'].includes(p.action)&&!(p.thought?.t>w.t-240)&&chance(.21)){
-   const top=topEmotion(p)
-   const isBoss=S.some(s=>s?.boss===p.id)
-   const mDay=w.t%1440,locNm=B[p.inside??p.at]?.name||'街上'
-   const emoMap={
-    悲痛:['心里空落落的，总想起离开的人。','走在老街上，不知怎么又想起以前的旧事。'],
-    焦虑:['总觉得心里不太踏实，手头的事还得再核对一遍。','最近事赶事，得抽空理理思路才行。'],
-    孤独:['忙完一圈，身边好像连个搭话的人都没有。','晚上路灯亮起来的时候，最想找人喝杯热茶。'],
-    愧疚:['想起之前那件事，心里还是有点过意不去。','回头找机会当面道个歉吧。'],
-    羡慕:['看别人把小日子打理得挺红火，自己也得加把劲。','人家都开上新店了，我也得琢磨点门道。'],
-    欣喜:['今天心情真舒坦，连河风都轻快了些。','难得这么顺心，晚点买点好吃的犒劳自己！']
+  if(p.age>=6&&!sleeping(p)&&!(p.thought?.t>w.t-240)&&chance(.21)){
+   const emotion=topEmotion(p)
+   const recent=p.memories?.findLast(e=>e.t>(p.lastThoughtMemoryAt??-Infinity)&&w.t-e.t<2*1440&&!e.msg.includes('补充了饮水'))
+   if(recent&&emotion){
+    p.lastThoughtMemoryAt=recent.t
+    think(p,emotion.key+'，想起「'+recent.msg.slice(0,65)+'」')
+   }else if(p.reason&&p.reason!==p.thought?.text){
+    think(p,p.reason)
    }
-   let feeling=''
-   if(p.health<40)feeling=pick(['浑身不得劲，再硬撑怕是要耽误事，得去镇医院瞧瞧。','这身子骨亮红灯了，还是早点找医生开点药稳妥。'])
-   else if(p.food<25)feeling=p.cash<4?pick(['兜里只剩几个钢镚，肚子又咕咕叫，真不好意思开口求人。','今天手头太紧了，先去广场转转看有没有热心街坊。']):pick(['肚子有点抗议了，待会儿去餐厅整一份热乎便当！','忙得连饭点都忘了，买点新鲜蔬菜回家下碗面吧。','闻着街边香味就馋了，先去超市挑点吃的垫垫肚子。','干完手头这点活，必须好好吃顿热饭。'])
-   else if(p.energy<28)feeling=pick(['眼皮直打架，今天真消耗体力，想早点回去躺平。','腿都走酸了，今晚说什么也得早点睡觉。'])
-   else if(isBoss&&chance(.35))feeling=pick(['琢磨着今晚复盘下店里客流，看看价格定得合不合适。','当老板不容易啊，既要顾着口碑又得算清账本。'])
-   else if([2,3,7,8].includes(w.weather)&&chance(.35))feeling=pick(['这场'+weather[w.weather]+'下得真密，幸好出门前留了心眼。','外面湿漉漉的，待在'+locNm+'里听雨倒也惬意。'])
-   else if(mDay>1080&&chance(.3))feeling=pick(['华灯初上了，拾光镇的夜景比白天还柔和。','一天又快过去了，希望明天顺顺利利的。'])
-   else if(top&&emoMap[top.key])feeling=pick(emoMap[top.key])
-   else if(p.mood<25)feeling=pick(['心里有点闷，想去河岸走走吹吹风。','找个信得过的老朋友聊聊天或许会好受些。'])
-   else feeling=p.reason||pick([`在${locNm}待着还挺舒服，顺便看看街坊们都在忙啥。`,`回头攒够钱，真想离「${p.goal}」更近一步。`,`今天天气${weather[w.weather]}，${windDirs[w.windDir??0]}风吹得挺清爽。`])
-   if(feeling)think(p,feeling)
   }
   if(p.age<18)return
   if(!p.food||p.health<35)p.mood=clamp(p.mood-3)
@@ -1090,17 +1333,19 @@ export function engine(w,save,ask=()=>{},live=false){
    p.mood=clamp(p.mood+20);relation(p,q).trust+=8
    support(p,q,relation(p,q),w.t);q.helped=(q.helped||0)+1
    log('心理',q.name+' 留下来陪伴了 '+p.name,p,q)
-  }else if(p.distress>=72&&p.distress%24===0&&chance(.03))die(p,'因自杀离世')
+  }else if(p.distress>=72&&p.distress%24===0&&chance(.01))die(p,'因自杀离世')
  }
  function intimate(p,q){
   if(!eligible(p,q,P)||p.inside==null||p.inside!==q.inside)return
   const couple=p.partner===q.id&&q.partner===p.id
-  if(couple?p.inside!==p.home||q.home!==p.home:p.inside!==47||p.date!==q.id||q.date!==p.id||p.stay<=w.t||q.stay<=w.t)return
+  const atHome=p.inside===p.home&&q.home===p.home
+  const atHotel=p.inside===47&&p.stay>w.t&&q.stay>w.t&&(p.hotelRoom&&p.hotelRoom===q.hotelRoom)
+  if(couple?(!atHome&&!atHotel):(p.inside!==47||p.date!==q.id||q.date!==p.id||p.stay<=w.t||q.stay<=w.t))return
   let willing=(a,b)=>a.health>60&&a.energy>20&&a.food>20&&a.mood>35&&a.action!=='睡觉'&&!(a.hold>w.t)&&!(a.privateUntil>w.t)&&a.rel[b.id]?.like>8
   if(!willing(p,q)||!willing(q,p))return
   // 家庭场景禁止有其他同住家人在场；酒店场景按房号隔离，不同房间互不干扰
-  if(couple&&P.some(x=>x!==p&&x!==q&&!x.dead&&x.inside===p.inside))return
-  if(!couple&&P.some(x=>x!==p&&x!==q&&!x.dead&&x.inside===47&&x.hotelRoom===p.hotelRoom))return
+  if(p.inside!==47&&P.some(x=>x!==p&&x!==q&&!x.dead&&x.inside===p.inside))return
+  if(p.inside===47&&P.some(x=>x!==p&&x!==q&&!x.dead&&x.inside===47&&x.hotelRoom===p.hotelRoom))return
   if(p.decideAfter>w.t||q.decideAfter>w.t)return
   p.decideAfter=q.decideAfter=w.t+120
   let agrees=(a,b)=>chance(Math.min(.92,.25+a.rel[b.id].like/110+a.interests.社交/25))
@@ -1125,7 +1370,12 @@ export function engine(w,save,ask=()=>{},live=false){
    const neighbor=P.find(x=>x!==p&&x!==q&&!x.dead&&x.age>=18&&x.home===p.home)
    if(neighbor)save({t:w.t,kind:'日常',msg:neighbor.name+' 差点敲门打扰到 '+p.name+' 和 '+q.name+'，尴尬地笑着溜走了！',a:neighbor.id,b:p.id,place:p.inside})
   }
-  save({t:w.t,kind:'私密',msg:p.name+' 与 '+q.name+' 在'+B[p.inside].name+roomTag+'拉帘休息、聊天并'+kind+'（成年人双方自愿）。',a:p.id,b:q.id,place:p.inside})
+  const placeLabel=B[p.inside].name+roomTag
+  const recMsg=`${p.name} 与 ${q.name} 在${placeLabel}单独相处，双方自愿发生了性关系（${kind}）。`
+  for(const [a,b] of [[p,q],[q,p]]){
+   a.memory=(a.memory||[]).concat({t:w.t,kind:'私密',msg:`与 ${b.name} 在${placeLabel}发生了亲密关系（${kind}）`}).slice(-40)
+  }
+  save({t:w.t,kind:'私密',msg:recMsg,a:p.id,b:q.id,place:p.inside})
  }
  const parkFountainClearance=38
  const plazaDance='在广场跳舞'
@@ -1174,6 +1424,10 @@ function outdoorSpot(dest,b,P,self){
    if(local<=5&&gap>bestGap){best=[x,y];bestGap=gap}
   }
   if(best||loose)return best||loose
+  for(let r=54;r<=168;r+=18)for(let i=0;i<32;i++){
+   const a=(i+offset)*Math.PI*2/32,x=b.x+Math.cos(a)*r,y=b.y+Math.sin(a)*r*.84
+   if(walkable(x,y)&&!isInWater(x,y,2)&&nearestRoadInfo(x,y).dist>=32)return [x,y]
+  }
   const ang=Math.random()*Math.PI*2,rad=36+rand(20)
   return [b.x+Math.cos(ang)*rad*1.15,b.y+Math.sin(ang)*rad*.85]
  }
@@ -1201,8 +1455,11 @@ function shopOptions(p,m,offer,radius=650){
     const isNewShop=(w.t-(pl.ready||0))>=0&&(w.t-(pl.ready||0))<4320
     const newBonus=isNewShop?2.1:1.0
     const demand=(pl.salesDay===Math.floor(w.t/1440)?pl.salesCount:0)+P.filter(q=>q.path&&q.plan?.id===pl.id).length
-    const coldBonus=demand===0?4:demand<3?1.5:1/(1+demand*.25)
-    const distanceWeight=1/(1+Math.hypot(p.x-pl.x,p.y-pl.y)/1250)
+    const liveInside=P.filter(q=>!q.dead&&(q.inside===pl.id||q.dest===pl.id)).length
+    const cap=receptionCapacity(pl)||8
+    const crowdMul=liveInside===0?4.8:liveInside<Math.max(2,Math.floor(cap*0.4))?2.2:liveInside>=cap?0.12:1/(1+demand*.2)
+    const coldBonus=demand===0?crowdMul:Math.max(crowdMul*0.75,1/(1+demand*.22))
+    const distanceWeight=1/(1+Math.hypot(p.x-pl.x,p.y-pl.y)/2400)
     const promoBonus=sh.promo&&sh.promo.until>w.t?1.5:1.0
     const buzzBonus=1+Math.min(0.45,(pl.hotBuzz||0)*0.08)
     const priceRatio=(sh.price||ind.defaultPrice)/Math.max(1,ind.defaultPrice)
@@ -1239,10 +1496,19 @@ function shopOptions(p,m,offer,radius=650){
   let options=[],rain=[2,3,4].includes(w.weather),tired=p.energy<35
   const parkCrowd=P.filter(q=>!q.dead&&q.inside==null&&q.at===7).length
   const parkMult=parkCrowd>=12?0.22:parkCrowd>=8?0.5:1
+  const venueBalance=id=>{
+   const cur=P.filter(q=>!q.dead&&(q.inside===id||q.dest===id||(outdoors.includes(id)&&q.at===id))).length
+   const cap=receptionCapacity(B[id])||8
+   if(cur===0)return 3.8
+   if(cur<Math.max(2,Math.floor(cap*0.38)))return 1.75
+   if(cur>=cap)return 0.14
+   return 1/(1+(cur/cap)*1.2)
+  }
   function offer(id,action,why,interest,base,cost=0,run=false,friend,retail=null,industry=null){
    if(cost&&!retail&&!affordable(p,cost)||base<=0)return
    let score=base*(1+(p.interests[interest]||0)*.35)*(p.recent===action?.18:1)
    if(id===7)score*=parkMult
+   else if([3,42,44,45,46,48,49].includes(id))score*=venueBalance(id)
    if(outdoors.includes(id)&&rain)score*=.12
    if(cost)score*=1.3-p.values.节俭/100
    if(interest==='社交')score*=.5+p.values.交往/100+(p.aim?.kind==='friends'?1:0)+((p.emotions?.孤独||0)>=30?.7:0)
@@ -1251,12 +1517,12 @@ function shopOptions(p,m,offer,radius=650){
    if(interest==='经营')score*=.5+p.values.进取/70
    options.push({id,action,why,interest,score,cost,run,friend,retail,industry})
   }
-  if(p.age>=18&&affordable(p,50)&&!w.animals.some(a=>a.owner===p.id)&&w.animals.some(a=>a.store))offer(49,'看看待领养的小动物','想找个陪伴','自然',1)
+  if(p.age>=18&&affordable(p,ECONOMY.petAdoption)&&!w.animals.some(a=>a.owner===p.id)&&w.animals.some(a=>a.store))offer(49,'看看待领养的小动物','想找个陪伴','自然',1)
   if(p.age>=18&&!p.duty&&p.job!=='警察'&&!(p.offense>w.t)&&(p.trait==='贪心'||p.home==null)){
    let neighbor=pick(P.filter(q=>q.home!=null&&!q.dead&&q.home!==p.home))
    if(neighbor)offer(neighbor.home,'登门拜访','想找个落脚的地方','社交',.5)
   }
-  if(p.home!=null)offer(p.home,'在家休息',tired?'想歇一会儿':'想回家坐坐','',tired||m>1190?22:2)
+  if(p.home!=null)offer(p.home,'在家休息',tired?'想歇一会儿':'想回家坐坐','',tired?18:m>1300?20:2)
   if(!rain&&!tired&&m<1170){
    const play=p.age<18?pick(['jump','swing','kick']):pick(['sit','stretch'])
    options.push({id:7,type:play,score:(p.age<18?10:2.5)*parkMult})
@@ -1296,6 +1562,8 @@ function shopOptions(p,m,offer,radius=650){
   if(p.age>=12&&m>=600)offer(11,'在广场讲笑话','想说个笑话逗大家','社交',1.5)
   if(p.age<18)offer(11,'在广场欢呼','想给伙伴加油叫好','社交',1)
   if(p.home!=null){
+   if (p.age >= 12) offer(p.home,'在家刷手机','想看看消息休息一会儿','',tired||m>1080?3:1)
+   if (w.homeDeco?.[p.home]?.items?.includes('tv')) offer(p.home,'在家看电视','想看看节目放松一下','',m>1080?5:1)
    offer(p.home,'在家打游戏','想连网放松打两局游戏','运动',p.age<35?2.2:0.5)
    offer(p.home,'在家大扫除','想把家里收拾干净','自然',1)
    offer(p.home,'在家拖地','地上该拖一拖了','自然',.8)
@@ -1303,22 +1571,24 @@ function shopOptions(p,m,offer,radius=650){
    offer(p.home,'在家缝补衣服','有件衣服该补一补了','自然',.8)
   }
   offer(44,'读书做笔记',p.goal.includes('店')?'想学经营':'想找本新书','阅读',m>=480&&m<1210?3:0)
-  if(m>=420&&m<1140)offer(45,'喝咖啡','想换个环境坐坐','社交',3,8)
-  if(m>=480&&m<1320)offer(46,'做力量训练','想锻炼身体','运动',tired||p.health<65?0:3,6)
-  if(m>=420&&m<1320)offer(3,'在餐厅聚餐','想尝尝新菜','美食',S[3].stock.便当>0?2:0,14)
-  if(m<670)offer(48,'逛早市','想买新鲜水果','美食',S[0].stock.水果?4:0,5)
+  if(m>=420&&m<1140)offer(45,'喝咖啡','想换个环境坐坐','社交',3,ECONOMY.cafe)
+  if(m>=480&&m<1320)offer(46,'做力量训练','想锻炼身体','运动',tired||p.health<65?0:3,ECONOMY.gym)
+  if(m>=420&&m<1320)offer(3,'在餐厅聚餐','想尝尝新菜','美食',S[3].stock.便当>0?2:0,ECONOMY.lunch)
+  if(m>=360&&m<690)offer(48,'逛早市买鲜果早餐','趁早晨去早市挑新鲜水果和早餐','美食',S[0].stock.水果?8:3.5,ECONOMY.fruitSnack)
+  if(m>=1050&&m<1320)offer(48,'逛便民夜市','傍晚去集市买点水果和小吃','美食',S[0].stock.水果?6.5:3,ECONOMY.fruitSnack)
   if(m<635&&!rain&&!tired&&p.health>70)offer(7,'晨跑',p.mood<50?'想跑跑步散心':'趁早晨凉快锻炼','运动',4.5,0,true)
-  if(p.age>=18&&m>=1020&&m<1410)offer(42,'在酒吧听音乐小酌','想放松听现场演奏','音乐',isWeekend(w.t)?10.5:8,14)
-  if(p.age>=16&&m>=540&&m<1140)offer(45,'在咖啡馆喝手冲','想找个安静角落喝杯咖啡','美食',6.5,12)
-  if(p.age>=16&&m>=480&&m<1320&&!tired&&p.health>60)offer(46,'在健身房锻炼','想保持好身材和体能','运动',6,10)
-  if(p.age>=12&&m>=480&&m<1260)offer(44,'在图书馆看书','想充充电看看新书','阅读',5.5,0)
+  if(p.age>=18&&m>=1050&&m<1410)offer(42,'在酒吧听音乐小酌','想放松听现场演奏','音乐',isWeekend(w.t)?20:16,ECONOMY.bar)
+  if(p.age>=16&&m>=540&&m<1260)offer(45,'在咖啡馆喝手冲','想找个安静角落喝杯咖啡','美食',8.5,ECONOMY.cafe)
+  if(p.age>=16&&m>=480&&m<1320&&!tired&&p.health>60)offer(46,'在健身房锻炼','想保持好身材和体能','运动',8,ECONOMY.gym)
+  if(p.age>=12&&m>=480&&m<1260)offer(44,'在图书馆看书','想充充电看看新书','阅读',7,0)
   shopOptions(p,m,offer)
   for(let [i,r] of Object.entries(p.rel)){
    let q=P[i]
    if(!q)continue
    if(q.dead&&!q.burial&&(r.like>25||q.id===p.partner||p.parents.includes(q.id)))options.push({id:10,type:'visit',target:q.id,score:(p.emotions?.悲痛||0)>=30?9:3})
-   else if(!q.dead&&!q.path&&r.like>=8&&r.trust>=3&&!distant(p,q,w.t)&&[7,11,44,45,46,48].includes(q.at)){
-    offer(q.at,'找'+q.name+'聊天',r.note||'想和熟人聊聊','社交',r.misses?.4:3,0,false,q.id)
+   else if(!q.dead&&!q.path&&r.trust>=3&&!distant(p,q,w.t)&&[7,11,44,45,46,48].includes(q.at)){
+    const favor=r.favorsOwed>0&&r.lastFavor&&w.t-r.lastFavor.t<7*1440
+    if(r.like>=8||favor)offer(q.at,'找'+q.name+'聊天',favor?'想起'+q.name+'曾'+r.lastFavor.what:r.note||'想和熟人聊聊','社交',r.misses?.4:favor?5:3,0,false,q.id)
    }
   }
    if(p.age>=18&&p.cash>=items.衣物&&(p.wardrobe?.length||0)<10&&m<1150&&chance(.12))
@@ -1367,13 +1637,13 @@ function shopOptions(p,m,offer,radius=650){
    const q=P[o.friend]
    if(!near(p,q)||distant(p,q,w.t)){p.action='没碰到'+q.name+'，在附近歇脚';p.due=w.t+8;return}
    p.due=w.t+8;p.action='想找'+q.name+'聊聊'
-   if(!(p.nextTalk>w.t||q.nextTalk>w.t))meet(p,q)
+   if(!returnFavor(p,q)&&!(p.nextTalk>w.t||q.nextTalk>w.t))meet(p,q)
    return
   }
   if(o.custom){p.action=o.action;p.due=w.t+15+rand(36);log('日常',p.name+' · '+o.action+'（'+o.why+'）',p);return}
   if(o.id===49&&affordable(p,50)&&chance(.55)&&!w.animals.some(a=>a.owner===p.id)){
    let pet=pick(w.animals.filter(a=>a.store))
-   if(pet){pet.store=false;pet.owner=p.id;pet.at=49;p.cash-=50;S[49].cash+=50;log('宠物',p.name+' 花50元领养了'+pet.type+'「'+pet.name+'」',p)}
+   if(pet){pet.store=false;pet.owner=p.id;pet.at=49;p.cash-=ECONOMY.petAdoption;S[49].cash+=ECONOMY.petAdoption;financeFx(residentAccount(p,49),49,ECONOMY.petAdoption,'宠物领养',true);log('宠物',p.name+' 花'+ECONOMY.petAdoption+'元领养了'+pet.type+'「'+pet.name+'」',p)}
   }
   let shop=S[o.id]
   if(o.action==='在森林伐木'){
@@ -1392,6 +1662,7 @@ function shopOptions(p,m,offer,radius=650){
    if(!quantity){p.action='工坊暂缓收货';p.due=w.t+30;return}
    p.bag[item]-=quantity;buyer.stock[item]=(buyer.stock[item]||0)+quantity
    buyer.cash-=quantity*price;p.cash+=quantity*price
+   financeFx(6,residentAccount(p,6),quantity*price,'收购'+item)
    log('交易',p.name+' 向工坊出售 '+quantity+' 份'+item+'，实收 ¥'+quantity*price,p,null,6)
    p.action='在工坊交货';p.due=w.t+10;return
   }
@@ -1400,9 +1671,9 @@ function shopOptions(p,m,offer,radius=650){
    shop.stock.便当--;p.food=clamp(p.food+35)
   }
   if(o.id===48){
-   if(!S[0].stock.水果)return
-   S[0].stock.水果--;shop=S[0]
-   p.food=clamp(p.food+12)
+   if(S[0].stock.水果>0){S[0].stock.水果--;shop=S[0]}
+   else shop=S[48]||S[0]
+   p.food=clamp(p.food+16);p.mood=clamp(p.mood+3)
   }
   if(o.id===45&&affordable(p,o.cost+10)){
    const snack=['面包','果干'].find(a=>shop.stock[a]>0)
@@ -1410,7 +1681,10 @@ function shopOptions(p,m,offer,radius=650){
   }
   if(o.cost){
    p.cash-=o.cost
-   if(shop)shop.cash=(shop.cash||0)+o.cost
+   if(shop){
+    shop.cash=(shop.cash||0)+o.cost
+    financeFx(residentAccount(p,o.id),o.id===48?0:o.id,o.cost,o.action||'到店消费',true)
+   }
    if(o.id>=baseCount){
     const lot=w.plots?.[o.id-baseCount]
     if(lot){
@@ -1442,7 +1716,11 @@ function shopOptions(p,m,offer,radius=650){
   if(fxKey==='relax')p.energy=clamp((p.energy||60)+22)
   if(fxKey==='dental')p.health=clamp((p.health||80)+9)
   if(fxKey==='reading')p.interests.阅读=Math.min(10,(p.interests.阅读||0)+1)
-  if(fxKey==='vehicle_shop'&&!p.mobility&&p.age>=18){p.mobility='bike';p.ownedVehicle='bike';log('交易',p.name+' 在「'+newLot.name+'」购入一辆城市自行车',p,null,o.id)}
+  if(fxKey==='vehicle_shop'&&!p.mobility&&p.age>=18&&affordable(p,ECONOMY.bicycle)&&shop){
+   p.cash-=ECONOMY.bicycle;shop.cash+=ECONOMY.bicycle;p.mobility='bike';p.ownedVehicle='bike'
+   financeFx(residentAccount(p,o.id),o.id,ECONOMY.bicycle,'购入自行车',true)
+   log('交易',p.name+' 花 ¥'+ECONOMY.bicycle+' 在「'+newLot.name+'」购入自行车',p,null,o.id)
+  }
   if(venueIndustry?.companion==='couple'&&p.partner!=null)p.mood=clamp(p.mood+4)
   if(o.action==='晨跑'||o.id===46)p.energy=clamp(p.energy-9)
   if(o.id===p.home)p.energy=clamp(p.energy+10)
@@ -1485,13 +1763,92 @@ function shopOptions(p,m,offer,radius=650){
   }
 
  function drinkWater(p) {
-  if((p.hydration??100)>27 || p.dead || p.duty || p.emergency || p.path || p.hold>w.t || sleeping(p))return false
+  const threshold=24+Math.abs(p.id||0)%7
+  if((p.hydration??100)>threshold || p.dead || p.duty || p.emergency || p.path || p.hold>w.t || sleeping(p))return false
   if(p.inside==null && ![7,11].includes(p.at)){
-   const fountains=[7,11].sort((a,b)=>Math.hypot(B[a].x-p.x,B[a].y-p.y)-Math.hypot(B[b].x-p.x,B[b].y-p.y))
-   return !!go(p,fountains[0],w.t,'找饮水点 · ')
+   const m=w.t%1440
+   // 临近就寝或已在睡眠时段时，直接回家喝水休息，绝不再往公园/餐厅折返导致与回家调度死锁！
+   if(p.home!=null && B[p.home] && (inSleepWindow(p,m) || minutesToBed(p,m)<=homewardLead(p))){
+    return !!go(p,p.home,w.t,'回家喝水休息 · ')
+   }
+   const open=id=>id===p.home||id===7||id===11||id===0&&m>=420&&m<1320||id===3&&m>=360&&m<1320||id===45&&m>=420&&m<1140||id===44&&m>=480&&m<1260||id===46&&m>=480&&m<1320
+   const sites=[p.home,7,11,0,3,45,44,46].filter((id,i,a)=>id!=null&&a.indexOf(id)===i&&B[id]&&open(id))
+   const load=id=>P.reduce((n,q)=>n+(q!==p&&!q.dead&&q.dest===id&&String(q.action||'').startsWith('找饮水点')?1:0),0)
+   sites.sort((a,b)=>Math.hypot(B[a].x-p.x,B[a].y-p.y)+load(a)*160-(Math.hypot(B[b].x-p.x,B[b].y-p.y)+load(b)*160))
+   if(sites.length)return !!go(p,sites[0],w.t,'找饮水点 · ')
   }
-  p.hydration=100;p.action='喝水';p.due=w.t+5
+  p.hydration=100-Math.abs(p.id||0)%13;p.action='喝水';p.due=w.t+5
   log('健康',p.name+' 在'+B[p.inside??p.at].name+'补充了饮水',p)
+  return true
+ }
+ const neighborPending=new Map()
+ function favorOptions(p,q){
+  const r=p.rel[q?.id]
+  if(p.age<18||!r?.favorsOwed||!r.lastFavor||w.t-r.lastFavor.t<360||w.t-r.lastFavor.t>14*1440||
+   r.lastFavorReturn>w.t-1440||!near(p,q)||distant(p,q,w.t)||r.trust<0||
+   [p,q].some(x=>x.prison?.until>w.t||x.path||x.journey||x.escortRole||x.chat>w.t||x.hold>w.t)||
+   p.energy<30||p.food<32||working(p,w.t%1440,w.t))return
+  const hungry=q.food<38&&!stapleFood.some(a=>q.bag[a]>0)
+  const short=hungry&&q.cash<10
+  const food=hungry&&stapleFood.find(a=>p.bag[a]>(p.food<55?1:0))
+  const money=short&&affordable(p,8)
+  const talk=(q.mood<36||!!q.ill)&&(p.values.互助+r.trust>=48||p.partner===q.id)
+  if(food||money||talk)return {food,money,talk}
+ }
+ function finishNeighbor(p,target,obj){
+  const pending=neighborPending.get(p.id)
+  if(pending?.target!==target)return false
+  neighborPending.delete(p.id)
+  if(p.revision!==pending.revision||w.epoch!==pending.epoch)return false
+  const q=P[target],choices=favorOptions(p,q)
+  if(!choices)return false
+  const choice=obj?.choice
+  if(choice==='later'){
+   p.rel[q.id].lastFavorReturn=w.t;think(p,obj.thought,'邻里互助');return true
+  }
+  const valid=choice==='food'?choices.food:choice==='money'?choices.money:choice==='talk'&&choices.talk
+  const help=valid?choice:choices.food?'food':choices.money?'money':'talk'
+  const r=p.rel[q.id]
+  r.favorsOwed--;r.lastFavorReturn=w.t
+  r.trust=clamp(r.trust+1);const their=relation(q,p);their.trust=Math.min(100,their.trust+3)
+  let detail
+  if(help==='food'){
+   p.bag[choices.food]--;add(q.bag,choices.food,1)
+   detail='分给'+q.name+'一份'+choices.food
+  }else if(help==='money'){
+   p.cash-=8;q.cash+=8;detail='给'+q.name+'留了 8 元饭钱'
+  }else{
+   q.mood=clamp(q.mood+8);feel(q,'孤独',-10);detail='留下陪'+q.name+'坐了一会儿'
+  }
+  p.action=detail;p.due=w.t+12;p.helped=(p.helped||0)+1
+  think(p,obj?.thought,'邻里互助')
+  const msg=p.name+' 记得'+q.name+'曾'+r.lastFavor.what+'，这次'+detail
+  log('互助',msg,p,q)
+  observe.start('互助',msg,p.inside??p.at,null,[p,q])
+  return true
+ }
+ function returnFavor(p,q){
+  const choices=favorOptions(p,q)
+  if(!choices||neighborPending.has(p.id))return false
+  neighborPending.set(p.id,{target:q.id,revision:p.revision,epoch:w.epoch})
+  const options=[choices.food&&'food（分一份'+choices.food+'）',choices.money&&'money（给 8 元饭钱）',choices.talk&&'talk（陪坐一会儿）'].filter(Boolean)
+  // 只有拿不准是否该动用自己的生活储备时，才为这次现实选择调用模型。
+  const dilemma=choices.money&&p.cash-reserve(p)<24&&options.length>1
+  const task='【邻里互助】'+q.name+'眼下需要帮助，你还能动用 ¥'+Math.floor(p.cash-reserve(p))+'。可选 '+options.join('、')+'、later（暂缓）。'
+  if(live&&dilemma&&ask(p,task,q.id)===true)return true
+  return finishNeighbor(p,q.id)
+ }
+ function checkFollowThrough(p){
+  const plan=p.followThrough
+  if(!plan)return false
+  if(w.t>=plan.expires||!followThroughTools[plan.reason]?.includes(plan.tool)||
+   (plan.tool==='rent_home'?p.home!=null:plan.tool==='find_job'?!['自由职业','无业','待业'].includes(p.job):p.cash>=55)){
+   delete p.followThrough;return false
+  }
+  if(w.t<plan.at||p.ill||p.resting||p.duty||p.emergency||p.energy<35||p.food<25||p.escortRole||p.commandTrip)return false
+  if(!runTool(p,{tool:plan.tool}))return false
+  delete p.followThrough
+  log('决策',p.name+' 落实了先前的打算：'+({part_time:'打零工',find_job:'找工作',rent_home:'找住处'}[plan.tool]),p)
   return true
  }
  function needDecision(p,task,obj) {
@@ -1521,15 +1878,58 @@ function shopOptions(p,m,offer,radius=650){
    const tool=obj.actionTool?.tool
    if(choices[reason]?.includes(tool)&&!p.path&&!p.resting&&runTool(p,obj.actionTool)){action=tool;changed=true}
   }
-  prior.status=changed?'已采取行动':'已记录'
+  if(followThroughTools[reason]?.includes(obj.nextAction)&&!(changed&&action===obj.nextAction)){
+   const at=(Math.floor(w.t/1440)+1)*1440
+   p.followThrough={reason,tool:obj.nextAction,at,expires:at+2*1440}
+  }
+  prior.status=changed?'已采取行动':p.followThrough?.reason===reason?'已安排后续':'已记录'
   prior.action=action;prior.done=w.t
   if(typeof obj.strategy==='string'&&obj.strategy.trim())p.survivalPlan=obj.strategy.trim().slice(0,26)
   think(p,obj.thought,'状态思考')
   log('决策',p.name+' · '+reason+' · '+action+(p.survivalPlan?' · '+p.survivalPlan:''),p)
   return true
  }
+ function walkToInst(p,inst,label){
+  if(!inst)return false
+  const nr=nearestRoadInfo(inst.x,inst.y)
+  const iyaw=Number.isFinite(inst.yaw)?inst.yaw:Math.atan2(-(nr.pt[0]-inst.x),nr.pt[1]-inst.y)
+  const ex=Math.round(inst.x-Math.sin(iyaw)*46),ey=Math.round(inst.y+Math.cos(iyaw)*46)
+  const targetRoad=B.filter(Boolean).sort((a,b)=>Math.hypot(a.x-inst.x,a.y-inst.y)-Math.hypot(b.x-inst.x,b.y-inst.y))[0]?.road
+  if(!targetRoad)return false
+  const fakeDest={id:'inst_'+inst.id,x:ex,y:ey,yaw:iyaw,road:targetRoad,gate:true}
+  const routePts=walkRoute(p,fakeDest)
+  if(routePts&&routePts.length){
+   delete p.inside;p.path=routePts;p.dest=null;p.action=label||('前往'+inst.name)
+   return true
+  }
+  return false
+ }
  function plan(p){
+  if(p.lotteryTrip||p.inside==='lottery')return
+  if(p.action==='准备出发'&&!p.path&&p.inside==null){p.hold=0;delete p.plan;p.action='街头漫步'}
   let t=w.t,m=t%1440,h=p.home??7,day=Math.floor(t/1440)
+  // 若居民正在驾驶城内车辆，睡眠/急病时先停车下车再回床/去医院，其余时间保持人车合一不另开步行分身
+  if(p.drivingTraffic){
+   const vc=(w.cars||[]).find(c=>c&&c.plate===p.drivingTraffic&&c.driverId===p.id)
+   if(!vc||!vc.path?.length||p.ill||p.emergency||inSleepWindow(p,m)){
+    if(vc){vc.state='停靠';vc.wait=true;vc.waitReason=p.ill||p.emergency?'驾驶员就医中':'驾驶员休息中';vc.parkUntil=t+30}
+    delete p.drivingTraffic
+   }else{
+    p.x=vc.x;p.y=vc.y;p.inside=null;p.path=null;p.due=t+5
+    return
+   }
+  }
+  // 公共停车场真实收费结算（车辆规范停入公共停车场后向城市金库缴纳 ¥8 停车费）
+  if(p.parkedAt==='parking_lot'&&p.parkingSpot?.at==='parking_lot'&&p.lastPubParkPay!==(p.parkingSpot.slot+':'+day)){
+   p.lastPubParkPay=p.parkingSpot.slot+':'+day
+   const fee=8
+   if((p.cash||0)>=fee){
+    p.cash-=fee;S[53].cash=(S[53].cash||0)+fee
+    const lot=(w.institutions||[]).find(i=>i.id==='parking_lot')
+    if(lot){lot.servedCount=(lot.servedCount||0)+1;lot.totalFee=(lot.totalFee||0)+fee}
+    financeFx(residentAccount(p,p.at??11),53,fee,'公共停车场停车费',true)
+   }
+  }
   if(p.rhythmJob!==p.job){Object.assign(p,dailyRhythm(p.age,p.id,isWeekend(t),p.job));p.rhythmJob=p.job;p.rhythmVersion=2}
   p.due=t+15+rand(25)
   // 在押服刑人员严禁被日常作息/露宿/外出调度拉出监狱！
@@ -1541,22 +1941,20 @@ function shopOptions(p,m,offer,radius=650){
    if(p.action!=='睡觉'){
     p.action='睡觉'
     if(p.dream)enterDream(p)
-    else if(chance(p.mood<40?.65:.4)){
-     const d=pick(p.memory)?.msg||p.goal
-     log('梦境',p.name+' 梦见自己站在河边，脑海里反复浮现「'+d.slice(0,44)+'」',p)
-     ask(p,'根据经历做一个短梦，梦境不代表事实')
-    }
+    else if(chance(p.mood<40?.65:.4))sleepDream(p)
    }
    return
+  }
+  if(p.parentalLeaveUntil>t&&p.home!=null&&!p.emergency&&!p.duty){
+   if(!here(p,p.home))return go(p,p.home,t,'休产假回家 · ')
+   p.action='产假照护新生儿';p.due=t+20;return
   }
   if(p.hold>t&&(p.food>=22||p.inside===1&&p.ill))return
   if(p.inside===1&&p.ill){
     if(!p.careUntil){p.careUntil=t+28+rand(34);p.action='医院候诊 · '+p.ill;p.due=t+5;return}
     if(t<p.careUntil){p.action='医院治疗 · '+p.ill;p.due=t+5;return}
-    const fee=p.emergency?12:Math.min(40,14+Math.round(String(p.ill).length*2))
-    const covered=Math.min(fee,Math.max(0,p.insurancePool||0))
-    if(covered){w.insurancePool-=covered;const self=Math.min(p.cash||0,Math.max(0,fee-covered));p.cash-=self;S[1].cash=(S[1].cash||0)+self;log('交易',p.name+' 医疗费用 ¥'+fee+'，医保报销 ¥'+covered,p,null,1)}
-    else if((p.cash||0)>0){const paid=Math.min(p.cash,fee);p.cash-=paid;S[1].cash=(S[1].cash||0)+paid;log('交易',p.name+' 支付门诊费用 ¥'+paid,p,null,1)}
+    const bill=billMedical(w,p,financeFx,{emergency:!!p.emergency})
+    log('交易',p.name+' 诊查 ¥'+bill.exam+'、治疗及用药 ¥'+bill.treatment+'；医保报销 ¥'+bill.covered+'、自付 ¥'+bill.paid+(bill.unpaid?'、救助减免 ¥'+bill.unpaid:''),p,null,1)
     const severe=/重伤|重症|肺炎|突发/.test(p.ill)
     if(severe&&chance(0.08)){
      log('生死',`🏥 ${p.name} 因「${p.ill}」在医院抢救无效，不幸离世。`,p,null,1)
@@ -1618,7 +2016,7 @@ function shopOptions(p,m,offer,radius=650){
     else if(chance(p.mood<40?.65:.4)){
      let d=pick(p.memory)?.msg||p.goal
      log('梦境',p.name+' 梦见自己站在河边，脑海里反复浮现「'+d.slice(0,44)+'」',p)
-     ask(p,'根据经历做一个短梦，梦境不代表事实')
+     sleepDream(p)
     }
    }
    return
@@ -1628,11 +2026,25 @@ function shopOptions(p,m,offer,radius=650){
    p.action='起床'
    Object.assign(p,dailyRhythm(p.age,p.id,isWeekend(w.t),p.job))
   }
-  // 轻症由年龄、病情和健康决定居家休养或门诊；重症、儿童和高龄者直接就医。
+  // 轻症由年龄、病情和健康决定居家休养、就近去社区急救站或去医院；重症、儿童和高龄者直接去医院。
+  const clinicInst=(w.institutions||[]).find(i=>i.kind==='clinic_sub')
   if(p.ill&&p.age>=6&&p.inside!==1&&!p.emergency&&!p.duty){
+   const urgent=/重伤|重症|肺炎|突发|骨折|高烧/.test(p.ill)||p.health<48||p.age>=70||p.age<12
    if(!p.illPlan){
-    const urgent=/重伤|重症|肺炎|突发|骨折|高烧/.test(p.ill)||p.health<48||p.age>=70||p.age<12
-    p.illPlan={mode:urgent?'hospital':((p.id+day)%5<2?'home':'hospital'),since:t}
+    const nearClinic=!urgent&&clinicInst&&Math.hypot(p.x-clinicInst.x,p.y-clinicInst.y)<Math.hypot(p.x-B[1].x,p.y-B[1].y)*1.15
+    p.illPlan={mode:urgent?'hospital':nearClinic?'clinic':((p.id+day)%5<2?'home':'hospital'),since:t}
+   }
+   if(p.illPlan.mode==='clinic'&&clinicInst){
+    if(Math.hypot(p.x-clinicInst.x,p.y-clinicInst.y)>78){
+     if(walkToInst(p,clinicInst,'🤒 前往'+clinicInst.name+'就诊')){p.due=t+10;return}
+    }else{
+     const fee=18,paid=Math.min(fee,p.cash||0)
+     if(paid>0){p.cash-=paid;S[53].cash=(S[53].cash||0)+paid;financeFx(residentAccount(p,p.at??1),53,paid,'社区急救站诊疗',true)}
+     clinicInst.treatedCount=(clinicInst.treatedCount||0)+1
+     log('健康',`🚑 ${p.name} 在「${clinicInst.name}」接受社区急救医生诊治（缴费 ¥${paid}），症状已缓解`,p,null,1)
+     delete p.ill;delete p.illPlan;delete p.illUntil;delete p.careUntil
+     p.health=Math.max(p.health,82);p.energy=Math.max(55,p.energy||55);p.action='社区急救站诊疗康复';p.due=t+15;return
+    }
    }
    if(p.illPlan.mode==='home'&&p.home!=null){
     if(!here(p,p.home))return go(p,p.home,t,'回家休养 · ')
@@ -1753,9 +2165,10 @@ function shopOptions(p,m,offer,radius=650){
   if(p.partner!=null){
    let q=P[p.partner]
    if(!q.dead&&p.id<q.id&&m>1120)intimate(p,q)
-   if(p.home!=null&&!q.dead&&p.inside===h&&q.inside===h&&t-p.since>4320&&p.id<q.id&&P.length<200&&p.cash+q.cash>250&&p.age>=20&&p.age<46&&q.age>=20&&q.age<46&&!p.pregnancy&&!q.pregnancy&&!(p.postpartumUntil>t)&&!(q.postpartumUntil>t)&&chance(.05)){
+   const popPolicy=activePopulationPolicy(w),aliveNow=P.reduce((n,x)=>n+(!x.dead?1:0),0)
+   if(p.home!=null&&!q.dead&&p.inside===h&&q.inside===h&&t-p.since>4320&&p.id<q.id&&aliveNow<popPolicy.maxPopulation&&p.cash+q.cash>=popPolicy.cashThreshold&&p.age>=20&&p.age<46&&q.age>=20&&q.age<46&&!p.pregnancy&&!q.pregnancy&&!(p.postpartumUntil>t)&&!(q.postpartumUntil>t)&&chance(popPolicy.birthChance)){
     const mother=p.sex==='女'?p:q.sex==='女'?q:p,father=mother===p?q:p
-    mother.pregnancy={father:father.id,start:t,dueAt:t+9*1440,checked:false}
+    mother.pregnancy={father:father.id,start:t,dueAt:t+9*1440,checked:false,policy:popPolicy.key}
     mother.mood=clamp(mother.mood+12);father.mood=clamp(father.mood+12)
     feel(mother,'欣喜',55);feel(father,'欣喜',55)
     relation(mother,father).trust=clamp(relation(mother,father).trust+3)
@@ -1783,6 +2196,57 @@ function shopOptions(p,m,offer,radius=650){
    p.shop=p.site=h;p.job='个体店主';p.product=pick(['面包','便当']);p.cash-=150;S[h].cash+=150
    log('交易',p.name+' 发现附近有早餐需求，投入150元开了'+p.product+'店。',p)
   }
+  // 全城所有独立公共机构（卫戍营/派出所/消防站/社区急救站/法院/监狱/彩票中心/公共停车场）真实值勤与巡防闭环
+  if(p.instId&&!p.emergency&&!p.duty){
+   const inst=(w.institutions||[]).find(i=>i.id===p.instId)
+   if(inst){
+    const is24h=['fire','police_sub','clinic_sub','army','prison'].includes(inst.kind)
+    const onShift=is24h?((p.id%2===0)?(m>=450&&m<1170):(m>=1170||m<450)):inst.kind==='lottery'?(m>=480&&m<1260):(m>=480&&m<1140)
+    if(onShift){
+     p.publicDutyDay=day;p.publicDutyJob=p.job
+     const distInst=Math.hypot(p.x-inst.x,p.y-inst.y)
+     const severeWeather=[3,4,7,8].includes(w.weather)
+     // 派出所/卫戍营/消防站轮流开展真实街面巡防与消防巡检
+     if(['police_sub','army','fire'].includes(inst.kind)&&distInst<=85&&t>=(p.nextPatrolAt||0)&&(severeWeather||chance(.22))){
+      const targets=B.filter(b=>b&&b.id!==10&&!b.closed&&(inst.kind==='fire'?(b.id===0||b.id===3||b.id===6||b.id>=baseCount):true))
+       .sort((a,b)=>Math.hypot(a.x-inst.x,a.y-inst.y)-Math.hypot(b.x-inst.x,b.y-inst.y)).slice(0,8)
+      const tgt=targets.length?pick(targets):B[11]
+      if(tgt){
+       p.nextPatrolAt=t+50+rand(35)
+       inst.patrolCount=(inst.patrolCount||0)+1
+       const tag=inst.kind==='army'?(severeWeather?'抢险巡防 · ':'环城国防巡防 · '):inst.kind==='fire'?'商铺消防巡检 · ':'辖区治安巡防 · '
+       return go(p,tgt.id,t,tag)
+      }
+     }
+     if(distInst>78){
+      if(walkToInst(p,inst,'前往'+inst.name+'值勤')){p.due=t+15;return}
+     }
+     const dutyDesc={
+      clinic_sub:'急救站值守 · 接诊待命',
+      police_sub:'派出所值班 · 治安受理',
+      army:severeWeather?'卫戍营防灾战备值守':'卫戍营执勤 · 战备值守',
+      fire:'消防站值守 · 器材战备',
+      court:'人民法院审理案件',
+      prison:'监狱执勤巡查',
+      lottery:'彩票中心柜台售彩',
+      parking:'公共停车场引导收费',
+     }[inst.kind]||'在岗值勤'
+     p.action=`${inst.name} · ${dutyDesc}`
+     p.due=t+18+rand(15)
+     return
+    }
+   }
+  }
+  // 早市真实摊主营业闭环（06:00–11:00 农场/待业居民到早市摆摊卖鲜果早餐，让早市真正活起来）
+  if(m>=360&&m<660&&!p.emergency&&!p.duty&&!p.instId&&p.age>=18&&p.age<68&&(p.job==='待业'||p.site===4||p.site===5)){
+   const marketVendors=P.filter(x=>!x.dead&&(x.at===48||x.dest===48)&&/摆摊/.test(x.action||'')).length
+   if((p.at===48&&/摆摊/.test(p.action||''))||(marketVendors<2&&chance(.06))){
+    if(!here(p,48))return go(p,48,t,'前往早市摆摊 · ')
+    p.action='在早市摆摊卖鲜果早餐';p.due=t+20
+    if(S[0]?.stock){S[0].stock.水果=Math.min(30,(S[0].stock.水果||0)+1)}
+    return
+   }
+  }
   if(working(p,m,t)){
    if(!here(p,p.site)){
     if(p.job==='学生'&&p.age<12&&p.dropDay!==day&&!p.escortRole){
@@ -1805,20 +2269,15 @@ function shopOptions(p,m,offer,radius=650){
     const patient=P.find(x=>x.id!==p.id&&!x.dead&&x.ill&&x.inside===p.site)
     if(patient)p.action='工作中 · 医生 · 为'+patient.name+'诊病'
    }
-   if(p.job!=='学生'&&p.site<baseCount){
+   if(p.job!=='学生'&&p.site!=null&&p.site<baseCount){
     produce(p)
     if(p.paid!==day){
      const jb=String(p.job||'')
-     const sk=Math.floor((p.skills?.[p.major]||0)/15)
-     const baseWage=/董事长|大亨|老板|农场主|主理人/.test(jb)||p.shop!=null?50
-      :/医生|银行职员|设备工程师|律师|会计|科技/.test(jb)?64+sk*3
-      :/警察|民警|消防员|法官|审批员|监察员|教师/.test(jb)?46+sk*2
-      :/厨师|工匠|维修工|调酒师|技工|专员/.test(jb)?34+sk*2
-      :22+Math.min(8,sk)
      const career=p.career??={site:p.site,days:0,grade:0,satisfaction:65}
      if(career.site!==p.site){career.site=p.site;career.days=0;career.grade=0}
-     const payDue=baseWage+career.grade*3
-     let shop=S[p.site],pay=Math.min(shop.cash,payDue)
+     const payDue=paySchedule(p,t).day
+     const settlement=payWage(w,p,p.site,payDue,financeFx)
+     const pay=settlement.gross
      career.lastPay=pay;career.paidAt=t
      career.satisfaction=Math.round(clamp(career.satisfaction+(pay<payDue?-10:2)))
      career.efficiency=Math.round(clamp(45+(p.skills?.[p.major]??0)*.3+p.energy*.2))
@@ -1827,12 +2286,15 @@ function shopOptions(p,m,offer,radius=650){
       career.grade++
       log('成长',p.name+' 获得岗位晋升，职级 '+career.grade,p,null,p.site)
      }
-     p.paid=day;p.cash+=pay;shop.cash-=pay;budgetEntry(p,t,'income',pay);log('交易',p.name+'（'+jb+'）领取了 ¥'+pay+' 日薪',p)
+     p.paid=day
+     if(pay>0)log('交易',p.name+'（'+jb+'）日薪税前 ¥'+pay+'，到账 ¥'+settlement.net,p,null,p.site)
      if(p.skills&&p.major)p.skills[p.major]=Math.min(100,(p.skills[p.major]||0)+1)
     }
    }
    return
   }
+  if(checkFollowThrough(p))return
+  if(p.age>=18&&Object.keys(p.rel).some(id=>returnFavor(p,P[id])))return
   if(p.age>=6&&p.hygiene<30&&p.home!=null){
    if(!here(p,h))return go(p,h,t,'回家洗澡换衣 · ')
    p.hygiene=100;p.mood=clamp(p.mood+3);p.action='在家洗澡换衣';p.due=t+20
@@ -1845,8 +2307,7 @@ function shopOptions(p,m,offer,radius=650){
   if(p.age>=18&&m>=1110&&m<1280&&p.site!=null&&p.site!==11&&p.job!=='待业'&&p.job!=='退休居民'&&p.energy>28&&(p.action==='加班赶进度'||chance(.08))){
    if(p.inside!==p.site)return go(p,p.site,t,'回去加班 · ')
    p.action=p.food<45?'加班 · 晚饭还没吃':'加班赶进度'
-   const employer=S[p.site],overtimePay=Math.min(8,Math.max(0,employer?.cash||0))
-   if(overtimePay){employer.cash-=overtimePay;p.cash+=overtimePay;budgetEntry(p,t,'income',overtimePay)}
+   payWage(w,p,p.site,Math.round(paySchedule(p,t).day*1.5/8),financeFx,'一小时加班工资')
    p.energy=clamp(p.energy-4);p.due=t+35
    if(p.food<42&&chance(.55)){p.due=t+10;return go(p,S[3].stock.便当?3:0,t,'加班后去买夜宵 · ')}
    return
@@ -1854,7 +2315,7 @@ function shopOptions(p,m,offer,radius=650){
   if(p.age>=18&&m>=1220&&m<1350&&p.food<52&&p.cash>=14&&p.home!=null){
    const foodSite=S[3].stock.便当?3:0
    if(p.inside!==foodSite)return go(p,foodSite,t,'深夜去买夜宵 · ')
-   if(p.cash>=14){p.cash-=14;p.food=clamp(p.food+35);p.mood=clamp(p.mood+5);p.action='吃夜宵';p.due=t+20;log('日常',p.name+' 下班太晚还没吃饭，去买了份热腾腾的夜宵',p,null,foodSite);return}
+   if(p.cash>=ECONOMY.lunch){p.cash-=ECONOMY.lunch;S[foodSite].cash+=ECONOMY.lunch;financeFx(residentAccount(p,foodSite),foodSite,ECONOMY.lunch,'夜宵',true);p.food=clamp(p.food+35);p.mood=clamp(p.mood+5);p.action='吃夜宵';p.due=t+20;log('日常',p.name+' 下班太晚还没吃饭，去买了份热腾腾的夜宵',p,null,foodSite);return}
   }
   if(p.age>=18&&m>=1050&&m<1300&&p.site!==42&&p.visit!==day&&p.cash>=30&&(p.inside===42||affordable(p,12)&&chance(.13))){
    if(p.inside!==42)return go(p,42,t)
@@ -1869,8 +2330,58 @@ function shopOptions(p,m,offer,radius=650){
   if(m>p.bed-homeLead){if(!here(p,h))return go(p,h,t);p.action='准备睡觉';return}
   leisure(p,m)
  }
+ function payChildAllowance(t){
+  const policy=activePopulationPolicy(w),perDay=policy.childDailyAllowance||0
+  if(!perDay||t%1440!==600)return
+  let paid=0,count=0
+  for(const child of P){
+   if(child.dead||child.age>=6||S[53].cash<perDay)continue
+   const guardian=(child.parents||[]).map(i=>P[i]).find(p=>p&&!p.dead&&p.home===child.home)||P.find(p=>!p.dead&&p.home===child.home&&p.age>=18)
+   if(!guardian)continue
+   S[53].cash-=perDay;guardian.cash=(guardian.cash||0)+perDay;paid+=perDay;count++
+   financeFx(53,residentAccount(guardian,guardian.home??guardian.inside??guardian.at),perDay,'育儿津贴')
+  }
+  if(paid){w.lifeStats??={};w.lifeStats.subsidiesPaid=(w.lifeStats.subsidiesPaid||0)+paid;log('政务',`🍼 《${policy.title}》向 ${count} 名学龄前儿童发放每日育儿津贴共 ¥${paid}`,null,null,53)}
+ }
+ function admitManagedMigrants(t){
+  const d=ensureDemography(w),policy=activePopulationPolicy(w),quota=policy.migrationQuota||0
+  if(!quota||t%1440!==660||P.length>=240)return
+  const recent=d.migrants.filter(x=>x>t-30*1440).length,census=populationCensus(w)
+  if(recent>=quota||census.pressure||census.unemploymentRate>.16||census.alive>=policy.maxPopulation||S[53].cash<(policy.relocationGrant||0))return
+  const usedNames=new Set(P.map(x=>x.name)),homes=[]
+  for(let h=12;h<=41;h++)if(B[h])homes.push([h,P.filter(p=>!p.dead&&p.home===h).length])
+  if(!homes.length)return
+  homes.sort((a,b)=>a[1]-b[1]||a[0]-b[0]);const home=homes[0][0],age=22+rand(14)
+  const jobsPool=['医生','教师','工匠','维修工','厨师','超市员工','农场工人','银行职员']
+  jobsPool.sort((a,b)=>P.filter(p=>!p.dead&&p.job===a).length-P.filter(p=>!p.dead&&p.job===b).length)
+  const job=jobsPool[0],n=person(P.length,job,home,t,age,usedNames)
+  usedNames.add(n.name);n.born-=rand(365)*1440;n.idCard=genIdCard(n);const grant=Math.min(policy.relocationGrant||0,S[53].cash);S[53].cash-=grant;n.cash=grant;n.originCity='政府青年安居计划'
+  n.inside=null;n.at=11;n.x=B[11].x+rand(80)-40;n.y=B[11].road.y+walkY;n.action='青年人才落户小镇';appearance(n,P);educate(n);ensureEmotions(n);P.push(n);reflect(n,P,t,log);recordDemographic(w,'migrant',t)
+  if(grant>0)financeFx(53,residentAccount(n,home),grant,'安居补贴')
+  log('政务',`🌱 《${policy.title}》引进 ${age} 岁${job} ${n.name}，安排入住${B[home].name}并提供安居补贴 ¥${grant}`,n,null,53)
+ }
  function step(){
   let t=++w.t
+  if(t%1440===480){
+   const homes=new Map();for(const p of P)if(!p.dead&&p.home!=null){if(!homes.has(p.home))homes.set(p.home,[]);homes.get(p.home).push(p)}
+   let count=0,amount=0
+   let groceryUnits=0,groceryCost=0,groceryHomes=0
+   const foodPrices=Object.fromEntries(['鸡蛋','蔬菜','面包','水果'].map(item=>[item,itemPrice(w,0,item)]))
+   for(const [home,members] of homes){
+    const moved=settleHousehold(members,t);count+=moved.length;amount+=moved.reduce((s,x)=>s+x.amount,0);if(moved.length)(w.householdLedger??=[]).push(...moved)
+    const plan=planHouseholdGroceries(members,S[0].stock,foodPrices);if(!plan.items.length)continue
+    const keeper=members.filter(p=>p.age>=18&&p.job!=='学生').sort((a,b)=>b.age-a.age)[0]||members[0]
+    for(const {item,count:qty,price} of plan.items){
+     let needMoney=qty*price
+     for(const payer of members.filter(p=>p.age>=18).sort((a,b)=>(b.cash||0)-(a.cash||0))){const room=Math.max(0,(payer.cash||0)-HOUSEHOLD_RULES.payerBuffer-10),paid=Math.min(needMoney,Math.floor(room));if(paid<=0)continue;payer.cash-=paid;needMoney-=paid}
+     S[0].stock[item]-=qty;S[0].cash+=qty*price;keeper.bag[item]=(keeper.bag[item]||0)+qty;groceryUnits+=qty;groceryCost+=qty*price
+    }
+    groceryHomes++;(w.householdLedger??=[]).push({kind:'grocery',home,t,items:plan.items.map(x=>[x.item,x.count]),cost:plan.cost})
+   }
+   if(w.householdLedger?.length>400)w.householdLedger.splice(0,w.householdLedger.length-400)
+   if(amount)log('家庭',`🏠 今日家庭内部互助：${count} 笔共 ¥${amount}，用于赡养儿童、老人和暂时低收入成员`,null,null,12)
+   if(groceryUnits)log('交易',`🛒 家庭共同采购：${groceryHomes} 户在超市补充 ${groceryUnits} 份基础食材，共 ¥${groceryCost}`,null,null,0)
+  }
   for(const p of P)if(!p.dead&&p.duty){
    p.publicDutyDay=Math.floor(t/1440);p.publicDutyJob=p.job
   }
@@ -1881,10 +2392,8 @@ function shopOptions(p,m,offer,radius=650){
     if(ask(p,pending.kind==='神谕'?'回应神谕':pending.kind==='托梦'?'感受托梦':'梦醒回想',undefined,undefined,true)===true)delete p.oraclePending
    }
   }
-  if(live&&t%1440===515){
-   const mayor=P.find(p=>!p.dead&&!p.prison&&p.job==='市长')
-   if(mayor)ask(mayor,'结合无房居民、客流、空铺和市政财政，提出一项政府招标。如建议住房，actionTool 填 tool:"city_tender",kind:0。其他项目填 tool:"city_tender",industryKey 为目录内行业，zone 可填片区编号 0 至 3 或省略，reason 用一句话说明。可以放弃提案。')
-  }
+  if(live&&t%1440===510){aiAuto.askMayorDailyReview()}
+  if(live&&t%1440===900){aiAuto.tickOwnerBusinessReview()}
   // 使用世界绝对分钟，跳时和载入存档后仍在同一分钟到期。
   for(const p of P)if(!p.dead&&p.deathAt!=null&&t>=p.deathAt){
    p.reaction={t,kind:'生死',text:'神谕预告的生命期限已到。'}
@@ -1892,52 +2401,46 @@ function shopOptions(p,m,offer,radius=650){
   }
  function survivalCrisisCheck(){
   if(!live||w.t%15!==0||w.speed>5)return
-  let best=null,bestScore=0,bestTask=''
+  const candidates=[]
   const closedCount=(w.plots||[]).filter(l=>l&&l.open&&l.closed).length
   for(const p of P){
    if(!p||p.dead||p.age<18||p.emergency||p.duty||p.journey||p.hold>w.t||p.escortRole||p.commandTrip||p.chat||p.chatWith!=null||p.action==='睡觉'||p.action==='午睡')continue
    if(p.prison&&p.prison.until>w.t)continue
-   if(p.lastCrisisThink&&w.t-p.lastCrisisThink<360)continue
+   if(p.needDecision?.status==='思考中'||(p.lastCrisisThink!=null&&w.t-p.lastCrisisThink<360))continue
    let score=0,prompt=''
    const ownedShop=(w.shops||[]).find(s=>s&&s.boss===p.id)
-   if(p.energy<=30){
-    score=110+(30-p.energy)
-    prompt=`【体力不足】体力 ${Math.round(p.energy)}，饱腹 ${Math.round(p.food)}，正${p.action}。先停工，找地方坐下、补充食物或休息，若身体不适则就医。只写 thought 和 strategy，说明接下来怎么照顾自己。`
-   }else if((p.hydration??100)<=27){
-    score=108
-    prompt='【口渴】需要喝水。请写下 thought、strategy，并考虑附近饮水点。'
+   if(p.energy<=30||p.resting)continue
+   if((p.ill||p.health<60)&&p.inside!==1&&!(p.path&&p.dest===1)){
+    score=112+(100-p.health)*.2
+    prompt=`【身体不适分析】健康度 ${Math.round(p.health)}，${p.ill||'身体不适'}。可用 see_doctor 去医院，或暂缓观察。`
    }else if(p.cash<8&&((p.reliefCount||0)>=3||p.food<36)){
     score=105+(36-Math.min(36,p.food))
-    prompt=`【生存绝境】你现在只剩 ¥${Math.round(p.cash)}、饱腹度 ${Math.round(p.food)}，政府救急补贴已领 ${p.reliefCount||0}/3 次！请完全按你的性格与勤懒习惯决定怎么活下去：勤快的调用 actionTool（part_time 打零工、find_job 找工作、bank_loan 贷款），爱偷懒/脸皮厚的可以 beg_money 找人要钱蹭饭。输出 thought、strategy 并付诸行动。`
-   }else if(p.food<36&&!['便当','面包','蔬菜','鸡蛋','水果','果干','鲜鱼'].some(k=>(p.bag?.[k]||0)>0)){
-    score=92+(36-Math.min(36,p.food))
-    prompt=`【饥饿求生分析】你现在肚子很饿（饱腹度 ${Math.round(p.food)}），身上没带食物，现金余额 ¥${Math.round(p.cash)}。按你的性格整体分析怎么填饱肚子：有钱可直接去 0慢慢超市 / 3餐厅 / 48早市（填 go）吃饭买粮；缺钱可选择 part_time 打零工赚钱、beg_money 找熟人或路人要钱蹭饭。请输出 thought 与 strategy。`
-   }else if(p.ill||(p.health||100)<65){
-    score=86+(100-(p.health||70))*0.2
-    prompt=`【身体不适分析】你现在身体状况不好（${p.ill||'健康度 '+Math.round(p.health)}，体力 ${Math.round(p.energy)}，余额 ¥${Math.round(p.cash)}）。请结合处境自主决定：立刻用 actionTool.see_doctor 去医院看病、回家休养，还是缺医药费先打零工(part_time)/找人要钱(beg_money)？输出 thought 与 strategy。`
+    prompt=`【生存绝境】只剩 ¥${Math.round(p.cash)}，饱腹 ${Math.round(p.food)}，救急补贴已领 ${p.reliefCount||0}/3 次。可选 part_time、find_job、bank_loan 或 beg_money。`
+   }else if(p.food<36&&!stapleFood.some(k=>p.bag[k]>0)&&!(p.path&&[0,3,48].includes(p.dest))){
+    score=92+(36-p.food)
+    prompt='【饥饿求生分析】身上没带食物。有钱可以 go 到 0超市、3餐厅或48早市，缺钱可打零工(part_time)或求助(beg_money)。'
+   }else if(ownedShop&&ownedShop.cash<25){
+    score=99
+    prompt=`【经营告急】店铺资金只剩 ¥${Math.round(ownedShop.cash)}。可考虑贷款(bank_loan)、兼职(part_time)贴补，或暂缓。`
    }else if((p.mood??60)<32){
     score=74
-    prompt=`【状态低落分析】你现在状态很差（心情 ${Math.round(p.mood)}、体力 ${Math.round(p.energy)}、余额 ¥${Math.round(p.cash)}、职业：${p.job}）。结合自身性格与处境想一想：是该去赚钱改善生活（part_time / find_job / open_shop）、找朋友倾诉放松，还是偷懒摆烂？请输出 thought、strategy 并按需调用 actionTool。`
-   }else if((p.job==='自由职业'||p.job==='无业'||p.home==null)&&p.cash<55){
+    prompt='【状态低落分析】心情低落。考虑回家休息（go 填自己的住所编号）、打零工(part_time)、求职(find_job)或先保持现状。'
+   }else if((['自由职业','无业','待业'].includes(p.job)||p.home==null)&&p.cash<55){
     score=68
-    prompt=`【立足困境】你目前${p.home==null?'没有固定住所':'租/住处不稳定'}且职业为「${p.job}」（余额 ¥${Math.round(p.cash)}），认真盘算如何在拾光城扎根活下去：打零工(part_time)、求职进店(find_job)、租房(rent_home)或发短视频找机会？请给出 thought、strategy 并按需调用 actionTool。`
-   }else if(ownedShop&&ownedShop.cash<25){
-    score=60
-    prompt=`【经营告急】你经营的店铺资金只剩 ¥${Math.round(ownedShop.cash)}，面临亏空倒闭风险！盘算如何自救：银行贷款周转(bank_loan)、发短视频引流/投流(postVideo)还是兼职贴补(part_time)？`
-   }else if(p.cash>=180&&closedCount>0&&!ownedShop&&chance(0.18)){
+    prompt='【立足困境】工作或住所不稳。可考虑打零工(part_time)、求职(find_job)或租房(rent_home)。'
+   }else if(p.cash>=180&&closedCount>0&&!ownedShop&&chance(.18)){
     score=52
-    prompt=`【创业机遇】你手头攒了 ¥${Math.round(p.cash)}，城里正好有 ${closedCount} 家低价法拍空铺！结合你的性格，决定是继续稳健攒钱，还是调用 actionTool.open_shop 抄底开一家自己的店创业？`
+    prompt=`【创业机遇】城里有 ${closedCount} 家法拍空铺。考虑继续攒钱或开店(open_shop)。`
    }
-   if(score>bestScore){bestScore=score;best=p;bestTask=prompt}
+   if(score)candidates.push({p,score,prompt})
   }
-  if(best&&bestTask){
-   const reason=bestTask.match(/^【([^】]+)】/)[1]
-   const nearby=perceive(w,best,road.vehicles())
-   const task=bestTask+' 当前感知：'+JSON.stringify({body:nearby.body,environment:nearby.environment})
-   if(ask(best,task)===true){
-    best.lastCrisisThink=w.t
-    best.needDecision={t:w.t,reason,status:'思考中'}
-   }
+  candidates.sort((a,b)=>b.score-a.score)
+  for(const {p,prompt} of candidates){
+   if(ask.canAsk&&!ask.canAsk(p,prompt))continue
+   if(ask(p,prompt)!==true)break
+   p.lastCrisisThink=w.t
+   p.needDecision={t:w.t,reason:prompt.match(/^【([^】]+)】/)[1],status:'思考中'}
+   break
   }
  }
   cityRhythm(w,log,observe)
@@ -1946,7 +2449,7 @@ function shopOptions(p,m,offer,radius=650){
    ;(w.cityTrends??=[]).push({t,人口:view.人口,平均健康:view.平均健康,失业率:view.失业率,国库:view.国库})
    if(w.cityTrends.length>30)w.cityTrends.shift()
   }
-  city.tick();os.tick();transit.tick();we.tick();videos.tick();life.tick();soc.tick();road.tick();survivalCrisisCheck();talkStep()
+  city.tick();os.tick();transit.tick();we.tick();videos.tick();life.tick();soc.tick();road.tick();tickCreation(w,log);if(t%60===0){driveCreationSociety(w,P,{live,ask,log});tickGameplayPlus(w,log)}survivalCrisisCheck();talkStep()
   // 家居配送：到点送进家里，装修评分上涨；居民也会按存款自主置办家具闭环
   if(w.homeDeco)for(const [did,d] of Object.entries(w.homeDeco)){
    if(!d||!d.pending?.length)continue
@@ -2056,17 +2559,17 @@ function shopOptions(p,m,offer,radius=650){
   if(t%35===0){
    const used=new Set(P.filter(x=>!x.dead&&(x.inside===47||x.path&&x.dest===47)&&x.hotelRoom).map(x=>x.hotelRoom))
    const free=HOTEL_ROOMS.find(r=>!used.has(r))
-   const roomFee=Math.max(12,S[47]?.price||30),halfFee=Math.ceil(roomFee/2)
+   const roomFee=Math.max(12,S[47]?.price||ECONOMY.hotel),halfFee=Math.ceil(roomFee/2)
    if(free&&used.size<4){
     const okGuest=x=>x&&!(x.chat>t)&&!x.path&&!x.activity&&!x.escortRole&&x.meeting==null&&!x.dead&&x.age>=18&&!x.duty&&!x.emergency&&!x.mourning&&!x.prison&&!x.ill&&(x.emotions?.悲痛||0)<25&&!(x.hold>t)&&x.inside!==47&&x.dest!==47&&x.at!==10&&x.action!=='睡觉'
     const pairs=P.filter(p=>okGuest(p)&&p.partner!=null&&p.id<p.partner&&p.cash>=halfFee&&okGuest(P[p.partner])&&P[p.partner].cash>=halfFee)
     const pair=pairs.length?pick(pairs):null
     // 房价过高时客人会望而却步，价格适中或优惠时入住意愿明显提高
-    const demand=roomFee<=24?.65:roomFee<=38?.42:roomFee<=52?.2:.08
+    const demand=roomFee<=120?.65:roomFee<=180?.42:roomFee<=260?.2:.08
     if(pair&&chance(demand)){
      const q=P[pair.partner]
      for(const x of [pair,q]){
-      x.date=x===pair?q.id:pair.id;x.hotelRoom=free;x.cash-=halfFee;S[47].cash+=halfFee
+      x.date=x===pair?q.id:pair.id;x.hotelRoom=free;x.cash-=halfFee;S[47].cash+=halfFee;financeFx(residentAccount(x,47),47,halfFee,'旅店住宿',true)
       go(x,47,t,'前往松风酒店 '+free+' 房 · ');x.hold=t+1;x.stay=t+95
      }
      w.hotelRegistry.unshift({roomNo:free,names:[pair.name,q.name],idCards:[pair.idCard,q.idCard],ids:[pair.id,q.id],checkIn:t,checkOut:t+95,fee:roomFee,note:'伴侣度假入住'})
@@ -2077,7 +2580,7 @@ function shopOptions(p,m,offer,radius=650){
      const singles=P.filter(x=>okGuest(x)&&x.cash>=singleFee)
      const guest=singles.length?pick(singles):null
      if(guest){
-      guest.hotelRoom=free;guest.cash-=singleFee;S[47].cash+=singleFee
+      guest.hotelRoom=free;guest.cash-=singleFee;S[47].cash+=singleFee;financeFx(residentAccount(guest,47),47,singleFee,'旅店住宿',true)
       go(guest,47,t,'入住松风酒店 '+free+' 房 · ');guest.hold=t+1;guest.stay=t+80
       w.hotelRegistry.unshift({roomNo:free,names:[guest.name],idCards:[guest.idCard],ids:[guest.id],checkIn:t,checkOut:t+80,fee:singleFee,note:'商务/休息单人入住'})
       if(w.hotelRegistry.length>60)w.hotelRegistry.length=60
@@ -2100,76 +2603,27 @@ function shopOptions(p,m,offer,radius=650){
     }
    }
   }
-  // 宏观经济增长飞轮：外贸出口创汇 + 短视频/高铁/机场外地文旅消费（打破封闭零和货币池，让企业、居民与政府同步越赚越多！）
+  // 城内真实经济内循环：市政设施养护与民生消耗（消耗市政/工坊库存，拉动城内工厂真实采购订单，绝不凭空印钱！）
   w.economy??={gdp:0,exportTotal:0,tourismTotal:0,dayExport:0,dayTourism:0}
   const mNow=t%1440
-  // 1) 每日 16:00 外贸出口与跨城商业订单：实业、农场、工矿、写字楼、科技企业向城外大市场赚取真实增量资金
-  if(mNow===960){
-   let expTotal=0,expTax=0,expBonus=0,expBiz=0,activeFirms=0
-   const routeBonus=1+Math.min(1.5,(w.routes||[]).reduce((n,r)=>n+(r.stops?.length||0),0)*0.12)
-   for(const [sid,shop] of S.entries()){
-    if(!shop||sid===53||sid===54||sid===8||sid===1||sid===9)continue
-    const b=B[sid];if(!b)continue
-    const lot=sid>=baseCount?w.plots[sid-baseCount]:null
-    if(lot&&(!lot.open||lot.closed))continue
-    const isProd=[4,5,6].includes(sid)||b.kind>=3
-    if(!isProd)continue
-    const staff=P.filter(x=>!x.dead&&x.site===sid&&!(x.prison&&x.prison.until>t))
-    const owner=shop.boss!=null?P[shop.boss]:null
-    const headcount=Math.max(1,staff.length+(owner&&!owner.dead?1:0))
-    const gross=Math.round((16+headcount*14+rand(12))*routeBonus)
-    const tax=Math.max(2,Math.round(gross*0.14))
-    const bonusPool=Math.round(gross*0.24)
-    const firmNet=gross-tax-bonusPool
-    shop.cash+=firmNet
-    if(S[53])S[53].cash+=tax
-    const earners=staff.length?staff:(owner&&!owner.dead?[owner]:[])
-    if(earners.length){
-     const each=Math.max(1,Math.floor(bonusPool/earners.length))
-     for(const e of earners)e.cash+=each
-     expBonus+=each*earners.length
-    }else shop.cash+=bonusPool
-    expTotal+=gross;expTax+=tax;expBiz+=firmNet;activeFirms++
-   }
-   if(expTotal>0){
-    w.economy.exportTotal+=expTotal;w.economy.gdp+=expTotal;w.economy.dayExport=expTotal
-    log('经济',`📦 外贸创汇：${activeFirms} 家实业/农场完成跨城订单，为拾光城净赚城外资金 ¥${expTotal}（企业留存 ¥${expBiz} · 员工绩效 ¥${expBonus} · 出口税收 ¥${expTax}，国库 ¥${S[53]?.cash||0}）！`,null,null,53)
-   }
-  }
-  // 2) 每日 13:00 & 20:30 网红文旅与高铁/机场外地客流消费：爆款短视频 + 交通枢纽把城外游客消费资金源源不断引入服务业与国库
-  if(mNow===780||mNow===1230){
-   const hotViews=(w.videos||[]).reduce((s,v)=>s+(v.views||0),0)
-   const viralBoost=1+Math.min(2.2,Math.sqrt(hotViews/1200))
-   const transitBoost=1+Math.min(1.6,(w.routes||[]).reduce((n,r)=>n+(r.stops?.length||0),0)*0.15)
-   const venues=[]
-   for(const [sid,shop] of S.entries()){
-    if(!shop||sid===53||sid===54||sid===8||sid===1||sid===9)continue
-    const b=B[sid];if(!b)continue
-    const lot=sid>=baseCount?w.plots[sid-baseCount]:null
-    if(lot&&(!lot.open||lot.closed))continue
-    if([0,3,42,45,46,47,48,49].includes(sid)||b.kind>=3)venues.push([sid,shop,b])
-   }
-   if(venues.length){
-    const pickCount=Math.min(venues.length,4+rand(4))
-    let tourTotal=0,tourTax=0,tourBiz=0
-    for(let k=0;k<pickCount;k++){
-     const [sid,shop]=venues[(Math.floor(t/60)+k*3)%venues.length]
-     const spend=Math.round((14+rand(18))*viralBoost*transitBoost)
-     const tax=Math.max(2,Math.round(spend*0.16))
-     const net=spend-tax
-     shop.cash+=net
-     if(S[53])S[53].cash+=tax
-     // 服务业店主与员工即时获客提成
-     const staff=P.filter(x=>!x.dead&&x.site===sid&&!(x.prison&&x.prison.until>t))
-     if(staff.length){
-      const tip=Math.max(1,Math.floor(net*0.18/staff.length))
-      for(const e of staff){e.cash+=tip;shop.cash=Math.max(0,shop.cash-tip)}
-     }
-     tourTotal+=spend;tourTax+=tax;tourBiz+=net
+  if(mNow===540||mNow===960){
+   // 市政日常道路/路灯/学校/医院维护真实消耗建材与钢材，工坊消耗工业原料，让下游库存真正流动起来
+   const govStock=S[53]?.stock
+   if(govStock){
+    for(const k of ['建材','钢材','原煤','木材','家具']){
+     if((govStock[k]||0)>0)govStock[k]=Math.max(0,govStock[k]-Math.min(govStock[k],2+rand(3)))
     }
-    if(tourTotal>0){
-     w.economy.tourismTotal+=tourTotal;w.economy.gdp+=tourTotal;w.economy.dayTourism=tourTotal
-     log('经济',`🚄 文旅入境消费：受爆款短视频与高铁/航空客流带动，外地游客在拾光城消费 ¥${tourTotal}（商铺增收 ¥${tourBiz} · 文旅与站务税入国库 ¥${tourTax}，国库 ¥${S[53]?.cash||0}）！`,null,null,53)
+   }
+   const wsStock=S[6]?.stock
+   if(wsStock){
+    for(const k of ['建材','钢材','原煤','木材']){
+     if((wsStock[k]||0)>0)wsStock[k]=Math.max(0,wsStock[k]-Math.min(wsStock[k],1+rand(2)))
+    }
+   }
+   // 市政备料库（w.materials）随城市维护自然消耗，触发向城内建材/玻璃/木器厂的真实采购
+   if(w.materials){
+    for(const mat of ['木材','混凝土','玻璃','灯具']){
+     if((w.materials[mat]||0)>4)w.materials[mat]-=1
     }
    }
   }
@@ -2177,10 +2631,11 @@ function shopOptions(p,m,offer,radius=650){
   if(mNow===1260){
    let govSweep=0
    for(const gid of [1,2,9,50,51,52,54]){
-    if(S[gid]&&(S[gid].cash||0)>80){
-     const turn=Math.round(S[gid].cash-80)
-     S[gid].cash=80
-     if(S[53])S[53].cash=(S[53].cash||0)+turn
+    if(S[gid]&&(S[gid].cash||0)>ECONOMY.publicReserve){
+     const turn=S[gid].cash-ECONOMY.publicReserve
+     S[gid].cash=ECONOMY.publicReserve
+     S[53].cash=(S[53].cash||0)+turn
+     financeFx(gid,53,turn,'机构上缴')
      govSweep+=turn
     }
    }
@@ -2189,52 +2644,21 @@ function shopOptions(p,m,offer,radius=650){
    for(const emp of P){
     if(emp.dead||emp.age<18||(emp.prison?.until>t)||!pubRole.test(emp.job||'')||
        emp.publicDutyDay!==Math.floor(t/1440)||emp.publicDutyJob!==emp.job||emp.paid===Math.floor(t/1440))continue
-    const wage=28
-    if((S[53]?.cash||0)>=wage){
-     S[53].cash-=wage;emp.cash=(emp.cash||0)+wage;emp.paid=Math.floor(t/1440)
-     budgetEntry(emp,t,'income',wage);govPay+=wage;pubCnt++
-     const thresh=w.tax?.threshold??80
-     if(emp.cash>=thresh){
-      const tax=Math.min(wage,Math.max(0,Math.round(wage*(w.tax?.rate??0.10))))
-      emp.cash-=tax;S[53].cash+=tax;govTax+=tax
-     }
+    const wage=paySchedule(emp,t).day
+    if(wage>0&&(S[53]?.cash||0)>=wage){
+     const receipt=payWage(w,emp,53,wage,financeFx,'公职工资')
+     emp.paid=Math.floor(t/1440)
+     govPay+=receipt.gross;govTax+=receipt.tax;pubCnt++
     }
-   }
-   if(govTax){
-    w.tax??={threshold:80,rate:.10,bizRate:.10,collected:0,records:[]}
-    w.tax.collected=(w.tax.collected||0)+govTax
    }
    if(govSweep>0||govPay>0){
     log('政务',`🏛 市政财政统收统支：各政府机构（医院/警局/学校/监察）上缴结余 ¥${govSweep} 至国库；市政府向 ${pubCnt} 名公职人员发放薪资 ¥${govPay}（依法代扣个税 ¥${govTax} 回流国库，当前国库 ¥${Math.round(S[53]?.cash||0)}）。`,null,null,53)
    }
   }
-  // 政务大厅动态税收制度：每日 23:00 征税 + 偷漏税违法报案 + 国库充裕度动态调税率
-  if(!w.tax)w.tax={threshold:80,rate:0.10,bizRate:0.10,collected:0,records:[]}
-  if(w.tax.threshold>110&&S[53]?.cash<500)w.tax.threshold=80
-  if(t%1440===1380){
-   let dayTax=0
-   for(const p of P){
-    if(p.dead||p.age<18)continue
-    if(p.cash>w.tax.threshold){
-     const due=Math.max(1,Math.round((p.cash-w.tax.threshold)*w.tax.rate*0.12))
-     if(p.cash>=due){p.cash-=due;S[53].cash+=due;dayTax+=due}
-     else{
-      w.cases.push({kind:'偷漏税',site:53,t,suspect:p.id,victim:53,amount:due,seen:true,caller:p.id})
-      w.tax.records.unshift(`${p.name} 欠缴个人所得税 ¥${due}，已移交警局立案`)
-      if(w.tax.records.length>10)w.tax.records.length=10
-     }
-    }
-   }
-   for(const [sid,shop] of S.entries()){
-    if(!shop||sid===53||sid===54||sid===8||shop.cash<=60)continue
-    const bizDue=Math.round((shop.cash-60)*w.tax.bizRate)
-    if(bizDue>0){shop.cash-=bizDue;S[53].cash+=bizDue;dayTax+=bizDue}
-   }
-   w.tax.collected=(w.tax.collected||0)+dayTax
-   if(dayTax>0)log('政务',`政务大厅今日征收个人与商户所得税共 ¥${dayTax}（起征点 ¥${w.tax.threshold}，税率 ${Math.round(w.tax.rate*100)}%），国库余额 ¥${S[53].cash}。`,null,null,53)
-   // 动态调节税制：国库充足减税惠民，国库紧张适度上调
-   if(S[53].cash>3500&&w.tax.rate>0.08){w.tax.rate=+(w.tax.rate-0.01).toFixed(2);w.tax.threshold+=10}
-   else if(S[53].cash<900&&w.tax.rate<0.18){w.tax.rate=+(w.tax.rate+0.01).toFixed(2);w.tax.threshold=Math.max(70,w.tax.threshold-5)}
+  w.tax??={collected:0,records:[]}
+  if(t%1440===0){
+   const due=settleSalesTax(w,financeFx)
+   if(due>0)log('政务','本次按上月应税营业额结算增值税 ¥'+due,null,null,53)
   }
   // 公共安全、司法、急救与国防应急真实出警闭环（起火立刻惊醒逃生 + 滞留呛伤掉血送医 + 消防车停门外扑救）
   w.incidents??=[]
@@ -2294,19 +2718,21 @@ function shopOptions(p,m,offer,radius=650){
      const judge=court?.staffIds?.length?P[court.staffIds[0]]:null
      const offender=P.find(x=>!x.dead&&x.age>=18&&x.cash>=25&&!x.instId&&chance(.25))
      if(judge&&!judge.dead&&offender&&chance(.5)){
-      const fine=Math.min(offender.cash,20+rand(35))
+      const assessed=ECONOMY.ordinaryFine
+      const fine=Math.min(offender.cash,assessed)
       offender.cash-=fine
       if(S[53])S[53].cash+=fine
-      log('法治',`⚖ 案件移交「拾光人民法院」，法官 ${judge.name} 依法宣判并从当事人 ${offender.name} 账户扣缴罚金 ¥${fine} 入国库！`,judge,offender,53)
+      if(fine>0)financeFx(offender,53,fine,'法院罚金')
+      log('法治',`⚖ 案件移交「拾光人民法院」，法官 ${judge.name} 依法宣判并从当事人 ${offender.name} 账户实收罚金 ¥${fine}（核定 ¥${assessed}）入国库！`,judge,offender,53)
      }else{
       log('治安',`✅ ${inc.instName} 处置完毕，街区与酒店实名台账（${(w.hotelRegistry||[]).length} 条）核验正常。`,P[inc.staffIds[0]]||null,null,inc.placeId)
      }
     }else if(inc.kind==='medical'){
      const pt=inc.patientId!=null?P[inc.patientId]:null
      if(pt&&!pt.dead&&!pt.emergency&&pt.inside!==1){
+      const fee=billMedical(w,pt,financeFx,{emergency:true,location:inc.placeId})
       pt.health=Math.max(85,clamp((pt.health||50)+40));pt.energy=Math.max(60,pt.energy||60);delete pt.ill;pt.action='已康复'
-      const fee=pt.cash>=12?12:0;if(fee){pt.cash-=fee;if(S[1])S[1].cash+=fee;budgetEntry(pt,t,'medical',fee)}
-      log('医疗',`✅ ${inc.instName} 成功治愈伤员 ${pt.name}（健康恢复至 ${pt.health}${fee?'，诊费 ¥12 入医院':''}），急救小组安全归队！`,pt,P[inc.staffIds[0]]||null,inc.placeId)
+      log('医疗',`✅ ${inc.instName} 成功治愈伤员 ${pt.name}（健康恢复至 ${pt.health}，自付 ¥${fee.paid}、医保 ¥${fee.covered}），急救小组安全归队！`,pt,P[inc.staffIds[0]]||null,inc.placeId)
      }else{
       log('医疗',`✅ ${inc.instName} 完成现场急救与排查，急救小组安全归队。`,P[inc.staffIds[0]]||null,null,inc.placeId)
      }
@@ -2350,19 +2776,22 @@ function shopOptions(p,m,offer,radius=650){
   }
   // 政务大厅自主政策引擎：根据全镇经济/人口/夜生活状况颁布并轮换生效政策
   w.policies??=[{id:'init-night',title:'夜间经济繁荣令',desc:'鼓励酒吧、酒店、娱乐城晚间营业，激活夜间消费',since:w.t,active:true}]
-  if(t%1440===540){
+  let populationReviewed=null
+  if(t%1440===540){populationReviewed=reviewPopulationPolicy(w);if(populationReviewed){const {policy,census,reason}=populationReviewed;log('政务',`👶 人口季度评估：${reason}（存活 ${census.alive}，30日出生 ${census.births30} / 死亡 ${census.deaths30}，育龄伴侣 ${census.eligibleCouples}，适婚单身 ${census.singleAdults}，联谊成家 ${census.familyMatches} 对，财政 ¥${Math.round(census.treasury)}）。政府颁布《${policy.title}》：${policy.desc}`,null,null,53);pushBanner('gov',`👶 人口治理新政 · 《${policy.title}》`,policy.desc)}}
+  payChildAllowance(t);admitManagedMigrants(t)
+  if(t%1440===540&&!populationReviewed){
    const pool=[
-    {id:'tax-cut',title:'创业减税补贴令',desc:'新开商铺与小微企业首月减税，鼓励居民创新创业',effect:()=>{w.tax&&(w.tax.bizRate=Math.max(0.06,+(w.tax.bizRate-0.01).toFixed(2)))}},
+    {id:'tax-cut',title:'小微商户办税服务',desc:'为小微商户提供税务登记和起征点说明',effect:()=>{}},
     {id:'night-eco',title:'夜间经济繁荣令',desc:'扶持酒吧、夜市、娱乐城与酒店客流，延长晚间活力',effect:()=>{}},
-    {id:'green-move',title:'绿色出行奖励计划',desc:'骑自行车与乘高铁/地铁通勤居民获 ¥5 环保补贴与心情提升',effect:()=>{for(const x of P)if(!x.dead&&x.mobility==='bike'){x.cash+=5;x.mood=clamp(x.mood+5)}}},
-    {id:'food-aid',title:'菜篮子惠民稳价令',desc:'向超市拨付生鲜稳价补贴 ¥60，保障全镇居民饮食供应',effect:()=>{if(S[53].cash>120){S[53].cash-=60;S[0].cash+=60}}},
+    {id:'green-move',title:'绿色出行奖励计划',desc:'骑自行车通勤居民获 ¥50 环保补贴（城市金库支出）与心情提升',effect:()=>{for(const x of P)if(!x.dead&&x.mobility==='bike'&&S[53].cash>=50){S[53].cash-=50;x.cash+=50;x.mood=clamp(x.mood+5);financeFx(53,residentAccount(x,x.home??x.at),50,'绿色出行补贴')}}},
+    {id:'food-aid',title:'菜篮子惠民稳价令',desc:'向超市拨付生鲜稳价补贴 ¥3,000，保障全镇居民饮食供应',effect:()=>{if(S[53].cash>=3000){S[53].cash-=3000;S[0].cash+=3000;financeFx(53,0,3000,'菜篮子稳价补贴')}}},
     {id:'talent-in',title:'城际人才落户安居令',desc:'欢迎南湾港城/东岭山城/云溪古镇人才跨城交流置业',effect:()=>{}}
    ]
    const nextPol=pick(pool)
    if(!w.policies.some(x=>x.id===nextPol.id&&t-x.since<2880)){
     nextPol.effect()
     w.policies.unshift({id:nextPol.id,title:nextPol.title,desc:nextPol.desc,since:t,active:true})
-    if(w.policies.length>5)w.policies.length=5
+    if(w.policies.length>8)w.policies.length=8
     log('政务',`政务大厅正式颁布新政策《${nextPol.title}》：${nextPol.desc}`,null,null,53)
     pushBanner('gov',`🏛️ 市政府重磅新政 · 《${nextPol.title}》`,nextPol.desc)
    }
@@ -2371,7 +2800,7 @@ function shopOptions(p,m,offer,radius=650){
   if(t%90===35){
    const m=t%1440
    const isPlayTime=isWeekend(t)||(m>=1110&&m<=1410)||(m>=750&&m<=840)
-   const gamers=P.filter(x=>!x.dead&&!x.prison&&!x.duty&&!x.emergency&&x.hobby==='电竞开黑'&&!['睡觉','午睡'].includes(x.action))
+   const gamers=P.filter(x=>!x.dead&&!x.prison&&!x.duty&&!x.emergency&&!x.journey&&x.inside!=null&&x.inside!=='lottery'&&x.hobby==='电竞开黑'&&!['睡觉','午睡'].includes(x.action))
    if(isPlayTime&&gamers.length>=2){
     const a=pick(gamers),b=pick(gamers.filter(x=>x!==a))
     if(a&&b){
@@ -2469,23 +2898,29 @@ function shopOptions(p,m,offer,radius=650){
     continue
    }
    if(t>=p.prison.until){
-    const oldCrime=p.prison.crime,oldSince=p.prison.since
+    const oldCrime=p.prison.crime,oldSince=p.prison.since,oldReplay=p.prison.replay
     delete p.prison
-    p.criminalRecord??=[];p.criminalRecord.push({crime:oldCrime,since:oldSince,releasedAt:t})
+    p.criminalRecord??=[];p.criminalRecord.push({crime:oldCrime,since:oldSince,releasedAt:t,replay:oldReplay})
     if(/警察|民警|消防员|法官|审批员|监察员|教师/.test(p.job||'')){p.job='待业';p.site=11;delete p.instId}
-    const reformed=!p.badSeed&&chance(0.65)
+    const recordCount=p.criminalRecord.length
+    const reformRate=Math.min(.88,(p.badSeed?.35:.72)+(recordCount>=2?.10:0))
+    const reformed=chance(reformRate)
     if(reformed){
-     p.moral=Math.min(100,(p.moral??40)+30)
+     p.moral=Math.min(100,(p.moral??40)+28)
+     if(p.moral>=55)delete p.badSeed
+     if(p.trait==='贪心')p.trait='稳重'
+     p.offense=t+3*1440
      p.lifePath='逆境挣扎'
      p.action='刑满释放，决心重新做人'
      p.memory?.push({t,kind:'法治',msg:`因「${oldCrime}」服刑期满出狱，带着案底决心痛改前非踏实过日子`})
-     log('法治',`🔓 ${p.name}（原犯${oldCrime}）刑满释放回归社会，留有案底但决心痛改前非重新做人！`,p,null,11)
+     log('法治',`🔓 ${p.name}（原犯${oldCrime}）刑满释放回归社会，道德感明显提升至 ${p.moral}，进入 3 天观察期并决心重新做人！`,p,null,11)
     }else{
-     p.moral=Math.max(8,(p.moral??35)-8)
+     p.moral=Math.min(100,(p.moral??35)+8)
+     p.offense=t+1440
      p.lifePath='危险暗面'
      p.action='刑满释放，心怀怨怼'
-     p.memory?.push({t,kind:'法治',msg:`因「${oldCrime}」坐牢出来后背负案底、工作受阻，心里咽不下这口气`})
-     log('法治',`🔓 ${p.name}（原犯${oldCrime}）刑满释放，但对入狱经历心怀怨恨、社会排斥感强烈！`,p,null,11)
+     p.memory?.push({t,kind:'法治',msg:`因「${oldCrime}」坐牢出来后背负案底、工作受阻，但心里也怕再进去`})
+     log('法治',`🔓 ${p.name}（原犯${oldCrime}）刑满释放，虽有怨气但受刑罚震慑，道德感微升至 ${p.moral}。`,p,null,11)
     }
     if(prisonInst){
      const [x,y]=localPoint(prisonInst,0,100)
@@ -2507,10 +2942,10 @@ function shopOptions(p,m,offer,radius=650){
   }
   // 狱友之间的真实狱中 AI 对话（聊懊悔、出狱打算、思念家人或心怀怨恨，严禁刷短视频或聊外面逛街）
   if(live&&!w._aiPaused&&w.speed<=5&&t%45===17){
-   const inmates=P.filter(x=>!x.dead&&x.prison&&x.prison.until>t&&!x.chatWith&&!(x.nextTalk>t))
+   const inmates=P.filter(x=>!x.dead&&custodyScene(x,t)==='拾光监狱放风区'&&x.chatGroup==null&&!(x.nextTalk>t))
    if(inmates.length>=2){
-    const a=pick(inmates),b=pick(inmates.filter(x=>x!==a))
-    if(a&&b)converse(a,b,'你们正同在拾光监狱监舍服刑，聊聊各自为何入狱、是否后悔，以及出狱后的打算')
+    const a=pick(inmates),b=pick(inmates.filter(x=>near(a,x)))
+    if(b)converse(a,b,'正在放风，留意彼此的近况，从一件现在说得上的事谈起')
    }
   }
 
@@ -2540,12 +2975,12 @@ function shopOptions(p,m,offer,radius=650){
     log('治安',`⚠ 心理变故：长期拮据与挫败让 ${stressed.name} 心态失衡（道德降至 ${stressed.moral}），萌生了铤而走险的念头…`,stressed,null,stressed.at)
    }
    // 坏人作案：抢劫 / 故意伤害（严守内容边界，不含性侵害与毒品）
-   const rogue=P.find(x=>!x.dead&&x.age>=18&&!x.instId&&!x.prison&&!x.duty&&!x.emergency&&x.inside!==1&&!x.escortRole&&((x.moral??80)<42||x.badSeed)&&chance(0.5))
-   const target=rogue?P.find(x=>!x.dead&&x!==rogue&&x.age>=18&&!x.prison&&x.cash>=25):null
+   const rogue=P.find(x=>!x.dead&&x.age>=18&&!x.instId&&!x.prison&&!(x.offense>t)&&!x.duty&&!x.emergency&&x.inside!==1&&!x.escortRole&&((x.moral??80)<38||(x.badSeed&&(x.moral??80)<50))&&chance(0.08))
+   const target=rogue?P.find(x=>!x.dead&&x!==rogue&&x.age>=18&&!x.prison&&x.cash>=500):null
    if(rogue&&target){
-    const severe=chance(0.32)
+    const severe=chance(0.12)
     const crime=severe?'故意伤害重案':'街头抢劫'
-    const loot=Math.min(target.cash,20+rand(45))
+    const loot=Math.min(target.cash,Math.max(100,Math.round(target.cash*(0.06+Math.random()*0.12))))
     target.cash-=loot;rogue.cash+=loot
     if(severe)target.health=Math.max(18,(target.health||90)-35)
     if(chance(0.45)){
@@ -2582,17 +3017,51 @@ function shopOptions(p,m,offer,radius=650){
   }
 
   // 4) 银行按需差额贷款开店 + 二手房挂牌竞价过户 + 医保社保池缴费
+  if(t%15===0){aiAuto.tickRumors()}
+  if(t%1440===495){lifePlus.computeDeptLoads();lifePlus.refreshTreasuryLedger();aiAuto.tickCivicGovernance()}
+  if(t%1440===600){lifePlus.tickStockMarket()}
+  if(t%1440===660){aiAuto.tickRentalMarket();lifePlus.tickShopTransfer()}
+  if(t%1440===960){lifePlus.tickClubs()}
+  if(t%1440===1080){lifePlus.tickSeasonalDisaster()}
+  if(t%1440===1170){aiAuto.tickShopLifecycle()}
+  if(t%1440===1260){aiAuto.tickDailyReflections()}
+  if(t%1440===1290){lifePlus.publishEveningNews()}
+  if(t%1440===900){runAutonomousBusiness(w,{city,financeFx,log,aiAuto,chance})}
   if(t%1440===720){
    // 社保/保险池每日微缴
-   for(const p of P)if(!p.dead&&p.age>=18&&p.cash>=40){p.cash-=2;w.insurancePool=(w.insurancePool||0)+2}
+   for(const p of P)if(!p.dead&&p.age>=18&&p.cash>=ECONOMY.livingReserve){p.cash-=ECONOMY.socialContribution;w.insurancePool=(w.insurancePool||0)+ECONOMY.socialContribution;financeFx(p,'镇医保基金',ECONOMY.socialContribution,'医保缴费')}
    // 按需差额贷款开店
-   const dreamer=P.find(x=>!x.dead&&x.age>=22&&!x.loan&&!x.prison&&x.cash>=210&&x.cash<300&&S[8]?.cash>=150)
+   const dreamer=P.find(x=>!x.dead&&x.age>=22&&!x.loan&&!x.prison&&x.cash>=58000&&x.cash<60000&&S[8]?.cash>=ECONOMY.bankLoanDefault)
    if(dreamer&&chance(0.45)){
-    const need=310-dreamer.cash
+    const need=ECONOMY.bankLoanDefault
     dreamer.cash+=need;S[8].cash-=need
-    dreamer.loan={principal:need,balance:Math.round(need*1.08),missed:0,since:t}
+    financeFx(8,dreamer,need,'创业贷款')
+    const balance=Math.round(need*(1+ECONOMY.loanInterest))
+    dreamer.loan={principal:need,balance,missed:0,since:t,nextDueAt:t+30*1440,installment:Math.ceil(balance/12)}
     const ok=city.build(dreamer,pick([3,4,5]))
     log('交易',`🏦 按需贷款创业：${dreamer.name} 资金差 ¥${need}，向银行精准贷出并${ok?'成功破土开建新店！':'存入筹备账户！'}`,dreamer,null,8)
+   }
+   // AI 自主建造住宅（全款自建 / 无房者按需差额贷款建房，每日至多 1 户）
+   const activeBuild=p=>w.plots.some(l=>l.owner===p.id&&!l.open)
+   const homeBuilder=P.find(x=>!x.dead&&x.age>=20&&!x.prison&&!activeBuild(x)&&x.cash>=projects[0].price+5000&&(x.home==null||!Object.values(w.owners||{}).includes(x.id)))
+   if(homeBuilder&&chance(0.55)){
+    const hKind=homeBuilder.cash>=projects[2].price+10000?2:homeBuilder.cash>=projects[1].price+8000?1:0
+    if(city.build(homeBuilder,hKind)){
+     log('住房',`🏡 自主建房：${homeBuilder.name} 使用自有存款自费开建「${projects[hKind].title}」（¥${projects[hKind].price.toLocaleString()}）！`,homeBuilder,null,w.plots.at(-1)?.id)
+    }
+   }else{
+    const loanBuilder=P.find(x=>!x.dead&&x.age>=20&&!x.prison&&!x.loan&&!activeBuild(x)&&x.home==null&&x.cash>=75000&&x.cash<projects[0].price&&S[8]?.cash>=projects[0].price-x.cash)
+    if(loanBuilder&&chance(0.5)){
+     const need=Math.min(ECONOMY.bankLoanMax,Math.ceil(projects[0].price-loanBuilder.cash))
+     if(S[8].cash>=need&&loanBuilder.cash+need>=projects[0].price){
+      loanBuilder.cash+=need;S[8].cash-=need
+      financeFx(8,loanBuilder,need,'建房按揭贷款')
+      const balance=Math.round(need*(1+ECONOMY.loanInterest))
+      loanBuilder.loan={principal:need,balance,missed:0,since:t,nextDueAt:t+30*1440,installment:Math.ceil(balance/12)}
+      const ok=city.build(loanBuilder,0)
+      log('住房',`🏠 贷款建房：${loanBuilder.name} 资金差 ¥${need.toLocaleString()}，向拾光银行申请按揭并${ok?'破土开建「林间木屋」！':'存入建房筹备金！'}`,loanBuilder,null,8)
+     }
+    }
    }
    // 二手房售楼部挂牌与竞价过户
    const sellerId=Object.keys(w.owners||{}).map(Number).find(hid=>B[hid]&&P[w.owners[hid]]&&!P[w.owners[hid]].dead&&P[w.owners[hid]].cash<40)
@@ -2613,16 +3082,19 @@ function shopOptions(p,m,offer,radius=650){
    }
   }
 
-  // 每日 10:00 银行真业务闭环：亲自去银行存钱领息 / 贷款创业 / 到期还本付息 / 逾期移交法院！
+  // 每日 10:00 银行真业务闭环：亲自去银行结算利息 / 贷款创业 / 到期还本付息 / 逾期移交法院！
   if(t%1440===600){
    let subsidyCount=0,subsidyTotal=0,bankVisits=0
    for(const p of P){
     if(p.dead||p.age<18)continue
     // 1) 到期还贷与逾期起诉
-    if(p.loan&&p.loan.balance>0){
-     const duePay=Math.min(p.loan.balance,Math.max(15,Math.round(p.loan.balance*0.2)))
+    if(typeof p.loan==='number'&&p.loan>0)p.loan={principal:p.loan,balance:p.loan,missed:0,since:t}
+    if(p.loan&&p.loan.balance>0&&(p.loan.nextDueAt??t)<=t){
+     const duePay=Math.min(p.loan.balance,p.loan.installment??Math.max(15,Math.round(p.loan.balance*0.2)))
+     if(p.loan.nextDueAt!=null)p.loan.nextDueAt=t+30*1440
      if(p.cash>=duePay){
       p.cash-=duePay;p.loan.balance-=duePay;S[8].cash+=duePay
+      financeFx(p,8,duePay,'到期还贷')
       if(p.loan.balance<=0){
        log('交易',`🏦 ${p.name} 在银行结清最后一笔贷款 ¥${duePay}，信用良好！`,p,null,8)
        delete p.loan
@@ -2637,44 +3109,49 @@ function shopOptions(p,m,offer,radius=650){
        const judge=court?.staffIds?.length?P[court.staffIds[0]]:null
        const seized=Math.min(p.cash,p.loan.balance)
        p.cash-=seized;S[8].cash+=seized;p.loan.balance-=seized
+       financeFx(p,8,seized,'法院划扣银行贷款')
        log('法治',`⚖ 拾光人民法院开庭强制执行：${p.name} 贷款逾期 ${p.loan.missed} 次，划扣 ¥${seized} 偿还银行！`,judge||p,p,53)
        if(p.loan.balance<=0)delete p.loan
       }
      }
     }
     // 2) 活钱充足者亲自去银行办理存款领息
-    if(p.cash>=260){
-     const interest=Math.min(20,Math.max(2,Math.floor(p.cash*0.008)))
+    if(Math.floor(t/1440)%30===0&&p.cash>=3000){
+     const interest=Math.max(1,Math.floor(p.cash*.001))
      if(S[8].cash>interest){
       p.cash+=interest;S[8].cash-=interest
+      financeFx(8,p,interest,'储蓄利息')
       if(bankVisits<3&&!p.activity&&!p.path&&!p.escortRole&&!p.duty&&!p.emergency&&!['睡觉','午睡'].includes(p.action)){
-       go(p,8,t,'🏦 去银行存钱领息 · ');bankVisits++
+       go(p,8,t,'🏦 去银行结算利息 · ');bankVisits++
       }
-      log('交易',`🏦 ${p.name} 办理银行储蓄，获得利息 ¥${interest}`,p,null,8)
+      log('交易',`🏦 ${p.name} 办理月度余额计息，获得 ¥${interest}`,p,null,8)
      }
-    }else if(!p.loan&&p.cash<50&&p.job!=='待业'&&S[8].cash>=250&&chance(0.18)){
+    }else if(!p.loan&&p.cash<ECONOMY.livingReserve&&p.job!=='待业'&&S[8].cash>=ECONOMY.bankLoanMin&&chance(0.18)){
      // 3) 资金紧张但有工作的居民亲自去银行申请周转贷款
-     const amt=120
+     const amt=ECONOMY.bankLoanMin
      p.cash+=amt;S[8].cash-=amt
-     p.loan={principal:amt,balance:Math.round(amt*1.08),missed:0,since:t}
+     financeFx(8,p,amt,'银行周转贷款')
+     const balance=Math.round(amt*(1+ECONOMY.loanInterest))
+     p.loan={principal:amt,balance,missed:0,since:t,nextDueAt:t+30*1440,installment:Math.ceil(balance/12)}
      if(bankVisits<4&&!p.activity&&!p.path&&!p.escortRole&&!p.duty&&!p.emergency&&!['睡觉','午睡'].includes(p.action)){
       go(p,8,t,'🏦 去银行办理贷款 · ');bankVisits++
      }
      log('交易',`🏦 ${p.name} 前往拾光银行申请周转贷款 ¥${amt}（连本带息需还 ¥${p.loan.balance}）`,p,null,8)
-    }else if(p.cash<25&&(p.age>=60||p.job==='待业')&&S[53].cash>30){
-     p.cash+=20;S[53].cash-=20;subsidyCount++;subsidyTotal+=20
+    }else if(p.cash<ECONOMY.livingReserve&&(p.age>=60||p.job==='待业')&&S[53].cash>=ECONOMY.pension){
+     p.cash+=ECONOMY.pension;S[53].cash-=ECONOMY.pension;subsidyCount++;subsidyTotal+=ECONOMY.pension
+     financeFx(53,p,ECONOMY.pension,'民生补贴')
     }
    }
    if(subsidyCount>0)log('政务',`政务大厅向 ${subsidyCount} 位困难/退休居民发放了民生补贴共 ¥${subsidyTotal}。`,null,null,53)
   }
   // 真实入室偷窃闭环：缺钱或贪心居民真的走进他人住宅/店铺偷取现金，触发报警 → 民警出警 → 法院追赃！
-  if(t%180===95){
-   const thief=P.find(x=>!x.dead&&x.age>=18&&!x.instId&&!x.duty&&!x.emergency&&x.inside!==1&&!x.escortRole&&!['睡觉','午睡'].includes(x.action)&&((x.cash<20&&x.trait!=='热心')||x.trait==='贪心')&&chance(0.32))
+  if(t%360===95){
+   const thief=P.find(x=>!x.dead&&x.age>=18&&!x.instId&&!x.prison&&!(x.offense>t)&&!x.duty&&!x.emergency&&x.inside!==1&&!x.escortRole&&!['睡觉','午睡'].includes(x.action)&&(x.moral??70)<48&&((x.cash<100&&x.trait!=='热心')||x.trait==='贪心')&&chance(0.08))
    const homeIds=Object.keys(w.owners||{}).map(Number).filter(hid=>hid!==thief?.home&&B[hid]&&P[w.owners[hid]]&&!P[w.owners[hid]].dead)
    if(thief&&homeIds.length){
     const hid=pick(homeIds),victim=P[w.owners[hid]]
-    const amt=Math.min(Math.max(0,victim.cash),15+rand(35))
-    if(amt>=10){
+    const amt=Math.min(Math.max(0,victim.cash),Math.max(50,Math.round(victim.cash*0.05)))
+    if(amt>=50){
      go(thief,hid,t,'🕵 潜入踩点 · ')
      victim.cash-=amt;thief.cash+=amt
      const caught=chance(0.55)
@@ -2703,9 +3180,13 @@ function shopOptions(p,m,offer,radius=650){
   if(t%1440===0){
    const kitchen=S[3].stock
    if(kitchen.鲜鱼){const n=Math.min(6,kitchen.鲜鱼);kitchen.鲜鱼-=n;add(kitchen,'便当',n);log('生产','餐厅用鲜鱼做了 '+n+' 份便当',null,null,3)}
-   for(let id of [3,4,5,6,8,49]){
-    let shop=S[id],income=Math.max(0,500-shop.cash)
-    if(income){shop.cash+=income;log('交易',B[id].name+' 收到外部订单与公共拨款 '+income+' 元',null,null,id)}
+   for(let id of [0,3,4,5,6,49]){
+    let shop=S[id],need=Math.max(0,Math.round(ECONOMY.businessReserve*.28)-shop.cash)
+    if(need>0&&(S[53]?.cash||0)>=need+5000){
+     S[53].cash-=need;shop.cash+=need
+     financeFx(53,id,need,'民生保供周转拨款')
+     log('交易',`城市金库向 ${B[id].name} 拨付民生保供周转金 ¥${need}`,null,null,id)
+    }
    }
    // 新家庭合住后同步未成年子女的住宅，避免孩子独留旧岛。
  for(const child of P)if(child.age<18&&child.parents.length)child.home=P[child.parents[0]].home
@@ -2734,6 +3215,7 @@ function shopOptions(p,m,offer,radius=650){
    }
    for(const p of P)if(!p.dead)p.hygiene=Math.max(0,(p.hygiene??100)-20)
   }
+  runFamilyFormation(w,{eligible,relation,feel,go,log,aiAuto,available:p=>!working(p,FAMILY_MIXER_MINUTE,t)&&!working(p,1200,t),canRelease:p=>schedule.canRelease(p),release:(p,msg)=>schedule.release(p,msg)})
   for(let p of P){
    if(p.dead)continue
    if(p.oracleBeat&&t>=p.oracleBeat.at){
@@ -2763,6 +3245,10 @@ function shopOptions(p,m,offer,radius=650){
     const asleep=sleeping(p), resting=asleep||p.resting&&!p.path
     p.energy=clamp(p.energy+(asleep?12:resting?6:-1))
     p.food=clamp(p.food-(p.age<6?1:asleep?0:1))
+    if(p.age<6&&p.food<45&&p.inside===p.home&&takeSharedFood(p,P)){
+     const shared=['便当','面包','鸡蛋','水果','蔬菜','果干','鲜鱼'].find(x=>(p.bag?.[x]||0)>0)
+     if(shared){p.bag[shared]--;p.food=clamp(p.food+65);p.starved=0;p.fedAt=t;log('家庭',p.name+' 吃了家里准备的'+shared,p,null,p.home);continue}
+    }
     p.overworkMinutes=p.energy<=4&&p.food<30&&!resting&&
      /工作中|加班|零工|伐木|采石|晨跑|力量训练/.test(p.action)?(p.overworkMinutes||0)+15:0
     // 家长或同住成年人须在孩子身边，食物从在场者随身库存扣除。
@@ -2782,11 +3268,14 @@ function shopOptions(p,m,offer,radius=650){
      }
     }
     // 生存寻食闭环：兜里有粮立刻吃，有钱立刻购粮；身无分文且扶持不足3次由政府直接发 ¥100 现金扶持（不再发免费食物），满 3 次后彻底自力更生！
-    if(p.food<=18&&!p.emergency&&p.age>=3){
+    if(p.food<=18){
      const ed=['便当','面包','蔬菜','鸡蛋','水果','果干','鲜鱼']
      const bagFood=ed.find(x=>p.bag?.[x]>0)
      if(bagFood){
       p.bag[bagFood]--;p.food=clamp(p.food+65);p.starved=0;p.action='紧急吃'+bagFood
+    }else if(p.food<=14&&takeSharedFood(p,P)){
+     const shared=['便当','面包','鸡蛋','水果','蔬菜','果干','鲜鱼'].find(x=>(p.bag?.[x]||0)>0)
+     if(shared){p.bag[shared]--;p.food=clamp(p.food+65);p.starved=0;if(!p.duty)p.action='吃家人留的'+shared;log('家庭',p.name+' 吃了同住家人留的'+shared,p,null,p.home)}
      }else if(p.cash>=1){
       const foodShops=[0,3,48,4,5,6,...(w.plots||[]).filter(l=>l.open&&!l.closed&&l.kind>=3).map(l=>l.id)]
       const available=foodShops.flatMap(id=>['便当','面包','鸡蛋','蔬菜','水果']
@@ -2796,6 +3285,7 @@ function shopOptions(p,m,offer,radius=650){
       if(local){
        const {id,item}=local,price=itemPrice(w,id,item)
        S[id].stock[item]--;S[id].cash+=price;p.cash-=price
+       financeFx(residentAccount(p,id),id,price,'紧急购买'+item,true)
        budgetEntry(p,t,'food',price)
        if(p.order===item)delete p.order
        p.food=clamp(p.food+65);p.starved=0;p.action='紧急买'+item+'充饥'
@@ -2806,15 +3296,18 @@ function shopOptions(p,m,offer,radius=650){
        if(destination&&go(p,destination.id,t,'紧急买饭 · '))p.order=destination.item
       }
      }
-     if(p.cash<4&&p.age>=18&&p.food<=10&&(p.reliefCount||0)<3&&!(p.prison&&p.prison.until>t)&&S[53].cash>=100){
+     if(p.cash<4&&p.age>=18&&p.food<=10&&(p.reliefCount||0)<3&&!(p.prison&&p.prison.until>t)&&S[53].cash>=ECONOMY.relief){
       p.reliefCount=(p.reliefCount||0)+1
-      S[53].cash-=100
-      p.cash=(p.cash||0)+100
-      log('政务',`💰 政府现金扶持：${p.name} 身无分文且饥饿，市政府发放第 ${p.reliefCount}/3 次现金扶持 ¥100（满 3 次后不再扶持）`,p,null,53)
+      S[53].cash-=ECONOMY.relief
+      p.cash=(p.cash||0)+ECONOMY.relief
+      financeFx(53,p,ECONOMY.relief,'政府现金扶持')
+      log('政务',`💰 政府现金扶持：${p.name} 身无分文且饥饿，市政府发放第 ${p.reliefCount}/3 次现金扶持 ¥${ECONOMY.relief}（满 3 次后不再扶持）`,p,null,53)
      }
      const helpDay=Math.floor(t/1440)
-     if(p.food<=10&&(p.cash<8||p.food<=3)&&p.communityMealDay!==helpDay&&p.age>=3&&!p.emergency){
-      p.communityMealDay=helpDay;const cost=(S[53].cash||0)>=100?6:0;S[53].cash=(S[53].cash||0)-cost
+     if(p.food<=10&&(p.cash<8||p.food<=6||p.emergency)&&p.communityMealDay!==helpDay){
+      p.communityMealDay=helpDay
+      const cost=(S[53].cash||0)>=100?ECONOMY.communityMeal:0
+      if(cost){S[53].cash-=cost;S[3].cash+=cost;financeFx(53,3,cost,'社区采购助餐',true)}
       p.food=clamp(p.food+75);p.starved=0;p.action='在社区助餐点吃饭';log('民生',`🍲 社区助餐点为暂时困难的 ${p.name} 提供一顿热饭`,p,null,53)
      }
     }
@@ -2856,12 +3349,14 @@ function shopOptions(p,m,offer,radius=650){
    }
    if(t%15===p.id%15){
     p.hydration=clamp((p.hydration??100)-(sleeping(p)?.25:p.inside==null&&w.temp>=32?3:p.path?1.7:1))
-    if(p.hydration<=12&&p.inside!=null)p.hydration=100
+    if(p.hydration<=12&&p.inside!=null)p.hydration=100-Math.abs(p.id||0)%13
    }
    const minuteNow=t%1440
-   if(!p.journey&&!sleeping(p)&&p.path&&p.age>=6&&p.dest!==p.home&&(inSleepWindow(p,minuteNow)||minutesToBed(p,minuteNow)<=homewardLead(p))&&!working(p,minuteNow,t)&&!p.duty&&!p.emergency&&!p.escortRole&&!p.mourning){
-    p.path=null;p.hold=0;p.due=t;p.action='回家 · '+B[p.home]?.name
+   // 正式到点入睡仍强制回家；尚未到睡点且处于有期限的约定时，不提前打断行程。
+   if(!p.journey&&!sleeping(p)&&p.path&&p.age>=6&&p.home!=null&&p.dest!==p.home&&(inSleepWindow(p,minuteNow)||(!(p.hold>t)&&minutesToBed(p,minuteNow)<=homewardLead(p)))&&!working(p,minuteNow,t)&&!p.duty&&!p.emergency&&!p.escortRole&&!p.mourning&&!p.lotteryTrip){
+    p.hold=0
     for(const key of ['activity','plan','order','journey','travelMode','forced','idea','afterShop','commandTrip','queueFor','queueSince','chat','chatWith','reply'])delete p[key]
+    go(p,p.home,t,'回家 · ')
    }
    if(restWhenTired(p))continue
    if(p.queueFor!=null){
@@ -2884,8 +3379,7 @@ function shopOptions(p,m,offer,radius=650){
    if(p.emergency||p.mourning&&road.mourn(p))continue
    if(p.duty&&(w.car.officer===p.id?w.car.state!=='返回警局取车'||p.inside===9:!p.path))continue
    if(p.until>t&&!near(p,P[p.listener]))p.until=0
-   if(p.chat>t&&P[p.chatWith]?.chatWith===p.id&&near(p,P[p.chatWith])){
-    if(p.reply&&p.reply.t<=t)reply(p)
+   if(p.chat>t&&p.chatGroup!=null&&near(p,P[p.chatWith])){
     continue
    }
    if(p.path&&!p.path.length&&p.journey?.phase!=='taxiWait')p.path=null
@@ -2918,6 +3412,7 @@ function shopOptions(p,m,offer,radius=650){
     // 真实速度比例：轮椅/婴儿车(~6.5) < 正常步行(~10.5) < 自行车/电动车(~21) < 汽车(32~40) < 急救/警车(52)
     const isWheelchair=p.mobility==='wheelchair'||/轮椅/.test(p.action||'')||p.age<3
     const isBike=p.journey?.mode==='bike'||p.journey?.vehicle==='bike'||/骑车|骑行|自行车|单车/.test(p.action||'')||p.ridingBike
+    if(p.velocity>=(p.pace||10)+6 && t>(p.trafficYieldUntil||0)+1 && !p.plan?.run && !p.escortRole)p.velocity=p.pace||10
     const pace=p.velocity||p.pace
     const speed=isWheelchair?Math.min(8,pace*.68):isBike?Math.max(16,Math.min(26,pace*2)):pace
     const flooded=w.cityRhythm?.pondingUntil>t&&Math.hypot(p.x-B[11].x,p.y-B[11].y)<120
@@ -2948,6 +3443,7 @@ function shopOptions(p,m,offer,radius=650){
         !clearFootpath([p.x+dx+sx,p.y+dy+sy],[x,y]))){sx=0;sy=0}
     if(p.outdoorApproach===7&&distToSeg(B[7].x,B[7].y,p.x+dx+sx,p.y+dy+sy,x,y)<parkFountainClearance){sx=0;sy=0}
     if(!walkable(p.x,p.y)||!clearFootpath(start,[p.x+dx,p.y+dy])){
+     if(p.lotteryTrip){delete p.lotteryTrip;p.path=null;p.due=t+2;p.action='改道步行';continue}
      const path=walkRoute(p,B[p.dest])
      const changed=path.length&&!(path[0][0]===x&&path[0][1]===y)
      if(changed)p.path=path
@@ -2989,6 +3485,7 @@ function shopOptions(p,m,offer,radius=650){
      }
     }
     if(!p.path.length){
+     if(p.lotteryTrip){p.path=null;continue}
      if(p.journey?.phase==='access'){
       p.ridingBike=false;p.usingPhone=false
       Object.assign(p.journey,{phase:'wait',since:t})
@@ -3024,7 +3521,6 @@ function shopOptions(p,m,offer,radius=650){
      arrive(p)
     }
    }else if(t>=p.due)plan(p)
-   if(p.reply&&p.reply.t<=t)reply(p)
    if(p.duty||p.mourning||p.age<6||p.nextTalk>t||p.action==='睡觉'||!chance(.05))continue
    let q=encounter(p)
    if(q)meet(p,q)
@@ -3093,7 +3589,7 @@ function shopOptions(p,m,offer,radius=650){
     if(act==='recruit'){
      inst.quota=Math.min(8,(inst.quota||3)+1)
      const cand=P.find(x=>!x.dead&&x.age>=20&&!x.instId&&!['学生','市长'].includes(x.job))
-     if(cand){cand.job=inst.role||'公务员';cand.instId=inst.id;cand.originCity||=pick(['拾光镇','南湾港城','东岭山城','云溪古镇']);inst.staffIds.push(cand.id);log('政务',`✨ 上帝为「${inst.name}」扩招 ${cand.name}（${cand.originCity}）担任${inst.role}！`,cand,null,53)}
+     if(cand){cand.job=inst.role||'公务员';cand.instId=inst.id;cand.site=null;cand.originCity||=pick(['拾光镇','南湾港城','东岭山城','云溪古镇']);inst.staffIds.push(cand.id);log('政务',`✨ 上帝为「${inst.name}」扩招 ${cand.name}（${cand.originCity}）担任${inst.role}！`,cand,null,53)}
     }else if(act==='dispatch'){
      const site=pick([0,11,42,47,53]),tb=B[site]
      const crew=(inst.staffIds||[]).map(i=>P[i]).filter(x=>x&&!x.dead&&!x.duty&&!x.escortRole&&!x.emergency).slice(0,2)
@@ -3230,6 +3726,16 @@ function shopOptions(p,m,offer,radius=650){
    }
    log('政务',`上帝引进了 ${v} 位新居民，全镇当前存活人口 ${P.filter(x=>!x.dead).length} 人。`,null,null,53)
   }
+  else if(op==='tender_new'){os.dailyTender(null,null,false)}
+  else if(op==='tender_award'){const td=(w.tenders||[]).find(x=>x.id===Number(v)&&x.status==='招标中');if(td)os.award(td)}
+  else if(op==='recruit_check'){checkJobPostings(w,log)}
+  else if(op==='lottery_draw'){soc.runLotteryDraw?.()}
+  else if(op==='publish_news'){lifePlus.publishEveningNews()}
+  else if(op==='festival'){triggerFestival(w,typeof v==='string'?v:null,log)}
+  else if(op==='dilemma_new'){maybeGenerateDilemma(w,log,true)}
+  else if(op==='dilemma_choice'){if(!resolveDilemma(w,v==='b'?'b':'a',log))throw Error('当前没有待处理的奇遇')}
+  else if(op==='annual_report'){w.annualReport=buildAnnualReport(w)}
+  else if(op==='star'&&Number.isInteger(id)){toggleStar(w,id)}
   else if(op==='newcomer'&&P.length<220&&typeof v==='string'&&/^[a-zA-Z0-9\p{Script=Han}·]{0,10}$/u.test(v)&&(!v||!P.some(x=>x.name===v))){
    let n=person(P.length,'待业',12,w.t)
    if(v){n.prompt=n.prompt.replace(n.name,v);n.name=v}
@@ -3257,6 +3763,13 @@ function shopOptions(p,m,offer,radius=650){
    p.reaction={t:w.t,kind:'衣着',text:'换上了衣柜里的第'+(((Math.floor(w.t/1440)+Math.floor(p.wardrobeShift))%p.wardrobe.length+p.wardrobe.length)%p.wardrobe.length+1)+'套衣服'}
   }
   else if(op==='clothes'){if(p.wardrobe?.length>=10||!buy(p,'衣物'))throw Error()}
+  else if(op==='creation_wish'){const r=createWish(w,p,v,to??'小摆件');if(!r.ok)throw Error(r.errors.join('；'))}
+  else if(op==='creation_propose'){const r=proposeBlueprint(w,p,v,to??null);if(!r.ok)throw Error(r.errors.join('；'))}
+  else if(op==='creation_propose_ai'){const r=proposeBlueprint(w,p,v,to??null,'deepseek-live');if(!r.ok)throw Error(r.errors.join('；'))}
+  else if(op==='creation_make'){const r=startPrototype(w,p,v);if(!r.ok)throw Error(r.errors.join('；'))}
+  else if(op==='creation_use'){const r=useCreatedItem(w,p,v,log);if(!r.ok)throw Error(r.errors.join('；'))}
+  else if(op==='creation_list'){const r=listCreatedItem(w,p,v,to??null,log);if(!r.ok)throw Error(r.errors.join('；'))}
+  else if(op==='creation_buy'){const r=buyCreatedItem(w,p,v,log);if(!r.ok)throw Error(r.errors.join('；'))}
   else if(op==='kill')die(p)
   else if(op==='build'&&Number.isInteger(v)){if(!city.build(p,v))throw Error()}
   else if((p.duty||p.emergency)&&['go','free','sleep'].includes(op))throw Error()
@@ -3269,7 +3782,7 @@ function shopOptions(p,m,offer,radius=650){
     if(!transit.prepare(p,mode)){p.path=null;p.hold=0;throw Error('无可用线路或车资不足')}
    }}
   else if(op==='say'&&str&&near(p,q))say(p,str,q)
-  else if(op==='oracle'&&str&&v.trim().length<=100)react(p,'神谕',str)
+  else if(op==='oracle'&&str&&v.trim().length<=100){react(p,'神谕',str);bumpTruman(w,p,8,'神谕',log)}
   else if(op==='dream'&&str){
    p.dream=str
    if(sleeping(p))enterDream(p)
@@ -3281,6 +3794,43 @@ function shopOptions(p,m,offer,radius=650){
    }
   }
   else if(op==='goal'&&str){p.goal=str;delete p.aim;reflect(p,P,w.t,log)}
+  else if(op==='sellvehicle'){
+   if(p.mobility!=='car'||p.journey?.phase==='drive')throw Error('当前没有可出售的停放车辆')
+   const resale=Math.round((p.vehicle?.purchasePrice||44800)*0.65)
+   p.cash=(p.cash||0)+resale
+   delete p.vehicle;delete p.parkingSpot;delete p.parkingSlot;delete p.parkedAt;p.mobility='walk';p.ownedVehicle=null
+   const dealer=(w.plots||[]).find(l=>l.open&&!l.closed&&l.industryKey==='vehicle_dealer'&&S[l.id])
+   if(dealer&&(S[dealer.id].cash||0)>=resale){
+    S[dealer.id].cash-=resale
+    financeFx(dealer.id,residentAccount(p,p.home??p.at),resale,'二手车回收')
+   }else{
+    financeFx(8,residentAccount(p,p.home??p.at),resale,'车辆变现结算')
+   }
+   log('交易',`${p.name} 将私家车折价出售，回笼资金 ¥${resale.toLocaleString()}。`,p,null,p.home??p.at)
+  }
+  else if(op==='buyvehicle'){
+   const offer=VEHICLE_OFFERS.find(car=>car.id===v)
+   const homeRoad=B[p.home]?.road
+   const parkFallback=homeRoad?{x:homeRoad.x,y:homeRoad.y,angle:nearestRoadInfo(homeRoad.x,homeRoad.y).yaw}:null
+   if(!offer||p.age<18||p.home==null||!B[p.home]||p.prison?.until>w.t||p.journey?.phase==='drive'||
+    ['car','ev','moto'].includes(p.mobility)||!affordable(p,offer.price)||!assignParking(w,p,p.home,parkFallback))
+    throw Error('需要符合条件的住址与车位，且购车后仍须留足生活费')
+   p.cash-=offer.price;p.mobility='car';p.ownedVehicle='car'
+   p.vehicle={type:'car',kind:offer.kind,purchasePrice:offer.price,purchasedAt:w.t}
+   const dealer=(w.plots||[]).find(l=>l.open&&!l.closed&&l.industryKey==='vehicle_dealer'&&S[l.id])
+   if(dealer){
+    S[dealer.id].cash=(S[dealer.id].cash||0)+offer.price
+    financeFx(residentAccount(p,p.home),dealer.id,offer.price,'购车 · '+offer.name,true)
+   }else{
+    S[53].cash=(S[53].cash||0)+Math.round(offer.price*0.1)
+    financeFx(residentAccount(p,p.home),53,Math.round(offer.price*0.1),'车辆购置税 · '+offer.name)
+   }
+   log('交易',p.name+' 支付 ¥'+offer.price+' 购入'+offer.name+'，车辆停在住所。',p,null,p.home)
+  }
+  else if(['transfer_money','lend_money','repay_personal','bank_loan','bank_repay'].includes(op)){
+   const bounds=op==='lend_money'?[ECONOMY.privateLoanMin,ECONOMY.privateLoanMax]:op==='bank_loan'?[ECONOMY.bankLoanMin,ECONOMY.bankLoanMax]:[1,Number.MAX_SAFE_INTEGER]
+   if(!Number.isSafeInteger(v)||v<bounds[0]||v>bounds[1]||!runTool(p,{tool:op,amount:v,targetId:to}))throw Error('交易未生效')
+  }
   else if(op==='money'&&[100,-100].includes(v))p.cash=Math.max(0,p.cash+v)
   else if(op==='sick')p.health=25
   else if(op==='heal'){
@@ -3316,9 +3866,69 @@ function shopOptions(p,m,offer,radius=650){
  }
   function runTool(p,toolObj){
    if((p.resting||p.energy<=30)&&['part_time','find_job','open_shop','open_stall'].includes(toolObj.tool))return false
+   if(!p||!toolObj)return false
+   const isCivicLead=p.job==='市长'||p.site===53||p.job==='审批员'
    if(toolObj.tool==='city_tender'){
-    if(p.job!=='市长'||w.t%1440<510||w.t%1440>=780)return false
+    if(!isCivicLead||w.t%1440<500||w.t%1440>=780)return false
     w.tenderProposal={kind:toolObj.kind,industryKey:toolObj.industryKey,zone:toolObj.zone,reason:String(toolObj.reason||'').slice(0,60)}
+    log('政务',`🏛 市长 ${p.name} 经城市审查决定今日发起招标：${w.tenderProposal.reason||'补充城市配套'}`,p,null,53)
+    return true
+   }
+   if(toolObj.tool==='skip_tender'){
+    if(!isCivicLead)return false
+    delete w.tenderProposal
+    const why=String(toolObj.reason||'当前供需平稳，暂缓新建工程').slice(0,80)
+    log('政务',`🏛 市长 ${p.name} 完成今日市政审查：暂不发布新招标（${why}）`,p,null,53)
+    return true
+   }
+   if(toolObj.tool==='post_job'){
+    if(!isCivicLead&&!/老板|院长|局长/.test(p.job||''))return false
+    const sid=Number(toolObj.site)
+    if(!Number.isInteger(sid)||!B[sid])return false
+    const role=String(toolObj.role||'职员').slice(0,16)
+    const need=Math.max(1,Math.min(4,Math.round(Number(toolObj.need)||1)))
+    const pay=Math.max(2500,Math.min(18000,Math.round(Number(toolObj.pay)||4500)))
+    const why=String(toolObj.reason||'补齐岗位空缺').slice(0,60)
+    w.jobPostings=Array.isArray(w.jobPostings)?w.jobPostings:[]
+    w.jobPostings.unshift({id:'jp-ai-'+w.t+'-'+sid,site:sid,siteName:B[sid].name,role,need,filled:0,pay,status:'招聘中',hired:[],t:w.t,by:p.name,reason:why})
+    if(w.jobPostings.length>20)w.jobPostings.length=20
+    log('政务',`📢 ${p.name} 经审查发布招聘：「${B[sid].name}」招 ${role} ${need} 名（月薪 ¥${pay}，${why}）`,p,null,sid)
+    checkJobPostings(w,log)
+    return true
+   }
+   if(toolObj.tool==='set_price'){
+    const sid=Number(toolObj.site)
+    const sh=w.shops?.[sid]
+    if(!sh||sh.boss!==p.id)return false
+    const mult=Math.max(0.85,Math.min(1.25,Math.round((Number(toolObj.mult)||1)*100)/100))
+    sh.priceMult=mult
+    const why=String(toolObj.reason||'顺应市场客流调价').slice(0,60)
+    aiAuto.emitInteraction(p,null,{aBubble:mult<1?`全场${Math.round(mult*100)}%折促销，欢迎光临！`:`成本上涨，调价至${Math.round(mult*100)}%`,aAction:`调整店内定价(${Math.round(mult*100)}%)`,kind:'经营',msg:`🏷 ${p.name} 将「${B[sid]?.name||('店铺'+sid)}」定价调整为 ${Math.round(mult*100)}%（${why}）`,place:sid})
+    if(mult<=0.92||mult>=1.12)aiAuto.seedRumor({kind:'消费',msg:`${B[sid]?.name||'商铺'}老板${p.name}把价格调到了 ${Math.round(mult*100)}%（${why}）`,place:sid,seedIds:[p.id],moodDelta:mult<=0.92?2:-2,aiReact:false})
+    return true
+   }
+   if(toolObj.tool==='raise_wage'){
+    const sid=Number(toolObj.site)
+    const sh=w.shops?.[sid]
+    if(!sh||sh.boss!==p.id)return false
+    const delta=Math.max(-300,Math.min(500,Math.round(Number(toolObj.delta)||0)))
+    if(!delta)return false
+    const staff=P.filter(x=>!x.dead&&!x.prison&&x.id!==p.id&&x.site===sid)
+    for(const st of staff){
+     st.career=st.career||{grade:0,efficiency:80}
+     st.career.salaryDelta=Math.max(-800,Math.min(2000,(st.career.salaryDelta||0)+delta))
+     st.mood=clamp((st.mood??60)+(delta>0?8:-6))
+    }
+    const why=String(toolObj.reason||'调整团队激励').slice(0,60)
+    aiAuto.emitInteraction(p,staff[0]||null,{aBubble:delta>0?`大家辛苦了，本月每人加薪 ¥${delta}！`:`店里压力大，暂时调薪 ¥${delta}，共渡难关。`,bBubble:delta>0?'谢谢老板，干劲更足了！':'明白了老板，我们一起想办法！',aAction:'给员工宣布调薪',bAction:delta>0?'获得加薪，干劲十足':'接受调薪沟通',kind:'经营',msg:`💼 ${p.name} 为「${B[sid]?.name||('店铺'+sid)}」${staff.length} 名员工${delta>0?'加薪 +¥'+delta:'调薪 ¥'+delta}（${why}）`,place:sid,trustDelta:delta>0?3:-2})
+    return true
+   }
+   if(toolObj.tool==='resign_job'){
+    if(p.dead||p.age<18||p.prison||p.job==='市长'||/^(?:待业|无业|失业|学生|退休居民)$/.test(p.job||''))return false
+    const oldJob=p.job
+    p.job='待业';p.site=11;delete p.instId
+    const why=String(toolObj.reason||'寻求更好的发展机会').slice(0,60)
+    aiAuto.emitInteraction(p,null,{aBubble:`决定辞掉${oldJob}，去闯一闯新机会！`,aAction:'刚刚辞职，准备另谋发展',kind:'职场',msg:`📄 ${p.name} 辞去了「${oldJob}」工作，进入人才市场另谋发展（${why}）`,place:11})
     return true
    }
    if(toolObj.tool==='open_stall'){
@@ -3329,8 +3939,8 @@ function shopOptions(p,m,offer,radius=650){
     p.plan={id:place,action:'出摊',stallKind:kind}
     return !!go(p,place,w.t,'准备出摊 · ')
    }
-   return executeAgentTool(w,p,toolObj,{log,go,city,relation})
+   return executeAgentTool(w,p,toolObj,{log,go,city,relation,financeFx})
   }
  setInstitutions(w.institutions)
- return {step,control,log,think,observe,needDecision,senses:p=>perceive(w,p,road.vehicles()),say,meet,city,os,transit,we,road,voice,stopTalk,valid,deliverBaby,runTool,dashboard:cityView,get dialogue(){return dialogues[0]||null},get dialogues(){return dialogues}}
+ return {step,control,log,think,observe,needDecision,finishNeighbor,recordDream,senses:p=>perceive(w,p,road.vehicles()),say,meet,city,os,transit,we,road,voice,stopTalk,valid,deliverBaby,runTool,aiAuto,lifePlus,dashboard:cityView,creation:{wish:createWish,propose:proposeBlueprint,start:startPrototype,use:useCreatedItem,list:listCreatedItem,buy:buyCreatedItem,tick:tickCreation},get dialogue(){return dialogues[0]||null},get dialogues(){return dialogues}}
 }

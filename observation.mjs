@@ -158,10 +158,13 @@ const mean = values => values.length ? Math.round(values.reduce((a,b)=>a+b,0)/va
 const foodItems = ['蔬菜','鸡蛋','面包','便当','水果']
 
 export function itemPrice(w, shop, item) {
- if (shop !== 0 || !foodItems.includes(item)) return items[item]
+ const base = items[item]
+ if (base == null) return base
+ const mult = Number(w?.shops?.[shop]?.priceMult) || 1
+ if (shop !== 0 || !foodItems.includes(item)) return Math.max(1, Math.round(base * mult))
  const factor = w.cityRhythm?.foodPrice ?? 1
  const discount = w.cityRhythm?.saleUntil > w.t ? .8 : 1
- return Math.max(1, Math.round(items[item] * factor * discount))
+ return Math.max(1, Math.round(base * factor * discount * mult))
 }
 
 export function budgetEntry(p,t,kind,amount) {

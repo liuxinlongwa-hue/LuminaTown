@@ -9,6 +9,43 @@ const TAU = Math.PI * 2;
 const TEX_X0 = -4000, TEX_Y0 = -3100, TEX_W = 12400, TEX_H = 6200;
 export const WATER_Y = 0.28;
 const BRIDGE_DECKS = new Map();
+// Chaikin 切角把多边形直边变成连续圆角，同时留在原轮廓内部，不改变碰撞与选址边界。
+function smoothClosedPoly(points, rounds = 1) {
+  let out = points.map(p => Array.isArray(p) ? [p[0], p[1]] : [p.x, p.z]);
+  for (let r = 0; r < rounds; r++) {
+    const next = [];
+    for (let i = 0; i < out.length; i++) {
+      const a = out[i], b = out[(i + 1) % out.length];
+      next.push([a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25]);
+      next.push([a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75]);
+    }
+    out = next;
+  }
+  return out;
+}
+function groundShape(points) {
+  const shape = new THREE.Shape();
+  points.forEach(([x, z], i) => i ? shape.lineTo(x, -z) : shape.moveTo(x, -z));
+  shape.closePath();
+  return shape;
+}
+function groundFanGeometry(points, cx, cz, y) {
+  const pos = [cx, y, cz], idx = [];
+  for (const [x, z] of points) pos.push(x, y, z);
+  let sign = 0;
+  for (let i = 1; i < points.length - 1 && !sign; i++) {
+    const [bx, bz] = points[i], [dx, dz] = points[i + 1];
+    sign = (bz - cz) * (dx - cx) - (bx - cx) * (dz - cz);
+  }
+  for (let i = 0; i < points.length; i++) {
+    const a = 1 + i, b = 1 + (i + 1) % points.length;
+    if (sign >= 0) idx.push(0, a, b); else idx.push(0, b, a);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx); geo.computeVertexNormals();
+  return geo;
+}
 function indexDeck(samples, half) {
   for (let i = 1; i < samples.length; i++) {
     const a = samples[i - 1], b = samples[i];
@@ -56,9 +93,9 @@ export function buildGrassTexture(season = 0, maxAniso = 4) {
   const S = 1024;
   const cv = document.createElement('canvas'); cv.width = cv.height = S;
   const g = cv.getContext('2d');
-  const bases = ['#7cbd6a', '#68b265', '#b9a65d', '#c1d0c8'];
-  const light = ['#a9dc82', '#9bd17d', '#d8c37a', '#e2ece5'];
-  const dark = ['#4f9052', '#44894e', '#7c7a3e', '#7d9a92'];
+  const bases = ['#70b95d', '#5ba95a', '#b59b4f', '#b8ced3'];
+  const light = ['#a8df7b', '#93d471', '#dfbe68', '#e0ede8'];
+  const dark = ['#3f8747', '#397e46', '#746c32', '#71908d'];
   const base = bases[season] || bases[0];
   g.fillStyle = base; g.fillRect(0, 0, S, S);
   const rnd = mulberry32(9187 + season * 131);
@@ -389,11 +426,8 @@ export function createGround(season, maxAniso) {
   const fallMats = [];
 
   // 岛顶草地
-  const poly = mainIsland.poly;
-  const shape = new THREE.Shape();
-  shape.moveTo(poly[0][0], -poly[0][1]);
-  for (let i = 1; i < poly.length; i++) shape.lineTo(poly[i][0], -poly[i][1]);
-  shape.closePath();
+  const poly = smoothClosedPoly(mainIsland.poly, 1);
+  const shape = groundShape(poly);
   const topGeo = new THREE.ShapeGeometry(shape);
   topGeo.rotateX(-Math.PI / 2);
   const pos = topGeo.attributes.position;
@@ -404,7 +438,17 @@ export function createGround(season, maxAniso) {
   }
   topGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   const grassTex = buildGrassTexture(season, maxAniso);
-  const topMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: .98, metalness: 0 });
+  const bumpCv = document.createElement('canvas'); bumpCv.width = 256; bumpCv.height = 256;
+  const bctx = bumpCv.getContext('2d');
+  bctx.fillStyle = '#808080'; bctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 4200; i++) {
+    const v = 96 + ((i * 73) % 64);
+    bctx.fillStyle = `rgb(${v},${v},${v})`;
+    bctx.fillRect((i * 197) % 256, (i * 131 + ((i >> 4) * 17)) % 256, 2, 2);
+  }
+  const grassBump = new THREE.CanvasTexture(bumpCv);
+  grassBump.wrapS = grassBump.wrapT = THREE.RepeatWrapping; grassBump.repeat.set(18, 18);
+  const topMat = new THREE.MeshStandardMaterial({ map: grassTex, bumpMap: grassBump, bumpScale: 1.4, roughness: .94, metalness: 0 });
   const topMesh = new THREE.Mesh(topGeo, topMat);
   topMesh.receiveShadow = true;
   topMesh.name = 'ground-top';
@@ -413,16 +457,16 @@ export function createGround(season, maxAniso) {
   // 湖岸沙地 + 溪流岸边（明确分层高度 y=0.08/0.09 < WATER_Y=0.28，彻底消除 Z-fighting 闪烁与马赛克边缘）
   {
     const lk = mainIsland.lake;
-    const sandShape = new THREE.Shape();
+    const sandPoints = [];
     const cr = Math.cos(lk.rot), sr = Math.sin(lk.rot);
     const n = 96;
     for (let i = 0; i < n; i++) {
       const a = i / n * TAU, rim = 24 + Math.sin(a * 5 + 1) * 8 + Math.sin(a * 9) * 4;
       const ex = (lk.rx + rim) * Math.cos(a), ey = (lk.ry + rim) * Math.sin(a);
       const px = lk.x + ex * cr - ey * sr, pz = lk.y + ex * sr + ey * cr;
-      if (i === 0) sandShape.moveTo(px, -pz); else sandShape.lineTo(px, -pz);
+      sandPoints.push([px, pz]);
     }
-    sandShape.closePath();
+    const sandShape = groundShape(smoothClosedPoly(sandPoints, 1));
     const sg = new THREE.ShapeGeometry(sandShape); sg.rotateX(-Math.PI / 2);
     const sm = new THREE.Mesh(sg, new THREE.MeshStandardMaterial({ color: season === 3 ? 0xc2cec4 : 0xb8ac89, roughness: 1 }));
     sm.position.y = .08; sm.receiveShadow = true; group.add(sm);
@@ -493,9 +537,9 @@ export function createGround(season, maxAniso) {
 // 4. 纯 3D 矢量弯路：路缘石 0.12 → 暖米人行道 0.22 → 沥青 0.32 → 标线 0.42
 // ---------------------------------------------------------------------------
 const ROAD_STYLE = {
-  avenue: { half: 25.0, walk: 10.5, curb: 2.0 },
-  street: { half: 20.0, walk: 9.0, curb: 1.8 },
-  bridge: { half: 25.0, walk: 8.5, curb: 1.8 },
+  avenue: { half: 31.0, walk: 12.0, curb: 2.2 },
+  street: { half: 25.0, walk: 10.5, curb: 2.0 },
+  bridge: { half: 31.0, walk: 10.0, curb: 2.0 },
 };
 
 function roadNormal(samples, i) {
@@ -599,11 +643,11 @@ export function createRoadNetwork() {
     batches.get(key).list.push(geo);
   };
   const M = (color, opts = {}) => new THREE.MeshStandardMaterial({ color, roughness: .9, metalness: 0, ...opts });
-  const asphaltMat = M(0x4b5159, { roughness: .94 });
-  const sidewalkMat = M(0xdfd0ad, { roughness: .97 });
-  const curbMat = M(0xbfb39c, { roughness: .95 });
-  const yellowMat = M(0xe7c255, { roughness: .8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  const whiteMat = M(0xf2f1e6, { roughness: .8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const asphaltMat = M(0x4b5159, { roughness: .94, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const sidewalkMat = M(0xdfd0ad, { roughness: .97, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  const curbMat = M(0xbfb39c, { roughness: .95, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
+  const yellowMat = M(0xe7c255, { roughness: .8, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  const whiteMat = M(0xf2f1e6, { roughness: .8, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   const bridgeBaseMat = M(0x5b6068, { roughness: .95 });
   const bridgeStoneMat = M(0xd8cfbb, { roughness: .9 });
   const bridgeUnderMat = M(0x6e6a61, { roughness: .96 });
@@ -721,30 +765,31 @@ export function createRoadNetwork() {
   for (const arms of junctions.values()) {
     const {x,z}=arms[0];
     const mouths=arms.map(({ points, cut, style }) => {
-      const p = points[cut], [nx,nz] = p.roadNormal;
-      const heading=Math.atan2(p.z-z,p.x-x);
-      const sides=[-1,1].map(side => {
-        const px = p.x + nx * style.half * side, pz = p.z + nz * style.half * side;
-        const angle=Math.atan2(pz-z,px-x)-heading;
+      const p=points[cut],[nx,nz]=p.roadNormal,heading=Math.atan2(p.z-z,p.x-x);
+      const sidesAt=extent=>[-1,1].map(side=>{
+        const px=p.x+nx*extent*side,pz=p.z+nz*extent*side,angle=Math.atan2(pz-z,px-x)-heading;
         return {x:px,z:pz,angle:heading+Math.atan2(Math.sin(angle),Math.cos(angle))};
       }).sort((a,b)=>a.angle-b.angle);
-      return {heading,sides};
+      return {heading,half:sidesAt(style.half),walk:sidesAt(style.half+style.walk),curb:sidesAt(style.half+style.walk+style.curb),full:style.half+style.walk+style.curb};
     }).sort((a,b)=>a.heading-b.heading);
-    const perimeter=[];
-    for(let i=0;i<mouths.length;i++){
-      const [left,right]=mouths[i].sides;
-      perimeter.push(left,right);
-      const next=mouths[(i+1)%mouths.length].sides[0].angle+(i+1===mouths.length?TAU:0);
-      const gap=next-right.angle;
-      if(gap>.35){
-        const angle=right.angle+gap*.5;
-        perimeter.push({x:x+Math.cos(angle)*40,z:z+Math.sin(angle)*40});
+    const perimeterFor=key=>{
+      const out=[],extra=key==='curb'?10:key==='walk'?6:0;
+      for(let i=0;i<mouths.length;i++){
+        const m=mouths[i],[left,right]=m[key],nm=mouths[(i+1)%mouths.length],next=nm[key][0],nextA=next.angle+(i+1===mouths.length?TAU:0);
+        out.push([left.x,left.z],[right.x,right.z]);
+        const gap=nextA-right.angle;
+        if(gap>.25){
+          const midA=right.angle+gap*.5,r0=Math.hypot(right.x-x,right.z-z),r1=Math.hypot(next.x-x,next.z-z);
+          const cr=Math.max(r0,r1,44+extra)+2,cx=x+Math.cos(midA)*cr,cz=z+Math.sin(midA)*cr;
+          for(let k=1;k<=7;k++){const t=k/8,u=1-t;out.push([u*u*right.x+2*u*t*cx+t*t*next.x,u*u*right.z+2*u*t*cz+t*t*next.z])}
+        }
       }
+      return out;
+    };
+    // 端点精确落在道路切面上，拉大层高并配合 polygonOffset 彻底杜绝远景 Z-fighting 闪烁。
+    for(const [key,y,mat,cls] of [['curb',.58,curbMat,'junction-curb'],['walk',.78,sidewalkMat,'junction-sidewalk'],['half',.98,asphaltMat,'junction']]){
+      add(cls,groundFanGeometry(perimeterFor(key),x,z,y),mat);
     }
-    const shape = new THREE.Shape(perimeter.map(p=>new THREE.Vector2(p.x,-p.z)));
-    const patch = new THREE.ShapeGeometry(shape);
-    patch.rotateX(-Math.PI/2); patch.translate(0,.55,0);
-    add('junction',patch,asphaltMat);
   }
   for (const {style,approaches} of roads) {
     for(const {end,cut,points,x,z} of approaches){
@@ -980,7 +1025,7 @@ export function createVegetation(season, blockers = []) {
   for (let k = 0; k < 3000 && fi < flowerN; k++) {
     const x = Math.round((hash01(k * 71 + 3) - .5) * 5600), z = Math.round((hash01(k * 43 + 9) - .5) * 4000);
     if (!islandAt(x, z, 100) || isInWater(x, z, 75) || nearestRoadInfo(x, z).dist < 34) continue;
-    if (blockedAt(x,z,4)) continue;
+    if (blockedAt(x,z,72)) continue;
     dummy.position.set(x, 2.2, z); dummy.scale.setScalar(.8 + hash01(k * 13) * .6); dummy.rotation.set(0, k, 0); dummy.updateMatrix();
     flower.setMatrixAt(fi, dummy.matrix);
     flower.setColorAt(fi, col.setHex([0xfff1a8, 0xffb4d0, 0xffffff, 0xbbddff][k % 4])); fi++;
@@ -1009,7 +1054,7 @@ export function createVegetation(season, blockers = []) {
     for (let k = 0; k < 2500 && bi < 160; k++) {
       const x = Math.round((hash01(k * 67 + 7) - .5) * 5600), z = Math.round((hash01(k * 47 + 19) - .5) * 4000);
       if (!islandAt(x, z, 100) || isInWater(x, z, 50) || nearestRoadInfo(x, z).dist < 42) continue;
-      if (blockedAt(x,z,8)) continue;
+      if (blockedAt(x,z,72)) continue;
       dummy.position.set(x, 4.4, z); dummy.scale.setScalar(.55 + hash01(k * 31) * .7); dummy.rotation.set(0, k * .7, 0); dummy.updateMatrix();
       bushMesh.setMatrixAt(bi, dummy.matrix); bushMesh.setColorAt(bi, col.setHex(k % 3 === 0 ? 0x4f9057 : k % 3 === 1 ? 0x5d9f5c : 0xd3919d)); bi++;
     }
@@ -1107,6 +1152,8 @@ export function createLandscape(season, maxAniso, blockers = []) {
 
   const state = {
     group,
+    lampPts: street.lampPts || [],
+    sigPts: street.sigPts || [],
     waterMats: ground.waterMats,
     fallMats: ground.fallMats,
     street,

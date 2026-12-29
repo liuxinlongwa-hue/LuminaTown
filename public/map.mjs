@@ -4,8 +4,8 @@ import {usesGltfBuilding} from './gltf_kit.mjs'
 import {village} from './village.mjs'
 import {actor} from './actor.mjs'
 import {outfit,lookFrame} from './resident.mjs'
-import {roomScene} from './rooms.mjs'
-import {car,workTruck,pet as drawPet,park} from './street.mjs'
+import {canOpenRoom, roomScene, roomOccupants, drawRoomPreview} from './rooms.mjs'
+import {car,workTruck,pet as drawPet,park,VEHICLE_PAINTS,vehicleLook} from './street.mjs'
 import {buildings as B,roads,route,graves,gravePoint,outdoors,baseCount,lights,horizontalGreen,east,south,seasonOf} from './world.mjs'
 import {getCityMap,CITY_OFFSETS} from './world_maps.mjs'
 let c,seed=78
@@ -135,11 +135,30 @@ function animal(a,x,y,t){
 function vehicle(v,pos,t,ambulance){
  c.save();c.translate(Math.round(pos.x),Math.round(pos.y))
  c.rotate(pos.roadYaw)
- let paint=ambulance?'#fffcf0':['#bd4d32','#e4a937','#5577aa','#417d70'][v.color]
+ const look=v.look||vehicleLook(v.seed??v.id??v.color??0)
+ let paint=ambulance?'#fffcf0':(look.color||VEHICLE_PAINTS[((v.color|0)%VEHICLE_PAINTS.length+VEHICLE_PAINTS.length)%VEHICLE_PAINTS.length])
  oval(0,2,18,10,'#4a402b50')
  for(let x of [-10,6])for(let y of [-9,5])r(x,y,6,5,'#393735')
- steps(-16,-8,32,16,3,'#37423f');steps(-15,-7,30,14,3,paint)
- r(4,-6,5,12,'#264958');r(5,-5,2,8,'#96d8d9');r(13,-5,2,3,cream);r(13,3,2,3,cream)
+ if(!ambulance&&look.kind==='dome'){
+  oval(0,0,16,8,'#37423f');oval(0,0,15,7,paint)
+  oval(-2,-1,10.5,6.4,paint)
+  oval(4,0,3.1,4.8,'#264958');oval(4.5,0,1.7,3.5,'#96d8d9')
+  oval(-8.5,0,2.3,4.7,'#264958')
+ }else if(!ambulance&&look.kind==='ferrari'){
+  steps(-17,-8,34,16,3,'#37423f');steps(-16,-7,32,14,2.5,paint)
+  oval(-1,0,10,5.2,paint);oval(4,0,3.2,4.1,'#264958');oval(-9,0,2.1,4.4,'#264958')
+  r(-16,-7,3,14,'#303840');r(14,-6,2,12,'#fff0bf')
+ }else if(!ambulance&&['chery_suv','suv','pickup'].includes(look.kind)){
+  steps(-16,-8,32,16,2.8,'#37423f');steps(-15,-7,30,14,2.6,paint)
+  r(-9,-6,11,12,paint);r(-8,-5,9,10,'#264958');r(3,-5,2,10,'#96d8d9')
+ }else if(!ambulance&&['benz','rolls'].includes(look.kind)){
+  steps(-18,-8,36,16,2.6,'#37423f');steps(-17,-7,34,14,2.4,paint)
+  oval(-3,0,12,6.2,paint);oval(1,0,5.2,4.8,'#264958');oval(-10,0,2.2,4.6,'#264958')
+  r(15,-4,2,8,'#d7dce1')
+ }else{
+  steps(-16,-8,32,16,3,'#37423f');steps(-15,-7,30,14,3,paint)
+  r(4,-6,5,12,'#264958');r(5,-5,2,8,'#96d8d9');r(13,-5,2,3,cream);r(13,3,2,3,cream)
+ }
  if(ambulance){
   r(-9,-5,4,10,'#d83532');r(-12,-2,10,4,'#d83532')
   r(1,-6,3,12,t%450>220?'#62d2ff':'#df3434')
@@ -597,6 +616,15 @@ export function bindMapPointer(canvas,{pan,orbit,pick,hover,wheel}){
  },{passive:false})
 }
 
+export function paintRoomResident(c,p,seat,x,y,scale,world){
+ c.save();c.translate(x,y)
+ if(seat.pose==='sleep'&&seat.z>0){c.translate(-7,0);c.rotate(-Math.PI/2)}
+ sprite(c,outfit(p,world.t,world.weather),0,0,scale*.53)
+ c.restore()
+ const mark={eat:'🍽',drink:'🥤',sleep:'💤',tv:'📺',phone:'📱',cook:'🍳'}[seat.pose]
+ if(mark){c.font='11px system-ui';c.fillText(mark,x+5,y-9)}
+}
+
 export function map(canvas,get,select,_dialogueAudio,onBlank,force2D=false){
  const tracker=document.getElementById('tracker')
  const cinemaWrap=document.getElementById('cinema-wrap')
@@ -821,7 +849,7 @@ export function map(canvas,get,select,_dialogueAudio,onBlank,force2D=false){
    }
    const h=hit({offsetX:x,offsetY:y})
    if(h)select(...h)
-   else onBlank?.()
+   else {cut=null;onBlank?.()}
   },
   wheel(e,p,delta){
    if(e.shiftKey)orbit(delta*.7,0)
@@ -846,7 +874,8 @@ export function map(canvas,get,select,_dialogueAudio,onBlank,force2D=false){
   if(Math.abs(povBlend-(povOn?1:0))<.004)povBlend=povOn?1:0
   if(povOn&&!tracked)stopPOV(true)
   if(tracked?.activity?.type==='visit')plot=tracked.activity.zone
-  const room=depth?(tracked?tracked.inside:cut):null
+  const roomId=tracked?tracked.inside:cut
+  const room=canOpenRoom(w,B[roomId])?roomId:null
   if(layer)layer.hidden=!depth
   canvas.classList.toggle('overlay',depth)
   let night=w.t%1440<345||w.t%1440>1140
@@ -1469,7 +1498,7 @@ export function map(canvas,get,select,_dialogueAudio,onBlank,force2D=false){
      const ps=w.people.filter(p=>!p.dead&&p.inside===room)
      const present=new Set(ps.map(p=>p.id))
      for(const [nid,nav] of indoorNav)if(nav.room!==room||!present.has(nid))indoorNav.delete(nid)
-     const seats=roomScene(pen,B[room],ps)
+     const seats=roomScene(pen,B[room],ps,w.homeDeco?.[room]?.items)
      ps.forEach((p,i)=>{
       const seat=seats[i]
       if(!seat)return
@@ -1553,18 +1582,23 @@ export function map(canvas,get,select,_dialogueAudio,onBlank,force2D=false){
     const extraAmb=w.rescue2&&w.rescue2.state!=='待命'?[w.rescue2]:[]
     const gltfCars=[]
     const useGltfCars=!!gpu.gltf?.isReady()
-    const carModels=['car_sedan','car_hatchback','car_stationwagon','car_taxi']
+    const carModelFor=(kind)=>({
+      dome:'car_hatchback',dolphin:'car_hatchback',kia_hatch:'car_hatchback',
+      ferrari:'car_sedan',benz:'car_sedan',rolls:'car_sedan',sedan:'car_sedan',
+      chery_suv:'car_stationwagon',suv:'car_stationwagon',audi_wagon:'car_stationwagon',wagon:'car_stationwagon',pickup:'car_stationwagon',
+    })[kind]||'car_sedan'
     for(let [i,obj] of [...w.cars,v,...extraAmb,w.car].entries()){
      let type=(obj===v||obj===w.rescue2)?'ambulance':obj===w.car?'police':'auto'
+     const look=type==='auto'?vehicleLook('traffic:'+i):null
      const {x:lx,y:ly,roadYaw:yaw}=smoothRoad(obj===v?'ambulance':obj===w.rescue2?'ambulance2':obj===w.car?'car':'auto'+i,obj)
      if(visible({x:lx,y:ly})){
       const cYaw=Math.cos(yaw),sYaw=Math.sin(yaw)
       if(type==='auto'&&i===0)workTruck(pen,lx,ly,yaw,'stone',sec,night)
       else if(type==='auto'&&i===1)workTruck(pen,lx,ly,yaw,'wood',sec,night)
       else if(useGltfCars&&(type==='auto'||type==='police')){
-       gltfCars.push({x:lx,y:ly,z:0.3,yaw,key:type==='police'?'car_police':carModels[(obj.color??i)%carModels.length],scale:32})
+       gltfCars.push({x:lx,y:ly,z:0.3,yaw,key:type==='police'?'car_police':carModelFor(look?.kind),scale:32})
       }
-      else car(pen,lx,ly,yaw,type,obj.color??0,sec,night)
+      else car(pen,lx,ly,yaw,type,look?.colorIndex??obj.color??0,sec,night,look?.kind)
       // 夜晚前大灯暖光 + 等灯刹车尾灯
       if(night)for(const s of [-4,4])pen.ball(lx+cYaw*16-sYaw*s,ly+sYaw*16+cYaw*s,4.2,2.2,2.2,1.6,'#fff4c2')
       if(obj.wait)for(const s of [-4,4])pen.ball(lx-cYaw*15-sYaw*s,ly-sYaw*15+cYaw*s,4.2,1.6,1.6,1.2,'#ff3b30')
@@ -1673,7 +1707,10 @@ export function map(canvas,get,select,_dialogueAudio,onBlank,force2D=false){
       pen.ball(pb.x+Math.cos(sec*3)*14,pb.y+18,h+4+sp*6,1.6,1.6,1.6,'#ffda6b')
      }
     }
-    for(const p of w.people)if(p.journey?.phase==='drive')car(pen,p.x,p.y,p.journey.yaw,'auto',p.id,sec,night)
+    for(const p of w.people)if(p.journey?.phase==='drive'){
+     const look=p.journey.taxi?vehicleLook('taxi:'+p.id,'taxi'):vehicleLook('resident:'+p.id,p.vehicle?.kind||'')
+     car(pen,p.x,p.y,p.journey.yaw,'auto',look.colorIndex,sec,night,look.kind)
+    }
     // 3D 数据驱动线路实时车辆（60fps 连续平滑插值 + 飞机尾流 + 精细客机外形）
     for(const rt of w.routes||[]){
      const stops=rt.stops||[]
@@ -1998,16 +2035,17 @@ export function map(canvas,get,select,_dialogueAudio,onBlank,force2D=false){
   }
   for(let i=0;i<w.cars.length;i++){
    const car=w.cars[i]
-   vehicle(car,smoothRoad('auto'+i,car),t,false)
+   vehicle({...car,look:i<2?vehicleLook('truck:'+i,'truck'):vehicleLook('traffic:'+i)},smoothRoad('auto'+i,car),t,false)
   }
   for(const p of w.people){
    const s=p.parkingSpot
-   if(!p.dead&&p.journey?.phase!=='drive'&&s&&Number.isFinite(s.x)&&Number.isFinite(s.y))vehicle({color:p.id}, {x:s.x,y:s.y,roadYaw:Math.PI/2-(s.yaw||0)},0,false)
+   if(!p.dead&&p.journey?.phase!=='drive'&&s&&Number.isFinite(s.x)&&Number.isFinite(s.y))vehicle({look:vehicleLook('resident:'+p.id,p.vehicle?.kind||'')}, {x:s.x,y:s.y,roadYaw:Math.PI/2-(s.yaw||0)},0,false)
   }
 
   vehicle(v,smoothRoad('ambulance',v),w.speed&&v.state!=='待命'?t:0,true)
   if(w.rescue2)vehicle(w.rescue2,smoothRoad('ambulance2',w.rescue2),w.speed&&w.rescue2.state!=='待命'?t:0,true)
   patrol({...w.car,...smoothRoad('car',w.car)},w.speed?t:0)
+  const chatting=new Set((w.ai?.dialogues??[w.ai?.dialogue??[]]).flat())
   for(let [id,a] of [...pos].sort((a,b)=>a[1].y-b[1].y)){
    let p=w.people[id]
    let [sx,sy]=project(a)
@@ -2017,11 +2055,11 @@ export function map(canvas,get,select,_dialogueAudio,onBlank,force2D=false){
    if(p.emergency){pill(a.x,a.y-40,34,14,'#b03d31');text('120',a.x,a.y-29,10,cream)}
    if(p.plan?.run){r(a.x-7,a.y-22,14,2,'#fffcdd');r(a.x-10,a.y-23,4,2,'#fffcdd')}
 
-   if(w.ai.dialogue?.includes(p.id)){
+   if(chatting.has(p.id)){
     oval(a.x,a.y+4,10,2,'#fff4a5')
     if(!(p.until>w.t)){pill(a.x,a.y+6,50,16,'#215342');text(p.name,a.x,a.y+18,10,cream)}
    }
-   if(!w.ai.dialogue?.includes(p.id)&&(hover?.[0]==='person'&&hover[1]===p.id)){pill(a.x,a.y+2,46,16,cream);text(p.name,a.x,a.y+14,10)}
+   if(!chatting.has(p.id)&&(hover?.[0]==='person'&&hover[1]===p.id)){pill(a.x,a.y+2,46,16,cream);text(p.name,a.x,a.y+14,10)}
   }
   c.restore()
   }
@@ -2255,6 +2293,13 @@ export function map(canvas,get,select,_dialogueAudio,onBlank,force2D=false){
    }
    return false
   }
+  if(!depth&&room!=null){
+   const b=B[room],[x,y]=project(b),width=Math.min(340,Math.max(132,170*scale)),height=width*.66
+   c.save();c.translate(x-width/2,y-height*.57)
+   drawRoomPreview(c,b,roomOccupants(w,room),w.homeDeco?.[room]?.items,
+    (p,seat,x0,y0,k)=>paintRoomResident(c,p,seat,x0,y0,k,w),width,height)
+   c.restore()
+  }
   // 纯正唯一拾光城：全城所有建筑与居民共用同一套标签与交互体系
   if(tracked&&povBlend<=.4){
    let a=anchor(tracked),[x,y]=project(a);y-=(a.z||0)*.694*scale
@@ -2273,15 +2318,15 @@ export function map(canvas,get,select,_dialogueAudio,onBlank,force2D=false){
    })
   for(let p of speakers){
    if(scale<0.24||shownMsg>=maxMsg)break
-   let a=anchor(p),loc=B[p.inside],offset=-(loc&&!indoor.has(p.id)?48:28)*scale
+   let loc=B[p.inside],a=loc||anchor(p),offset=-(loc?68:28)*scale
    if(p.reaction&&w.t-p.reaction.t<Math.max(12,w.speed*7)){
     if(layerOpts.divine&&card(a,offset,p.name+' · '+p.reaction.kind,p.reaction.text,'#77438d'))shownMsg++
     continue
    }
    let q=w.people[p.listener]
-   if(layerOpts.chat&&p.until>w.t&&q&&!q.dead&&!p.dead&&q.inside===p.inside){
+   if(layerOpts.chat&&p.until>w.t&&p.bubble&&(!q||!q.dead&&q.inside===p.inside)){
     const tag=p.voice==='AI对话'?'AI · ':'对话 · '
-    if(card(a,offset,tag+(loc?loc.name+' · ':'')+p.name+' → '+q.name,p.bubble,p.voice==='AI对话'?'#155b7a':'#176052'))shownMsg++
+    if(card(a,offset,tag+(loc?loc.name+' · ':'')+p.name+(q?' → '+q.name:''),p.bubble,p.voice==='AI对话'?'#155b7a':'#176052'))shownMsg++
    }
   }
   let shownEv=0

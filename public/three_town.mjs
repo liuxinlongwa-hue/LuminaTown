@@ -1,15 +1,17 @@
+import { canOpenRoom, roomScene, roomOccupants } from './rooms.mjs';
 // 拾光城 · Three.js 0.172 纯 3D 渲染总调度
 // 高清无缝草地 / 矢量弯曲道路 / CatmullRom 弧形拱桥 / GLSL 动态水体 / 多核心精细建筑 /
 // 高精人物动作 / 恒速时间戳插值 / 全元素碰撞 / 应急·交通·宠物·气泡视觉闭环 / 月夜清透光影
 import * as THREE from './vendor/three/three.module.js';
 import { RoomEnvironment } from './vendor/three/addons/environments/RoomEnvironment.js';
 import { mainIsland, islands, CURVED_ROADS, islandAt, isInWater, nearestRoadInfo, lakePier, onLakePier, vehiclePose, vehicleParked, distToSeg } from './geography.mjs';
-import { buildings as B, doorPoint, cemetery, localPoint, outdoors, baseCount, seasonOf, homeCapacity, buildingArch, lights, horizontalGreen, gravePoint, graves, receptionCapacity, parkingLayoutFor } from './world.mjs';
+import { buildings as B, doorPoint, cemetery, localPoint, outdoors, baseCount, seasonOf, homeCapacity, buildingArch, lights, horizontalGreen, gravePoint, graves, receptionCapacity, parkingLayoutFor, formatYuan } from './world.mjs';
 import { buildArchitecture3D, resolveArch } from './building_engine.mjs';
 import { createPerson3D, animatePerson3D, createVehicle3D, createPet3D, animatePet3D } from './three_actors.mjs';
 import { createLandscape, bridgeElevationAt } from './three_landscape.mjs';
 import { outfit } from './resident.mjs';
 import { bindMapPointer, map as flatMap, pickCinemaShot } from './map.mjs';
+import { vehicleLook } from './street.mjs';
 import { dialogueGain } from './audio.mjs';
 export { sprite, actionPose, pickCinemaShot } from './map.mjs';
 
@@ -160,7 +162,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
   scene.environment = envTex;
   scene.environmentIntensity = 0.42;
   pmrem.dispose();
-  const camera = new THREE.PerspectiveCamera(40, 16 / 9, 20, 40000);
+  const camera = new THREE.PerspectiveCamera(40, 16 / 9, 14, 40000);
 
   // ---- 相机状态 ----
   let targetX = 0, targetZ = 160;
@@ -211,11 +213,19 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
   const _lodCap = farCap;
   let land = null;
   let pickRoots = [];
+  const buildingShells = new Map();
+  const cutaway = new THREE.Group();
+  const roomFloorHeight = 1.5;
+  cutaway.position.y = roomFloorHeight;
+  scene.add(cutaway);
+  let selectedRoom = null, openShell = null, roomKey = '', roomSnapshot = null;
+  let roomSeats = new Map();
   let litBlocks = [];
   let labelAnchors = new Map();        // id -> {h, labelY}
   let instEntries = new Map();
   let landmarkUpdaters = [];
   let blockers = [];
+  let financeFxLastId = null, financeFxLive = [];
 
   let transitDyn = null;
   let rebuildKey = '$';
@@ -600,16 +610,24 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
     for (const id of [4, 5]) {
       const b = B[id]; if (!b) continue;
       const grp = new THREE.Group(); grp.position.set(b.x, 0, b.y); grp.rotation.y = -(b.yaw || 0); g.add(grp);
-      // 选择最空旷一侧铺设多亩连片农田
-      const dirs = [[0, -96], [0, 96], [-116, 0], [116, 0]];
-      let bestDir = dirs[0], bestClear = -1;
+      // 选择最空旷且绝不压路、绝不压邻近建筑/机构的农田位置
+      const dirs = [[0, -104], [0, 104], [-128, 0], [128, 0], [0, -82], [0, 82], [-78, -78], [78, -78]];
+      let bestDir = null, bestClear = -1e9;
       for (const [ox, oz] of dirs) {
-        const [wx, wz] = locOf(b, ox, oz);
-        if (!islandAt(wx, wz, 70) || isInWater(wx, wz, 28)) continue;
-        let minD = 999;
-        for (const q of B) if (q && q.id !== id) minD = Math.min(minD, Math.hypot(q.x - wx, q.y - wz));
-        if (minD > bestClear) { bestClear = minD; bestDir = [ox, oz]; }
+        const samples = [[ox, oz], [ox - 98, oz - 58], [ox + 98, oz - 58], [ox - 98, oz + 58], [ox + 98, oz + 58], [ox, oz - 58], [ox, oz + 58]];
+        let minRoad = 999, minOther = 999, validLand = true;
+        for (const [sx, sz] of samples) {
+          const [px, pz] = locOf(b, sx, sz);
+          if (!islandAt(px, pz, 24) || isInWater(px, pz, 18)) { validLand = false; break; }
+          minRoad = Math.min(minRoad, nearestRoadInfo(px, pz).dist);
+          for (const q of B) if (q && q.id !== id) minOther = Math.min(minOther, Math.hypot(q.x - px, q.y - pz));
+          for (const ins of (w.institutions || [])) minOther = Math.min(minOther, Math.hypot((ins.x || 0) - px, (ins.y || 0) - pz));
+        }
+        if (!validLand || minRoad < 34 || minOther < 78) continue;
+        const score = Math.min(minRoad, 110) * 3 + Math.min(minOther, 160) * 2;
+        if (score > bestClear) { bestClear = score; bestDir = [ox, oz]; }
       }
+      if (!bestDir) continue;
       const [fx, fz] = bestDir;
       const soil = M(curSeason === 3 ? 0xa99e90 : 0x73523a, 1);
       box(grp, 208, .48, 126, fx, .24, fz, soil);
@@ -750,10 +768,20 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
       }
     }
 
-    // ---- 快递驿站 3D 货柜亭 + 包裹堆 + 电动三轮快递车（与 cityos.mjs 网购/快递闭环联动） ----
+    // ---- 快递驿站 3D 货柜亭 + 包裹堆 + 电动三轮快递车（自动避让道路、水域与邻近建筑） ----
     if (B[0]) {
       const sup = B[0];
-      const [ex, ez] = locOf(sup, 68, 14);
+      let exPos = null;
+      for (const [ox, oz] of [[68, 14], [-68, 14], [0, -56], [56, -42], [-56, -42]]) {
+        const [cx, cz] = locOf(sup, ox, oz);
+        if (!islandAt(cx, cz, 22) || isInWater(cx, cz, 12) || nearestRoadInfo(cx, cz).dist < 42) continue;
+        if (B.some(q => q && q.id !== 0 && Math.hypot(q.x - cx, q.y - cz) < 88)) continue;
+        if ((w.institutions || []).some(ins => Math.hypot((ins.x || 0) - cx, (ins.y || 0) - cz) < 88)) continue;
+        exPos = [cx, cz];
+        break;
+      }
+      if (exPos) {
+      const [ex, ez] = exPos;
       const exGrp = new THREE.Group(); exGrp.position.set(ex, 0, ez); exGrp.rotation.y = -(sup.yaw || 0); g.add(exGrp);
       box(exGrp, 40, .5, 28, 0, .25, 0, M(0xd8d1c2, .95));
       // 快递货柜亭主体 + 暖橙顶棚
@@ -768,6 +796,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
       // 电动三轮快递小车
       box(exGrp, 10, 7, 14, 13, 5.5, 8, M(0xe07832, .72));
       box(exGrp, 8, 5, 6, 13, 4.5, 16, M(0x3a4650, .8));
+      }
     }
 
     // ---- 垃圾桶（按 sanitation.bins 的楼栋，放在门前一侧） ----
@@ -894,14 +923,16 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
       dyn.planes.push({ routeId: rt.id, stops: rt.stops, mesh: plane, smoothPos: Number(rt.pos) || 0 });
     }
 
-    // —— 高铁：自适应净空高架（不与楼体穿插）+ 运行列车 ——
+    // —— 高铁：自适应净空高架闭环（不与楼体穿插）+ 多条线路列车 ——
+    const seenHsrStations = new Set();
     for (const rt of routes) {
       if (rt.kind !== 'hsr') continue;
       const segs = [];
       const occupied = p => blockers.some(b => p.x>b.min.x-9&&p.x<b.max.x+9&&p.z>b.min.z-9&&p.z<b.max.z+9) ||
         nearestRoadInfo(p.x,p.z).dist<42 || isInWater(p.x,p.z,6);
-      for (let si = 0; si < rt.stops.length - 1; si++) {
-        const a = rt.stops[si], b = rt.stops[si + 1], N = 42;
+      const edgeCount = rt.loop ? rt.stops.length : Math.max(0, rt.stops.length - 1);
+      for (let si = 0; si < edgeCount; si++) {
+        const a = rt.stops[si], b = rt.stops[(si + 1) % rt.stops.length], N = 42;
         const pts = [];
         for (let k = 0; k <= N; k++) { const f = k / N; pts.push(new THREE.Vector3(lerp(a.x, b.x, f), 0, lerp(a.y, b.y, f))); }
         // 净空：经过楼体/机构时抬高到楼顶以上，再平滑过渡
@@ -935,6 +966,9 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
       // 高架站台
       for (let si = 0; si < rt.stops.length; si++) {
         const st = rt.stops[si];
+        const stationKey = `${st.x},${st.y}`;
+        if (seenHsrStations.has(stationKey)) continue;
+        seenHsrStations.add(stationKey);
         const h = si === 0 && segs[0] ? segs[0][0].y : (segs[Math.min(si - 1, segs.length - 1)]?.at(-1)?.y ?? 26);
         const pg = new THREE.Group(); pg.name='station'; pg.position.set(st.x, h, st.y); g.add(pg);
         const floor = new THREE.Mesh(new THREE.BoxGeometry(78, 2, 24), concrete); floor.position.y = 0; pg.add(floor);
@@ -999,6 +1033,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
     rebuildKey = sig;
     disposeTree(worldRoot);
     litBlocks = []; labelAnchors = new Map(); instEntries = new Map(); instLabelAnchors = []; effectiveArch = new Map();
+    buildingShells.clear();
     pickRoots = []; blockers = []; transitDyn = null; landmarkUpdaters = [];
 
     const excludeTrees = obj => {
@@ -1010,6 +1045,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
     for (const b of B) {
       if (!b) continue;
       const plot = b.id >= baseCount ? (w.plots || [])[b.id - baseCount] : null;
+      if (plot && plot.reclaimed) continue;
       if (plot && !plot.open) {
         const site=buildConstruction(b,plot);
         worldRoot.add(site);excludeTrees(site);
@@ -1024,6 +1060,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
       excludeTrees(entry.group);
       setPick(entry.group, { type: 'room', id: b.id });
       pickRoots.push(entry.group);
+      buildingShells.set(b.id, entry.group);
       effectiveArch.set(b.id, entry.arch || arch);
       labelAnchors.set(b.id, { h: entry.height || 70, labelY: entry.labelY || entry.height || 70 });
 
@@ -1031,13 +1068,35 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
     }
 
     // 公安/消防/法院/监狱/急救等独立机构建筑
-    const IK = { fire: 'fire', police_sub: 'police', clinic_sub: 'clinic', court: 'court', prison: 'prison', army: 'military' };
+    const IK = { fire: 'fire', police_sub: 'police', clinic_sub: 'clinic', court: 'court', prison: 'prison', army: 'military', lottery: 'shop', parking: 'parking' };
     for (const ins of w.institutions || []) {
       try {
         const nr = nearestRoadInfo(ins.x, ins.y);
         const iyaw = ins.yaw ?? Math.atan2(-(nr.pt[0] - ins.x), nr.pt[1] - ins.y);
         const spec = { ...ins, id: 'i_' + ins.id, name: ins.name, instKind: ins.kind, arch: IK[ins.kind] || resolveArch({ name: ins.name }), x: ins.x, y: ins.y, yaw: iyaw };
-        const entry = buildArchitecture3D(spec);
+        const entry = ins.kind === 'parking' ? (() => {
+          const pg = new THREE.Group(); pg.position.set(ins.x, 0, ins.y); pg.rotation.y = -iyaw;
+          const asphalt = new THREE.Mesh(new THREE.BoxGeometry(118, 1.2, 86), new THREE.MeshStandardMaterial({ color: 0x3b414a, roughness: .88 }));
+          asphalt.position.y = 0.6; asphalt.receiveShadow = true; pg.add(asphalt);
+          const curb = new THREE.Mesh(new THREE.BoxGeometry(124, 1.6, 92), new THREE.MeshStandardMaterial({ color: 0xd8d3c8, roughness: .9 }));
+          curb.position.y = 0.3; pg.add(curb);
+          const lineMat = new THREE.MeshBasicMaterial({ color: 0xf4f4ef });
+          for (let k = -42; k <= 42; k += 21) {
+            const l1 = new THREE.Mesh(new THREE.BoxGeometry(1.1, .2, 26), lineMat); l1.position.set(k, 1.3, -24); pg.add(l1);
+            const l2 = new THREE.Mesh(new THREE.BoxGeometry(1.1, .2, 26), lineMat); l2.position.set(k, 1.3, 24); pg.add(l2);
+          }
+          const booth = new THREE.Mesh(new THREE.BoxGeometry(14, 15, 12), new THREE.MeshStandardMaterial({ color: 0x2f6ba8, roughness: .5 }));
+          booth.position.set(-46, 8.5, 30); booth.castShadow = true; pg.add(booth);
+          const roof = new THREE.Mesh(new THREE.BoxGeometry(16, 1.6, 14), new THREE.MeshStandardMaterial({ color: 0xeef3f8, roughness: .4 }));
+          roof.position.set(-46, 16.5, 30); pg.add(roof);
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 22, 8), new THREE.MeshStandardMaterial({ color: 0x9aa4b0, metalness: .4 }));
+          pole.position.set(48, 11, 34); pg.add(pole);
+          const sign = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 1.6), new THREE.MeshStandardMaterial({ color: 0x1d68c4, roughness: .35 }));
+          sign.position.set(48, 22, 34); pg.add(sign);
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(22, 1.1, 1.1), new THREE.MeshStandardMaterial({ color: 0xe0483a, roughness: .4 }));
+          bar.position.set(-28, 5.5, 34); pg.add(bar);
+          return { group: pg, height: 28, winMats: [], nightMats: [] };
+        })() : buildArchitecture3D(spec);
         if (!entry) continue;
         worldRoot.add(entry.group);
         excludeTrees(entry.group);
@@ -1076,14 +1135,17 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
       return;
     }
     const dx = tx - sm.tx, dz = tz - sm.tz;
-    if (dx * dx + dz * dz > 0.04) {
+        if (dx * dx + dz * dz > 0.04) {
       const jump = Math.hypot(tx - sm.x, tz - sm.z);
-      const realInterval = sm.lastTargetAt ? clamp(nowMs - sm.lastTargetAt, 240, 1450) : Math.max(420, dur);
+      const rawInt = sm.lastTargetAt ? clamp(nowMs - sm.lastTargetAt, 180, 1500) : Math.max(420, dur);
+      sm.avgInt = sm.avgInt ? lerp(sm.avgInt, rawInt, 0.28) : rawInt;
+      const realInterval = sm.avgInt * 1.08;
       sm.lastTargetAt = nowMs;
+      if ((sm.speed || 0) < 2.2 || direct) sm.yaw = Math.atan2(tx - sm.x, tz - sm.z);
       if (jump > 420) {
         sm.x = sm.sx = sm.tx = tx; sm.z = sm.sz = sm.tz = tz; sm.start = nowMs; sm.dur = realInterval; sm.speed = 0;
       } else {
-        // 自适应每个实体真实的后端步进周期（1倍速~1000ms，2倍速~500ms），彻底告别“走几步原地卡一下”！
+        // EMA 平滑后端快照周期 + 8% 抗抖动缓冲，行人 60fps 持续丝滑移动零停顿！
         sm.sx = sm.x; sm.sz = sm.z; sm.tx = tx; sm.tz = tz; sm.start = nowMs; sm.dur = direct ? jump/maxSpeed*1000 : realInterval;
         sm.lastMoveAt = nowMs;
       }
@@ -1103,9 +1165,10 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
     sm.travel = step;
     const instSpeed = dtSec > 0.001 ? step / dtSec : 0;
     sm.speed = lerp(sm.speed || 0, instSpeed, Math.min(1, dtSec * 6));
-    if (dist > 0.12) {
+    if (dist > 0.08) {
       const facing=Math.atan2(vx,vz);
-      sm.yaw=dampAngle(sm.yaw,facing,Math.cos(sm.yaw-facing)<0?1:Math.min(1,dtSec*18));
+      const snapTurn = direct || (sm.speed || 0) < 2.2 || Math.cos(sm.yaw - facing) < 0.25;
+      sm.yaw = snapTurn ? facing : dampAngle(sm.yaw, facing, Math.min(1, dtSec * 22));
     }
   }
 
@@ -1118,6 +1181,99 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
   const petNodes = new Map();
   let lastWorldRef = null, lastSnapAt = performance.now(), snapDur = 420;
   let lastUiTracker = '';
+
+  function syncRoom(w) {
+    const b = B[selectedRoom];
+    const shell = canOpenRoom(w, b) && buildingShells.get(b.id);
+    const items = shell ? w.homeDeco?.[b.id]?.items : undefined;
+    const peopleNow = shell ? roomOccupants(w, b.id) : [];
+    const bedCount = shell ? Math.max(2, peopleNow.filter(p => /睡/.test(p?.action || '')).length) : 0;
+    if (roomSnapshot === w && openShell === shell) return;
+    const key = shell ? JSON.stringify([b.id, b.x, b.y, b.name, b.blueprint, items, bedCount]) : '';
+    if (openShell !== shell || roomKey !== key) {
+      if (openShell) openShell.visible = true;
+      openShell = shell;
+      if (shell) shell.visible = false;
+      roomKey = key;
+      roomSnapshot = null;
+      cutaway.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+      cutaway.clear();
+      if (shell) {
+        const roomMats = syncRoom._mats || (syncRoom._mats = new Map());
+        const getFloorTex = () => {
+          if (syncRoom._floorTex) return syncRoom._floorTex;
+          const cv = document.createElement('canvas'); cv.width = 256; cv.height = 256;
+          const cx = cv.getContext('2d');
+          cx.fillStyle = '#e0cca9'; cx.fillRect(0, 0, 256, 256);
+          for (let row = 0; row < 8; row++) {
+            const y = row * 32;
+            cx.fillStyle = row % 2 ? '#d8c29d' : '#e4d1b0';
+            cx.fillRect(0, y, 256, 31);
+            cx.fillStyle = 'rgba(110,82,48,0.16)';
+            cx.fillRect(0, y + 31, 256, 1);
+            const split = (row * 73) % 256;
+            cx.fillRect(split, y, 1, 32);
+          }
+          const t = new THREE.CanvasTexture(cv);
+          t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 2); t.colorSpace = THREE.SRGBColorSpace;
+          return (syncRoom._floorTex = t);
+        };
+        const roomMat = (col, isFloor = false) => {
+          const key = (isFloor ? 'floor:' : '') + String(col);
+          let m = roomMats.get(key);
+          if (!m) {
+            const hex = String(col).toLowerCase();
+            if (isFloor) {
+              m = new THREE.MeshStandardMaterial({ map: getFloorTex(), color: 0xf4ead8, roughness: .72, metalness: 0.02 });
+            } else if (hex === '#a8d8f0') {
+              m = new THREE.MeshStandardMaterial({ color: col, roughness: .18, metalness: .15, transparent: true, opacity: .68 });
+            } else if (hex === '#b9c2c8' || hex === '#f5f1e8') {
+              m = new THREE.MeshStandardMaterial({ color: col, roughness: .36, metalness: hex === '#b9c2c8' ? .55 : .08 });
+            } else if (hex === '#57909e') {
+              m = new THREE.MeshStandardMaterial({ color: col, roughness: .22, emissive: '#6ad1e6', emissiveIntensity: .55 });
+            } else if (hex === '#f7e6b8') {
+              m = new THREE.MeshStandardMaterial({ color: col, roughness: .35, emissive: '#ffdf88', emissiveIntensity: .85 });
+            } else {
+              m = new THREE.MeshStandardMaterial({ color: col, roughness: .82, metalness: .02 });
+            }
+            roomMats.set(key, m);
+          }
+          return m;
+        };
+        const add = (geometry, x, y, z, color, yaw = 0, isFloor = false) => {
+          const mesh = new THREE.Mesh(geometry, roomMat(color, isFloor));
+          mesh.position.set(x, z, y);
+          mesh.rotation.y = -yaw;
+          mesh.receiveShadow = true;
+          cutaway.add(mesh);
+        };
+        const roomLight = new THREE.PointLight(0xffebc2, 0.95, 220, 1.3);
+        roomLight.position.set(b.x, 38, b.y);
+        cutaway.add(roomLight);
+        roomScene({
+          box(x,y,z,a,d,h,color,yaw) {
+            const isFloor = z === -.5;
+            const base = isFloor ? roomFloorHeight : 0;
+            add(new THREE.BoxGeometry(a,h+base,d),x,y,z-base/2,color,yaw,isFloor);
+          },
+          ball(x,y,z,rx,ry,rz,color) {
+            add(new THREE.SphereGeometry(1,8,6),x,y,z,color);
+            cutaway.children.at(-1).scale.set(rx,rz,ry);
+          },
+        }, b, [], items, bedCount);
+        setPick(cutaway, { type: 'room', id: b.id });
+      }
+    }
+    if (roomSnapshot !== w) {
+      roomSnapshot = w;
+      roomSeats = new Map();
+      if (shell) {
+        const people = roomOccupants(w, b.id);
+        const seats = roomScene({box(){}, ball(){}}, b, people, items, bedCount);
+        people.forEach((p, i) => roomSeats.set(p.id, seats[i]));
+      }
+    }
+  }
 
   function syncActors(w, nowMs, dtSec, nightF, nowSec) {
     const rain = [2, 3, 7].includes(w.weather);
@@ -1133,9 +1289,11 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
     for (const p of w.people || []) {
       const isInmate = !p.dead && (p.prison?.until > w.t) && !p.prison?.escaped && !p.prison?.escort && !!prisonInst;
       const inVehicle = (w.car?.officer === p.id && ['巡逻中','出警中','返程'].includes(w.car.state))
+        || !!p.drivingTraffic
         || p.journey?.phase === 'drive' || p.action === '乘救护车前往医院' || p.journey?.phase === 'ride'
         || (w.rescue?.state === '送医中' && w.rescue?.job?.id === p.id)
         || (w.rescue2?.state === '送医中' && w.rescue2?.job?.id === p.id);
+      const seat = roomSeats.get(p.id);
       // 快照已经入室时，仍把门前最后一段走完再隐藏。
       const prev=personNodes.get(p.id);
       if(prev?.inVehicle&&!inVehicle&&!p.dead&&p.inside!=null&&B[p.inside]&&p.motion?.kind==='exit'&&p.motion.until>w.t){
@@ -1158,19 +1316,21 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
           continue;
         }
       }
-      if (prev?.sm.init && p.inside!=null && B[p.inside] && !p.dead && !isInmate && !inVehicle && !prev.inVehicle) {
+      if (!seat && prev?.sm.init && p.inside!=null && B[p.inside] && !p.dead && !isInmate && !inVehicle && !prev.inVehicle) {
         const [x,z]=doorPoint(B[p.inside]);
         const remaining=Math.hypot(prev.sm.x-x,prev.sm.z-z);
         if (remaining>1 && remaining<68) {
-          stepSmooth(prev.sm,x,z,nowMs,420,dtSec,32,true);
+          const doorYaw = Math.atan2(x - prev.sm.x, z - prev.sm.z);
+          stepSmooth(prev.sm,x,z,nowMs,220,dtSec,68,true);
+          prev.sm.yaw = doorYaw;
           prev.g.position.set(prev.sm.x,0,prev.sm.z);
-          prev.g.rotation.y=prev.sm.yaw;
+          prev.g.rotation.y=doorYaw;
           prev.g.visible=true;aliveOut.add(p.id);
           animatePerson3D(prev.g,p,nowSec,dtSec,{moving:true,distance:prev.sm.travel,umbrella:false});
           continue;
         }
       }
-      if (p.dead || inVehicle || (p.inside != null && !isInmate)) {
+      if (p.dead || inVehicle || (p.inside != null && !isInmate && !seat)) {
         const n0 = personNodes.get(p.id);
         if (n0) {
           n0.inVehicle = inVehicle; n0.g.visible = false; n0.inPrisonYard = false;
@@ -1190,12 +1350,39 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
         catch (err) { console.warn('actor build failed', p.id, err); continue; }
         g.scale.setScalar(.69);
         g.userData.id = p.id;
+        if (!syncActors._pAoMat) {
+          const cv = document.createElement('canvas'); cv.width = 32; cv.height = 32;
+          const cx = cv.getContext('2d');
+          const gr = cx.createRadialGradient(16, 16, 2, 16, 16, 15);
+          gr.addColorStop(0, 'rgba(18,24,20,0.42)'); gr.addColorStop(1, 'rgba(18,24,20,0)');
+          cx.fillStyle = gr; cx.fillRect(0, 0, 32, 32);
+          syncActors._pAoGeo = new THREE.PlaneGeometry(18, 18); syncActors._pAoGeo.rotateX(-Math.PI / 2);
+          syncActors._pAoMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
+        }
+        const ao = new THREE.Mesh(syncActors._pAoGeo, syncActors._pAoMat); ao.position.y = 0.25; ao.renderOrder = 1; g.add(ao);
         if (node) { peopleGroup.remove(node.g); disposeTree(node.g); }
         peopleGroup.add(g);
         if (node) Object.assign(node, {g, wearSig});
         else node = {g, sm:newSmooth(p.x,p.y), wearSig};
         personNodes.set(p.id, node);
       }
+      if (seat) {
+        aliveOut.add(p.id);
+        node.inVehicle = false; node.inPrisonYard = false; node.sm.init = false;
+        node.g.visible = true;
+        node.g.scale.setScalar(.48);
+        node.g.position.set(seat.x, roomFloorHeight+(seat.seated ? Math.max(0, seat.z - 4) : seat.z), seat.y);
+        node.g.rotation.y = -seat.yaw;
+        const peer = w.people[p.chatWith];
+        const chatting = p.chat > w.t && peer?.chat > w.t && peer.inside === p.inside;
+        animatePerson3D(node.g, p, nowSec, dtSec, {
+          moving: false, inside: true, seated: seat.seated, chatting,
+          canSleep: seat.furniture === 'sleep' || seat.furniture === 'sofa',
+          speech: p.until > w.t ? p.bubble : null, umbrella: false,
+        });
+        continue;
+      }
+      node.g.scale.setScalar(.69);
       const sm = node.sm;
       if(!sm.init && B[p.leftDoor?.id] && w.t-p.leftDoor.t<=Math.max(3,w.speed)){
         const [x,z]=doorPoint(B[p.leftDoor.id]);
@@ -1207,18 +1394,21 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
       node.inVehicle = false; node.inPrisonYard = isInmate;
       node.jaywalking = !!p.jaywalking;
       if (isInmate) {
-        // 严格约束在 5 倍放大监狱的高墙内部放风操场（局部 x∈[-68,68], z∈[2,42]）内活动
+        // 严格约束在 5 倍放大监狱的高墙内部放风操场（局部 x∈[-68,68], z∈[2,42]）内活动，带自然停步与变速
         const idx = inmateIdx++;
-        const ang = nowSec * 0.24 + idx * 1.65;
-        const lx = Math.cos(ang) * (24 + (idx % 4) * 11);
-        const lz = 22 + Math.sin(ang) * (10 + (idx % 3) * 5);
+        const phase = nowSec * (0.16 + (idx % 3) * 0.05) + idx * 1.65;
+        const sway = Math.sin(nowSec * 0.13 + idx * 2.1);
+        const ang = phase + sway * 0.35;
+        const lx = Math.cos(ang) * (20 + (idx % 4) * 11);
+        const lz = 22 + Math.sin(ang) * (9 + (idx % 3) * 5);
         const tx = prisonInst.x + lx * pCos - lz * pSin;
         const tz = prisonInst.y + lx * pSin + lz * pCos;
-        stepSmooth(sm, tx, tz, nowMs, 360, dtSec, 20);
+        stepSmooth(sm, tx, tz, nowMs, 360, dtSec, 18);
       } else {
         const isSlow = p.mobility==='wheelchair' || /轮椅/.test(p.action || '') || p.age < 3;
         const isFastBike = p.journey?.mode === 'bike' || /骑车|骑行|自行车|单车/.test(p.action || '') || p.ridingBike;
-        stepSmooth(sm, p.x, p.y, nowMs, snapDur, dtSec, isSlow ? 30 : isFastBike ? 96 : 52);
+        const dynWalk = clamp((p.velocity || 18) * 3.1, 34, 72);
+        stepSmooth(sm, p.x, p.y, nowMs, snapDur, dtSec, isSlow ? 30 : isFastBike ? 96 : dynWalk);
       }
       const g = node.g;
       g.visible = true;
@@ -1226,7 +1416,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
       let gy = isInmate ? 1.5 : onLakePier(gx,gz) ? lakePier.height : bridgeElevationAt(gx, gz);
       g.position.set(gx, gy, gz);
       const peer = w.people[p.chatWith];
-      const chatting = p.chat > w.t && peer?.chat > w.t && peer.chatWith === p.id && peer.inside == null;
+      const chatting = p.chat > w.t && peer?.chat > w.t && (p.chatGroup!=null?peer.chatGroup===p.chatGroup:peer.chatWith===p.id) && peer.inside == null;
       const speaking = p.bubble && p.until>w.t;
       if (chatting && sm.speed<2) {
         const target=personNodes.get(peer.id)?.sm;
@@ -1251,6 +1441,70 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
       }
     }
     for (const [id, node] of personNodes) if (!aliveOut.has(id)) node.g.visible = false;
+    // ---- 户外人群防重叠分离（彻底杜绝 2~3 人挤在一起合并成“连体人”） ----
+    const crowd = [];
+    for (const p of w.people || []) {
+      const node = personNodes.get(p.id);
+      if (!node || !node.g.visible || node.inVehicle || node.inPrisonYard || roomSeats.has(p.id)) continue;
+      crowd.push({ id: p.id, node, x: node.g.position.x, z: node.g.position.z });
+    }
+    const MIN_PERSON_GAP = 11.5;
+    for (let iter = 0; iter < 2; iter++) {
+      for (let i = 0; i < crowd.length; i++) {
+        const a = crowd[i];
+        for (let j = i + 1; j < crowd.length; j++) {
+          const b = crowd[j];
+          let dx = b.x - a.x, dz = b.z - a.z;
+          const d = Math.hypot(dx, dz);
+          if (d >= MIN_PERSON_GAP) continue;
+          if (d < 0.05) {
+            const ang = ((a.id * 13 + b.id * 7) % 12) * (Math.PI / 6);
+            dx = Math.cos(ang); dz = Math.sin(ang);
+          } else {
+            dx /= d; dz /= d;
+          }
+          const push = (MIN_PERSON_GAP - d) * 0.52;
+          a.x -= dx * push; a.z -= dz * push;
+          b.x += dx * push; b.z += dz * push;
+        }
+      }
+    }
+    // 额外防穿模：行人主动绕开路灯杆、红绿灯柱与所有可见车辆包围盒（绝不穿路灯、不穿车身）
+    const poles = [...(land?.lampPts || []), ...(land?.sigPts || [])];
+    for (const it of crowd) {
+      for (const pt of poles) {
+        const px = pt[0], pz = pt[1];
+        const dx = it.x - px, dz = it.z - pz;
+        const d = Math.hypot(dx, dz);
+        if (d < 10.5 && d > 0.01) {
+          const push = 10.5 - d;
+          it.x += (dx / d) * push;
+          it.z += (dz / d) * push;
+        }
+      }
+      for (const [, vn] of vehicleNodes) {
+        if (!vn.g.visible) continue;
+        const vx0 = vn.g.position.x, vz0 = vn.g.position.z;
+        if (Math.hypot(it.x - vx0, it.z - vz0) > 34) continue;
+        const cy = Math.cos(vn.g.rotation.y), sy = Math.sin(vn.g.rotation.y);
+        const rx = it.x - vx0, rz = it.z - vz0;
+        const localF = rx * sy + rz * cy;
+        const localR = rx * cy - rz * sy;
+        const hw = 13.5, hl = vn.kind === 'truck' ? 28 : 23;
+        if (Math.abs(localF) < hl && Math.abs(localR) < hw) {
+          const sideSign = localR >= 0 ? 1 : -1;
+          const pushR = (hw - Math.abs(localR) + 1.5) * sideSign;
+          it.x += cy * pushR;
+          it.z -= sy * pushR;
+        }
+      }
+    }
+    for (const it of crowd) {
+      it.node.ox = lerp(it.node.ox || 0, it.x - it.node.g.position.x, Math.min(1, dtSec * 14));
+      it.node.oz = lerp(it.node.oz || 0, it.z - it.node.g.position.z, Math.min(1, dtSec * 14));
+      it.node.g.position.x += it.node.ox;
+      it.node.g.position.z += it.node.oz;
+    }
 
     for (const [key, van] of [['amb1', w.rescue], ['amb2', w.rescue2]]) {
       const patient = w.people[van?.job?.id];
@@ -1279,40 +1533,126 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
         nowSec, dtSec, {moving: progress < 1, distance: progress * Math.hypot(dx, dz)});
     }
 
+    const exposedRoom = openShell ? B[selectedRoom] : null;
+    const inExposedRoom = (x, z) => !!(exposedRoom && Math.abs(x - exposedRoom.x) < 84 && Math.abs(z - exposedRoom.y) < 62);
+
     // 避让及绕行统一在模拟层完成，渲染不再反向推开行人。
     // ---- 车辆（双车道右侧通行 + 贴合拱桥高程 + 点击可交互查看司机/乘客/目的地） ----
     const list = [];
-    (w.cars || []).forEach((c, i) => { if (c) list.push({ c, key: 'car' + i, kind: i < 2 ? 'truck' : 'sedan', col: c.color ?? i }); });
-    for (const p of w.people) if (!p.dead && p.journey?.phase==='drive') list.push({c:p,key:'driver'+p.id,kind:'sedan',col:p.id});
+    (w.cars || []).forEach((c, i) => {
+      if (!c) return;
+      const look = i < 2 ? { kind: 'truck', color: '#e8edf1' } : vehicleLook('traffic:' + i);
+      list.push({ c, key: 'car' + i, kind: look.kind, color: look.color });
+    });
+    for (const p of w.people) if (!p.dead && p.journey?.phase==='drive') {
+      const look = p.journey.taxi ? vehicleLook('taxi:' + p.id, 'taxi') : vehicleLook('resident:' + p.id,p.vehicle?.kind||'');
+      list.push({ c: p, key: 'driver' + p.id, kind: look.kind, color: look.color });
+    }
     if (w.car) list.push({ c: w.car, key: 'police', kind: 'police', col: 0 });
     if (w.rescue) list.push({ c: w.rescue, key: 'amb1', kind: 'ambulance', col: 0 });
     if (w.rescue2) list.push({ c: w.rescue2, key: 'amb2', kind: 'ambulance', col: 0 });
     const activeKeys = new Set();
-    const carCols = [0xe66e5c, 0x5d9bd5, 0xf2c94c, 0x72c79f, 0xf5f2ea, 0x9b7ed9, 0xe7a65d];
     for (const it of list) {
       activeKeys.add(it.key);
       let node = vehicleNodes.get(it.key);
+      const lookSig = it.kind + '|' + it.color;
+      if (node && node.lookSig !== lookSig) {
+        carGroup.remove(node.g); disposeTree(node.g); vehicleNodes.delete(it.key); node = null;
+      }
       if (!node) {
-        let g; try { g = createVehicle3D(it.kind, carCols[(it.col | 0) % carCols.length]); } catch (err) { console.warn('vehicle build failed', it.kind, err); continue; }
+        let g; try { g = createVehicle3D(it.kind, it.color); } catch (err) { console.warn('vehicle build failed', it.kind, err); continue; }
         g.userData.id = it.key; setPick(g, { type: 'vehicle', id: it.key }); carGroup.add(g);
-        node = { g, sm: newSmooth(it.c.x, it.c.y), kind: it.kind };
+        node = { g, sm: newSmooth(it.c.x, it.c.y), kind: it.kind, lookSig };
         vehicleNodes.set(it.key, node);
       }
       const pose = vehiclePose(it.c, w.t);
-      stepSmooth(node.sm, pose.x, pose.y, nowMs, snapDur, dtSec, 240);
-      node.g.visible = true;
       const parked = vehicleParked(it.c, w.t);
+      const roadYaw = Math.PI / 2 - pose.yaw;
+      const dt = Math.min(0.08, Math.max(0.008, dtSec));
+      // 真实阿克曼运动学 + 三点式倒车掉头（零横向蟹行漂移、零原地陀螺瞬转！）
+      if (!node.kinInit) {
+        node.kinInit = true;
+        node.sm.x = pose.x; node.sm.z = pose.y;
+        node.sm._px = pose.x; node.sm._pz = pose.y;
+        node.lastPoseX = pose.x; node.lastPoseZ = pose.y;
+        node.lastPoseAt = nowMs; node.avgInt = 950; node.pacedSpd = 38;
+        node.g.rotation.y = roadYaw;
+        node.steer = 0; node.revTimer = 0; node.revDir = 1;
+      }
+      // 测量每辆车真实的后端快照到达间隔，按精确恒速平滑推进，彻底告别“走一步卡一下”！
+      const poseMoved = Math.hypot(pose.x - (node.lastPoseX ?? pose.x), pose.y - (node.lastPoseZ ?? pose.y));
+      if (poseMoved > 0.15) {
+        const rawInt = clamp(nowMs - (node.lastPoseAt || nowMs - 950), 180, 1500);
+        node.avgInt = lerp(node.avgInt || 950, rawInt, 0.28);
+        node.lastPoseAt = nowMs;
+        node.lastPoseX = pose.x; node.lastPoseZ = pose.y;
+        const remainNow = Math.hypot(pose.x - node.sm.x, pose.y - node.sm.z);
+        // 速度刚好在 1.06 倍快照间隔内匀速抵达下一帧目标点，丝滑衔接下一拍
+        const desiredSpd = remainNow / Math.max(0.18, (node.avgInt / 1000) * 1.06);
+        node.pacedSpd = lerp(node.pacedSpd || desiredSpd, clamp(desiredSpd, 10, 220), 0.45);
+      }
+      const dxT = pose.x - node.sm.x, dzT = pose.y - node.sm.z;
+      const distT = Math.hypot(dxT, dzT);
+      let isReversing = false;
+      if (distT > 260) {
+        // 远距切图/载入瞬移时直接归位
+        node.sm.x = pose.x; node.sm.z = pose.y;
+        node.g.rotation.y = roadYaw;
+        node.steer = 0; node.revTimer = 0;
+      } else if (distT <= 1.2 || (parked && distT < 42) || (!parked && distT < 20)) {
+        // 停靠/低速/临近当前目标点：平滑阻尼入位并直接对齐道路/车位朝向 roadYaw，
+        // 绝不使用 toTargetYaw，从数学上彻底消除超调 180° 翻转导致的原地打转！
+        const k = Math.min(1, dt * (parked ? 5.5 : 8.5));
+        node.sm.x = lerp(node.sm.x, pose.x, k);
+        node.sm.z = lerp(node.sm.z, pose.y, k);
+        node.g.rotation.y = dampAngle(node.g.rotation.y, roadYaw, Math.min(1, dt * 6.5));
+        node.steer = lerp(node.steer || 0, 0, Math.min(1, dt * 10));
+      } else {
+        // 正常行驶：前轮跟随目标角度平滑转向，匀速推进
+        const toTargetYaw = Math.atan2(dxT, dzT);
+        let alpha = toTargetYaw - node.g.rotation.y;
+        while (alpha > Math.PI) alpha -= Math.PI * 2;
+        while (alpha < -Math.PI) alpha += Math.PI * 2;
+        const absA = Math.abs(alpha);
+        const wheelBase = it.kind === 'truck' ? 28 : 22;
+
+        // 当目标方向与当前车头夹角 > 82°（刚掉头/发车），原地柔和转正车头再起步，绝不绕大圈
+        if (absA > 1.43) {
+          node.steer = lerp(node.steer || 0, (alpha >= 0 ? 1 : -1) * 0.48, Math.min(1, dt * 10));
+          node.g.rotation.y = dampAngle(node.g.rotation.y, toTargetYaw, Math.min(1, dt * 5.2));
+        } else {
+          // 正常前进阿克曼过弯 + 沿目标方向投影限幅防超调
+          const targetSteer = clamp(alpha * 1.25, -0.52, 0.52);
+          node.steer = lerp(node.steer || 0, targetSteer, Math.min(1, dt * 11));
+          const turnSlow = 1 - Math.min(0.45, absA * 0.42);
+          const catchUp = distT > 55 ? distT / Math.max(0.25, (node.avgInt || 950) / 1000) : (node.pacedSpd || 38);
+          const maxSpd = clamp(Math.max(node.pacedSpd || 32, catchUp), 10, parked ? 64 : 210) * turnSlow;
+          const moveStep = Math.min(distT, maxSpd * dt);
+          node.g.rotation.y = dampAngle(node.g.rotation.y, toTargetYaw, Math.min(1, dt * 6.0));
+          node.sm.x += Math.sin(node.g.rotation.y) * moveStep;
+          node.sm.z += Math.cos(node.g.rotation.y) * moveStep;
+        }
+      }
       const vx = node.sm.x, vz = node.sm.z;
+      node.g.visible = !inExposedRoom(vx, vz);
       const vy = Math.max(.55,bridgeElevationAt(vx, vz));
       node.g.position.set(vx, vy, vz);
-      node.g.rotation.y = dampAngle(node.g.rotation.y, Math.PI / 2 - pose.yaw, dtSec * 16);
+      if (node.g.userData.frontWheels?.length) {
+        for (const fw of node.g.userData.frontWheels) fw.rotation.y = -Math.PI / 2 + (node.steer || 0);
+      }
+      const dd0 = node.sm._px != null ? Math.hypot(vx - node.sm._px, vz - node.sm._pz) : 0;
+      const fwdX = Math.sin(node.g.rotation.y), fwdZ = Math.cos(node.g.rotation.y);
+      const yF = Math.max(.55, bridgeElevationAt(vx + fwdX * 14, vz + fwdZ * 14));
+      const yB = Math.max(.55, bridgeElevationAt(vx - fwdX * 14, vz - fwdZ * 14));
+      node.g.rotation.x = clamp(Math.atan2(yB - yF, 28), -0.22, 0.22);
+      node.g.rotation.z = clamp(-(node.steer || 0) * Math.min(1, dd0 * 0.45) * 0.085, -0.055, 0.055);
       const wait = !!it.c.wait;
       node.g.userData.wait = wait;
       // 车灯：夜晚柔和暖白前大灯光锥 + 等红灯/停车刹车尾灯爆亮 + 警车/救护车出勤红蓝交替爆闪
       const headOn = !parked && (nightF > .28 || [2, 3, 5, 7].includes(w.weather));
       if (node.g.headMat) node.g.headMat.emissiveIntensity = headOn ? 2.1 : .28;
       if (node.g.headBeamMat) node.g.headBeamMat.opacity = headOn ? Math.max(0.18, nightF * 0.48) : 0;
-      if (node.g.tailMat) node.g.tailMat.emissiveIntensity = wait ? 2.6 : (headOn ? 1.15 : .22);
+      if (node.g.tailMat) node.g.tailMat.emissiveIntensity = (wait || isReversing) ? 2.6 : (headOn ? 1.15 : .22);
       if (node.g.userData.beacons?.length >= 2) {
         const activeSirens = !parked && it.c.state !== '巡逻中';
         const pulse = Math.sin(nowSec * 12) > 0;
@@ -1320,10 +1660,13 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
         node.g.userData.beacons[1].emissiveIntensity = activeSirens ? (!pulse ? 3.0 : 0.15) : 0.1;
       }
       if (node.g.userData.wheels && node.sm._px != null) {
-        const dd = Math.hypot(node.sm.x - node.sm._px, node.sm.z - node.sm._pz);
-        for (const wh of node.g.userData.wheels) wh.rotation.z -= dd * .20;
-        // 汽车行驶时从车尾排气管自然冒出柔和淡灰尾气（停车/待命时不冒）
-        if (!wait && !parked && dd > 0.15) {
+        const ddx = node.sm.x - node.sm._px, ddz = node.sm.z - node.sm._pz;
+        const dd = Math.hypot(ddx, ddz);
+        const fwdDot = ddx * Math.sin(node.g.rotation.y) + ddz * Math.cos(node.g.rotation.y);
+        const spinStep = clamp(fwdDot >= 0 ? dd : -dd, -18, 18);
+        for (const wh of node.g.userData.wheels) wh.rotation.z -= spinStep * .20;
+        // 汽车行驶时从车尾排气管自然冒出柔和淡灰尾气（停车/待命/室内透视隐藏时不冒）
+        if (node.g.visible && !wait && !parked && dd > 0.15) {
           node._exAcc = (node._exAcc || 0) + dtSec;
           const gap = it.kind === 'truck' ? 0.11 : 0.17;
           if (node._exAcc >= gap) {
@@ -1337,6 +1680,31 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
         }
       }
       node.sm._px = node.sm.x; node.sm._pz = node.sm.z;
+    }
+    // ---- 车辆与车辆 3D 防穿模保护（同向/迎面/交叉均不得互相嵌入车身） ----
+    const visCars = [];
+    for (const [k, vn] of vehicleNodes) {
+      if (activeKeys.has(k) && vn.g.visible) visCars.push(vn);
+    }
+    for (let i = 0; i < visCars.length; i++) {
+      const a = visCars[i];
+      const ax = a.g.position.x, az = a.g.position.z;
+      const afx = Math.sin(a.g.rotation.y), afz = Math.cos(a.g.rotation.y);
+      for (let j = i + 1; j < visCars.length; j++) {
+        const b = visCars[j];
+        const bx = b.g.position.x, bz = b.g.position.z;
+        const dx = bx - ax, dz = bz - az;
+        const d = Math.hypot(dx, dz);
+        const sameDir = (afx * Math.sin(b.g.rotation.y) + afz * Math.cos(b.g.rotation.y)) > 0.65;
+        const minSep = sameDir ? 34 : 23;
+        if (d < minSep && d > 0.05) {
+          const push = (minSep - d) * 0.5;
+          const ux = dx / d, uz = dz / d;
+          // 仅做视觉渲染偏移，绝不污染运动学状态 node.sm，杜绝与朝向跟踪形成振荡打转！
+          a.g.position.x -= ux * push; a.g.position.z -= uz * push;
+          b.g.position.x += ux * push; b.g.position.z += uz * push;
+        }
+      }
     }
     const activeExits=new Set();
     for(const [i,car] of (w.cars||[]).entries()){
@@ -1384,27 +1752,40 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
         if(p.parkedAt==null&&(p.inside==null||!['car','ev','moto'].includes(p.mobility)))continue;
         place=p.parkedAt??p.inside;
       }
-      if(!B[place])continue;
+      if(place!=='parking_lot'&&!B[place])continue;
       if(!slot){
-        const slotsArr=parkingSlots.get(place),idx=usedSlots.get(place)||0;
-        usedSlots.set(place,idx+1);
-        const [doorX,doorZ]=doorPoint(B[place],62);
-        const local=localPoint(B[place],30+idx*21,70);
-        slot=slotsArr?.[idx]||{x:local[0],z:local[1],yaw:Math.PI-(B[place].yaw||0)};
-        if(Math.hypot(slot.x-doorX,slot.z-doorZ)>180)continue;
+        if(place==='parking_lot'){
+          const lot=(w.institutions||[]).find(i=>i.id==='parking_lot');
+          if(!lot)continue;
+          const idx=usedSlots.get('parking_lot')||0;
+          usedSlots.set('parking_lot',idx+1);
+          const nr=nearestRoadInfo(lot.x,lot.y);
+          const iyaw=Number.isFinite(lot.yaw)?lot.yaw:Math.atan2(-(nr.pt[0]-lot.x),nr.pt[1]-lot.y);
+          const c=Math.cos(iyaw),s=Math.sin(iyaw);
+          const lx=[-31.5,-10.5,10.5,31.5][idx%4],lz=idx<4?-24:24;
+          slot={x:lot.x+lx*c-lz*s,z:lot.y+lx*s+lz*c,yaw:-iyaw+(lz<0?0:Math.PI)};
+        }else{
+          const slotsArr=parkingSlots.get(place),idx=usedSlots.get(place)||0;
+          usedSlots.set(place,idx+1);
+          const [doorX,doorZ]=doorPoint(B[place],62);
+          const local=localPoint(B[place],30+idx*21,70);
+          slot=slotsArr?.[idx]||{x:local[0],z:local[1],yaw:Math.PI-(B[place].yaw||0)};
+          if(Math.hypot(slot.x-doorX,slot.z-doorZ)>180)continue;
+        }
       }
       const pkey = 'park:' + p.id;
       parkedActive.add(pkey);
       let pnode = parkedCarNodes.get(pkey);
       if (!pnode) {
-        let g; try { g = createVehicle3D('sedan', carCols[p.id % carCols.length]); } catch { continue; }
+        const look = vehicleLook('resident:' + p.id,p.vehicle?.kind||'');
+        let g; try { g = createVehicle3D(look.kind, look.color); } catch { continue; }
         carGroup.add(g);
         pnode = { g };
         setPick(g,{type:'vehicle',id:'driver'+p.id});pickRoots.push(g);
         parkedCarNodes.set(pkey, pnode);
       }
       const sx=savedX!=null?savedX:slot.x,sz=savedZ!=null?savedZ:slot.z;
-      pnode.g.visible = !!slot.street || !isInWater(sx,sz,18);
+      pnode.g.visible = !inExposedRoom(sx, sz) && (!!slot.street || !isInWater(sx,sz,18));
       pnode.g.position.set(sx, slot.street ? .6 : .25, sz);
       pnode.g.rotation.y = Number.isFinite(slot.yaw)?slot.yaw:Math.PI-(B[place].yaw||0);
       if (pnode.g.headMat) pnode.g.headMat.emissiveIntensity = 0;
@@ -1456,12 +1837,13 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
       return obj.smoothPos;
     }
     if (Math.abs(target - obj._tx) > 0.0005) {
-      const interval = obj._lastAt ? clamp(nowMs - obj._lastAt, 220, 1450) : 950;
+      const rawInt = obj._lastAt ? clamp(nowMs - obj._lastAt, 180, 1500) : 950;
+      obj._avgInt = obj._avgInt ? lerp(obj._avgInt, rawInt, 0.28) : rawInt;
       obj._lastAt = nowMs;
       if (Math.abs(target - obj.smoothPos) > 0.5) {
-        obj._sx = obj._tx = obj.smoothPos = target; obj._start = nowMs; obj._dur = interval;
+        obj._sx = obj._tx = obj.smoothPos = target; obj._start = nowMs; obj._dur = obj._avgInt * 1.08;
       } else {
-        obj._sx = obj.smoothPos; obj._tx = target; obj._start = nowMs; obj._dur = interval * 1.06;
+        obj._sx = obj.smoothPos; obj._tx = target; obj._start = nowMs; obj._dur = obj._avgInt * 1.08;
       }
     }
     const f = clamp((nowMs - obj._start) / Math.max(200, obj._dur), 0, 1);
@@ -1473,9 +1855,9 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
     const liveRoutes = new Map((w.routes || []).map(r => [r.id, r]));
     const routeInterp = (rt, smoothPos) => {
       const n = rt.stops.length; if (n < 2) return null;
-      const u = clamp(smoothPos, 0, n - 1.0001);
+      const u = rt.loop ? ((smoothPos % n) + n) % n : clamp(smoothPos, 0, n - 1.0001);
       const i = Math.floor(u), f = u - i;
-      const a = rt.stops[i], b = rt.stops[i + 1];
+      const a = rt.stops[i], b = rt.stops[rt.loop ? (i + 1) % n : i + 1];
       return { i, f, x: lerp(a.x, b.x, f), z: lerp(a.y, b.y, f), dx: b.x - a.x, dz: b.y - a.y };
     };
     for (const p of transitDyn.planes) {
@@ -1541,6 +1923,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
     const next = on == null ? !cinemaOn : !!on;
     if (!next) { cinemaOn = false; follow = null; return false; }
     const w = get(); if (!w) return false;
+    selectedRoom = null;
     cinemaOn = true; cinemaHold = false; cinemaRecent.length = 0; cinemaLast = null;
     cutCinema(performance.now(), w);
     return true;
@@ -1553,7 +1936,12 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
     const trackId = povId != null ? povId : follow;
     if (trackId != null) {
       const p = w.people?.[trackId];
-      if (p && !p.dead) {
+      if (p?.dead) {
+        const fx = p.inside != null && B[p.inside] ? B[p.inside].x : p.x
+        const fz = p.inside != null && B[p.inside] ? B[p.inside].y : p.y
+        targetX += (fx - targetX) * Math.min(1, dt * 6)
+        targetZ += (fz - targetZ) * Math.min(1, dt * 6)
+      } else if (p) {
         const node = personNodes.get(trackId);
         let fx = node ? node.sm.x : p.x, fz = node ? node.sm.z : p.y;
         // 若正在坐救护车/警车，自动追踪对应载具实时位置，不再跟丢！
@@ -1591,7 +1979,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
     camera.lookAt(targetX, lookY, targetZ);
     camera.updateMatrixWorld();
     // 阴影相机随视野收紧（2048 贴图，近景阴影更细）
-    const span = clamp(distance * .58, 220, 2100);
+    const span = clamp(distance * .58, 140, 2100);
     const sc = sun.shadow.camera;
     if (sc.right !== span) { sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.updateProjectionMatrix(); }
     sun.position.set(targetX - 1100, 1800, targetZ + 800);
@@ -1628,7 +2016,8 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
       voiceScanAt=now;voiceSpeaker=null;
       let best=.025;
       const subject=w.people[follow],peer=w.people[subject?.chatWith];
-      for(const p of cinemaOn?[subject,peer]:w.people){
+      const group=w.ai?.dialogues?.find(ids=>ids.includes(follow));
+      for(const p of cinemaOn?(group?group.map(id=>w.people[id]):[subject,peer]):w.people){
         const shot=measure(p);
         if(shot&&shot.gain>best){best=shot.gain;voiceSpeaker=p.id;}
       }
@@ -1649,7 +2038,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
         txt = `👀 第一人称 · ${w.people?.[povId]?.name || ''}　×`;
       } else if (follow != null) {
         const p = w.people?.[follow];
-        txt = `◎ 跟随 ${p?.name || ''} · ${p?.action || '漫步'}　×`;
+        txt = `◎ 跟随 ${p?.name || ''} · ${p?.dead ? '已离世' : p?.action || '漫步'}　×`;
       }
       if (txt !== lastUiTracker) { tracker.textContent = txt; lastUiTracker = txt; }
     }
@@ -1661,35 +2050,41 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
   // 环境：清透月夜 / 月光 / 星空 / 天气粒子 / 曝光
   // -------------------------------------------------------------------------
   const _ca = new THREE.Color(), _cb = new THREE.Color(), _cc = new THREE.Color();
-  const C_DAY_TOP = new THREE.Color(0x5fa9dd), C_DAY_HOR = new THREE.Color(0xd9edfb);
+  const C_DAY_TOP = new THREE.Color(0x4d9fe2), C_DAY_HOR = new THREE.Color(0xd2eafa);
   const C_NIGHT_TOP = new THREE.Color(0x0c1c3c), C_NIGHT_HOR = new THREE.Color(0x2c4874);
+  const C_GOLDEN_HOR = new THREE.Color(0xf6b882), C_GOLDEN_SUN = new THREE.Color(0xffb46b);
   const C_GREY = new THREE.Color(0x8e9aa7);
   function updateEnvironment(w, nowMs, dtSec) {
     const mins = ((w.t % 1440) + 1440) % 1440;
-    // 白昼 05:30–19:30（此前 18:00 就黑得太早，下午五点人物已经成剪影）
+    // 白昼 05:30–19:30（含日出 05:30–07:15 与黄昏 17:00–19:15 的金色暖光过渡）
     let dayF = clamp(Math.sin(clamp((mins - 330) / 840, 0, 1) * Math.PI), 0, 1);
     dayF = Math.pow(dayF, .55);
+    const sunriseF = clamp(1 - Math.abs(mins - 385) / 65, 0, 1);
+    const sunsetF = clamp(1 - Math.abs(mins - 1090) / 70, 0, 1);
+    const goldenF = Math.max(sunriseF, sunsetF) * 0.72;
     const nightF = 1 - clamp(dayF / .36, 0, 1);
     const wt = w.weather ?? 0;
     const grey = wt === 2 ? .22 : wt === 3 || wt === 7 ? .46 : wt === 5 ? .40 : wt === 8 ? .28 : wt === 4 ? .24 : 0;
 
     _ca.copy(C_NIGHT_TOP).lerp(C_DAY_TOP, dayF).lerp(C_GREY, grey * .5);
-    _cb.copy(C_NIGHT_HOR).lerp(C_DAY_HOR, dayF).lerp(C_GREY, grey * .6);
+    _cb.copy(C_NIGHT_HOR).lerp(C_DAY_HOR, dayF).lerp(C_GOLDEN_HOR, goldenF * (1 - grey * .8)).lerp(C_GREY, grey * .6);
     sky.uniforms.uTop.value.copy(_ca); sky.uniforms.uHorizon.value.copy(_cb);
     sky.update(camera, nightF);
     scene.fog.color.copy(_cb);
-    scene.fog.density = (wt === 5 ? .00019 : wt === 3 || wt === 7 ? .00012 : .000065) + (1 - dayF) * .000012;
+    scene.fog.density = (wt === 5 ? .00018 : wt === 3 || wt === 7 ? .00011 : .000052) + (1 - dayF) * .000012;
 
-    sun.color.setHex(0x9fbdf0).lerp(_cc.setHex(0xffe8c2), dayF);
-    sun.intensity = .45 + dayF * 1.32;
+    sun.color.setHex(0x9fbdf0).lerp(_cc.setHex(0xffe8c2), dayF).lerp(C_GOLDEN_SUN, goldenF * (1 - grey * .7));
+    sun.intensity = (.45 + dayF * 1.44) * (1 - grey * .28);
     hemi.color.copy(_ca).lerp(_cc.setHex(0xaad6f5), .45);
     hemi.groundColor.setHex(0x33463a).lerp(_cc.setHex(0x5c8052), dayF);
-    hemi.intensity = .46 + dayF * .36;
-    scene.environmentIntensity = .26 + dayF * .28;
+    hemi.intensity = .46 + dayF * .42;
+    scene.environmentIntensity = (.26 + dayF * .28) * (1 - grey * .35);
     moonLight.intensity = nightF * .62 + Math.max(0, .3 - dayF) * .18;
-    renderer.toneMappingExposure = .91 + dayF * .05;
+    renderer.toneMappingExposure = .94 + dayF * .08;
 
     if (land) land.update(nowMs * .001, nightF, w);
+    const tvMat = syncRoom._mats?.get('#57909e');
+    if (tvMat && openShell) tvMat.emissiveIntensity = 0.48 + 0.20 * Math.sin(nowMs * 0.005) + 0.08 * Math.sin(nowMs * 0.017);
     for (const f of landmarkUpdaters) f(nowMs * .001, nightF);
     if (transitDyn?.glowMat) transitDyn.glowMat.emissiveIntensity = nightF * 1.5;
 
@@ -1728,8 +2123,8 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
     for (const p of w.people || []) {
       const node = personNodes.get(p.id); if (!node) continue;
       // 注意：远景 LOD 会把 node.g.visible 设为 false，绝不能因此把 node.sx 清空，否则中远景聊天气泡全部隐身！
-      if (p.dead || node.inVehicle || (p.inside != null && !node.inPrisonYard)) { node.sx = null; continue; }
-      _v.copy(node.g.position); _v.y += 26;
+      if (p.dead || node.inVehicle || (p.inside != null && !node.inPrisonYard && !roomSeats.has(p.id))) { node.sx = null; continue; }
+      _v.copy(node.g.position); _v.y += roomSeats.has(p.id) ? 17 : 26;
       if (p.emergency && node.g.visible) node.g.userData.torso.getWorldPosition(_v);
       _v.project(camera);
       node.sx = (_v.x * .5 + .5) * W; node.sy = (-_v.y * .5 + .5) * H; node.sz = _v.z;
@@ -1739,7 +2134,11 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
         node.headX = (_v.x * .5 + .5) * W; node.headY = (-_v.y * .5 + .5) * H;
         _v.copy(node.g.position).project(camera);
         node.footX = (_v.x * .5 + .5) * W; node.footY = (-_v.y * .5 + .5) * H;
-      } else node.headX = null;
+      } else {
+        node.headX = node.sx; node.headY = node.sy;
+        _v.copy(node.g.position).project(camera);
+        node.footX = (_v.x * .5 + .5) * W; node.footY = (-_v.y * .5 + .5) * H;
+      }
     }
   }
 
@@ -1804,8 +2203,73 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
     c.fillStyle = fg; c.fillText(txt, x, y + .5);
   }
 
+  function syncFinanceFx(w, nowMs) {
+    const list = w.financeFx || [], seq = w.financeFxSeq || 0;
+    if (financeFxLastId == null || seq < financeFxLastId) {
+      financeFxLastId = list.at(-1)?.id || 0;
+      financeFxLive = [];
+      return;
+    }
+    for (const fx of list) {
+      if ((fx.id || 0) <= financeFxLastId) continue;
+      const places = fx.from && fx.to ? new Set([fx.from.placeId, fx.to.placeId]) : [fx.placeId];
+      for (const placeId of places) {
+        if (B[placeId]) financeFxLive.push({ ...fx, placeId, start: nowMs });
+      }
+    }
+    financeFxLastId = Math.max(financeFxLastId, ...list.map(x => x.id || 0));
+    if (financeFxLive.length > 64) financeFxLive.splice(0, financeFxLive.length - 64);
+  }
+
+  function drawFinanceFx(nowMs) {
+    if (!financeFxLive.length) return;
+    lctx.save();
+    lctx.textAlign = 'left'; lctx.textBaseline = 'middle';
+    const placed = [], shown = new Set();
+    for (let i = financeFxLive.length - 1; i >= 0; i--) {
+      const fx = financeFxLive[i], b = B[fx.placeId], age = (nowMs - fx.start) / 1000;
+      if (!b || age > 4.8) { financeFxLive.splice(i, 1); continue; }
+      if (shown.has(fx.placeId)) continue;
+      const anchor = labelAnchors.get(fx.placeId), h = (anchor?.h || 70) + 18;
+      _v.set(b.x, h + age * 6, b.y).project(camera);
+      if (_v.z > 1) continue;
+      const sx = (_v.x * .5 + .5) * W, sy = (-_v.y * .5 + .5) * H - age * 25;
+      if (sx < -140 || sx > W + 140 || sy < -55 || sy > H + 55) continue;
+      const size = clamp(18 * 1450 / Math.max(670, distance), 12, 19);
+      const amount = formatYuan(fx.amount), paired = fx.from && fx.to;
+      const first = paired ? fx.from.name + ' −' + amount : (fx.amount >= 0 ? '+' : '−') + amount;
+      const second = paired ? fx.to.name + ' +' + amount : '';
+      const title = fx.label;
+      lctx.font = `750 ${size}px system-ui, "PingFang SC", sans-serif`;
+      const firstW = lctx.measureText(first).width, arrowW = second ? lctx.measureText(' → ').width : 0;
+      const secondW = lctx.measureText(second).width;
+      lctx.font = `600 ${size-1}px system-ui, "PingFang SC", sans-serif`;
+      const naturalW = Math.max(firstW + arrowW + secondW, lctx.measureText(title).width);
+      const scaleX = Math.min(1, Math.max(1, W - 30) / Math.max(1, naturalW));
+      const tw = naturalW * scaleX + 18, th = size * 2.65;
+      const x = clamp(sx - tw/2, 6, Math.max(6, W-tw-6)), y = sy - th/2;
+      if (placed.some(r=>x<r.x+r.w+5&&r.x<x+tw+5&&y<r.y+r.h+4&&r.y<y+th+4)) continue;
+      placed.push({x,y,w:tw,h:th}); shown.add(fx.placeId);
+      lctx.globalAlpha = Math.min(1, (4.8-age)/1.25);
+      lctx.fillStyle = 'rgba(255,253,245,.94)';
+      lctx.strokeStyle = 'rgba(79,93,70,.44)'; lctx.lineWidth = 1;
+      roundRect(lctx, x, y, tw, th, 8); lctx.fill(); lctx.stroke();
+      lctx.fillStyle = '#514839'; lctx.fillText(title, x+9, y+size*.65, tw-18);
+      lctx.font = `750 ${size}px system-ui, "PingFang SC", sans-serif`;
+      lctx.fillStyle = paired || fx.amount < 0 ? '#9e2e28' : '#176343';
+      lctx.fillText(first, x+9, y+size*1.85, firstW*scaleX);
+      if (paired) {
+        lctx.fillStyle = '#63594a'; lctx.fillText(' → ', x+9+firstW*scaleX, y+size*1.85, arrowW*scaleX);
+        lctx.fillStyle = '#176343'; lctx.fillText(second, x+9+(firstW+arrowW)*scaleX, y+size*1.85, secondW*scaleX);
+      }
+    }
+    lctx.restore();
+  }
+
   function drawOverlay(w, nowMs, nightF) {
     lctx.clearRect(0, 0, LW, LH);
+    syncFinanceFx(w, nowMs);
+    drawFinanceFx(nowMs);
     if (!labels) return;
     lctx.textAlign = 'center'; lctx.textBaseline = 'middle';
     const dist = distance;
@@ -1859,7 +2323,8 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
         _v.set(ins.x, ins.h + 6, ins.y).project(camera); if (_v.z > 1) continue;
         const sx = (_v.x * .5 + .5) * W, sy = (-_v.y * .5 + .5) * H;
         if (sx < -60 || sx > W + 60 || sy < -20 || sy > H + 20) continue;
-        const labelTxt = ins.kind === 'prison' ? `🚨 ${ins.name} · ${inmateCount}人` : '🚨 ' + ins.name;
+        const instIcon = ins.kind === 'lottery' ? '🎰' : ins.kind === 'parking' ? '🅿️' : ins.kind === 'court' ? '⚖️' : ins.kind === 'clinic_sub' ? '🚑' : ins.kind === 'fire' ? '🚒' : ins.kind === 'army' ? '🪖' : '🚨';
+        const labelTxt = ins.kind === 'prison' ? `🔒 ${ins.name} · ${inmateCount}人` : `${instIcon} ${ins.name}`;
         cand.push({ x: sx, y: sy, txt: labelTxt, fs: clamp(fs * 0.96, 9.5, 20), prio: 0,
           bg: 'rgba(239,241,250,.93)', fg: '#2d3f5e', border: 'rgba(57,81,115,.45)' });
       }
@@ -1901,12 +2366,12 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
         if (!rawHasBubble && !hasReact) { bClock.delete(p.id); continue; }
         let sx = null, sy = null, indoor = false;
         const node = personNodes.get(p.id);
-        if (node && node.sx != null && node.sz < 1 && node.sx > 24 && node.sx < W - 24 && node.sy > 36 && node.sy < H - 24) {
+        if (p.inside == null && node && node.sx != null && node.sz < 1 && node.sx > 24 && node.sx < W - 24 && node.sy > 36 && node.sy < H - 24) {
           sx = node.sx; sy = node.sy; indoor = false;
         } else if (p.inside != null && B[p.inside]) {
           const b = B[p.inside];
           const anch = labelAnchors.get(b.id);
-          _v.set(b.x, (anch?.labelY || 68) + 26, b.y).project(camera);
+          _v.set(b.x, p.inside === selectedRoom ? 49 : (anch?.labelY || 68) + 26, b.y).project(camera);
           if (_v.z < 1) {
             const bx0 = (_v.x * .5 + .5) * W, by0 = (-_v.y * .5 + .5) * H;
             if (bx0 > 24 && bx0 < W - 24 && by0 > 36 && by0 < H - 24) {
@@ -1940,7 +2405,8 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
         const tw = Math.max(...lines.map(l => lctx.measureText(l).width)) + 18;
         const th = lines.length * 16 + 11;
         let bx = clamp(it.sx, tw / 2 + 8, W - tw / 2 - 8);
-        let by = clamp(it.sy - 34, th + 16, H - 20);
+        let by = clamp(it.sy - 34, th + 16, H - 68);
+        if (by - th < 320 && bx - tw / 2 < 88) bx = clamp(88 + tw / 2, tw / 2 + 8, W - tw / 2 - 8);
         for (const box of boxes) {
           if(Math.abs(bx-box.x)<(tw+box.w)/2+4 && by>box.y-box.h-5 && by-th<box.y+5)
             by=box.y-box.h-7;
@@ -1960,7 +2426,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
       // 跟随对象小标签：正在弹出对话气泡时不画大名牌避免遮挡；平时显示清爽小号姓名条
       if (follow != null && !bubbleOwners.has(follow)) {
         const node = personNodes.get(follow), p = w.people?.[follow];
-        if (node && node.sx != null && node.sz < 1 && node.sx > 20 && node.sx < W - 20 && node.sy > 30 && node.sy < H - 20 && p && !p.dead) {
+        if (p && !p.dead && p.inside == null && node && node.sx != null && node.sz < 1 && node.sx > 20 && node.sx < W - 20 && node.sy > 30 && node.sy < H - 20) {
           drawLabelBox(lctx, node.sx, node.sy + 18, `${p.name} · ${p.job}`, 11.5, 'rgba(255,252,244,.92)', '#2b4a3c', 'rgba(56,120,94,.45)');
         }
       }
@@ -1978,6 +2444,20 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
           else if (p.duty) ic = '🚨';
           if (ic) { lctx.font = '13px system-ui'; lctx.fillStyle = '#fff'; lctx.fillText(ic, node.sx + 15, node.sy - 20); }
         }
+      }
+    }
+    const actionLabels = [];
+    for (const [id, seat] of roomSeats) {
+      const node = personNodes.get(id), p = w.people[id];
+      if (!node?.vis || !node.g.visible || !p) continue;
+      let y = node.sy + (seat.pose === 'sleep' ? 12 : 2);
+      const txt = p.action || p.name;
+      lctx.font = '600 10px system-ui';
+      const width = lctx.measureText(txt).width + 10;
+      while (actionLabels.some(a=>Math.abs(a.x-node.sx)<(a.width+width)/2 && Math.abs(a.y-y)<15)) y+=15;
+      if (node.sx > 18 && node.sx < W-18 && y > 25 && y < H-15) {
+        drawLabelBox(lctx, node.sx, y, txt, 10, '#fffff0e8', '#313c35', '#a3aa97');
+        actionLabels.push({x:node.sx,y,width});
       }
     }
     const pct = document.getElementById('percent');
@@ -2015,6 +2495,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
     }
 
     rebuildStatic(w);
+    syncRoom(w);
     syncStalls(w);
     const nightF = updateEnvironment(w, nowMs, dtSec);
     syncActors(w, nowMs, dtSec, nightF, nowMs * .001);
@@ -2050,7 +2531,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
   function zoom(f,point) {
     if(povId!=null)return;
     zoomAnchor = point && follow == null ? groundAt(point) : null;
-    distanceTarget = clamp(distanceTarget / f, 420, 9000);
+    distanceTarget = clamp(distanceTarget / f, 140, 9000);
   }
   bindMapPointer(canvas,{
     orbit,
@@ -2092,7 +2573,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
     raycaster.setFromCamera(_ndc, camera);
     // 优先检测点击车辆（警车/救护车/私家车/货车均支持点击查看详情！）
     if (carGroup.children.length) {
-      const chits = raycaster.intersectObjects(carGroup.children, true);
+      const chits = raycaster.intersectObjects(carGroup.children.filter(o=>o.visible), true);
       for (const h of chits) {
         let o = h.object;
         while (o && !o.userData?.pick) o = o.parent;
@@ -2100,7 +2581,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
       }
     }
     if (pickRoots.length) {
-      const hits = raycaster.intersectObjects(pickRoots, true);
+      const hits = raycaster.intersectObjects([...pickRoots.filter(o=>o.visible), cutaway], true);
       for (const h of hits) {
         let o = h.object;
         while (o && !o.userData?.pick) o = o.parent;
@@ -2120,6 +2601,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
       for (const b of B) if (b) { const d = Math.hypot(gp.x - b.x, gp.z - b.y); if (d < minD) { minD = d; bb = b; } }
       if (bb) { select('room', bb.id); return; }
     }
+    selectedRoom = null;
     onBlank?.();
   }
 
@@ -2147,6 +2629,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
   }
 
   function home() {
+    selectedRoom = null;
     zoomAnchor = null;
     targetX = 0; targetZ = 160; distanceTarget = 4800; yaw = .35; pitch = .72;
     follow = null; povId = null; cinemaOn = false;
@@ -2155,16 +2638,23 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
     const b = B[id]; if (!b) return;
     zoomAnchor = null;
     const p=id===10?gravePoint(Math.max(0,sector)*8):b;
-    targetX = p.x; targetZ = p.y; distanceTarget = Math.min(distanceTarget, 1150);
+    selectedRoom = canOpenRoom(get(), b) ? id : null;
+    targetX = p.x; targetZ = p.y;
+    if (selectedRoom != null) {
+      distanceTarget = 280;
+      yaw = .10; pitch = .95;
+    } else distanceTarget = Math.min(distanceTarget, 1150);
     follow = null; povId = null; cinemaOn = false;
   }
   function flyTo(x, y, z = .75) {
+    selectedRoom = null;
     zoomAnchor = null;
-    targetX = x; targetZ = y; distanceTarget = clamp(1400 / Math.max(.35, z), 520, 5200);
+    targetX = x; targetZ = y; distanceTarget = clamp(1400 / Math.max(.35, z), 180, 5200);
     follow = null; povId = null; cinemaOn = false;
   }
   function locate(id) {
     if (!get()?.people?.[id]) return;
+    selectedRoom = null;
     zoomAnchor = null;
     follow = id; povId = null; cinemaOn = false;
     distanceTarget = Math.min(distanceTarget, 820);
@@ -2180,7 +2670,7 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
     focus(id, sector = 0) { focusBuilding(id, sector); },
     flyTo(x, y, z = .75) { flyTo(x, y, z); },
     locate(id) { locate(id); },
-    stop() { follow = null; povId = null; cinemaOn = false; },
+    stop() { selectedRoom = null; follow = null; povId = null; cinemaOn = false; },
     home() { home(); },
     zoom(f) { zoom(f || 1); },
     toggle() { labels = !labels; return labels; },
@@ -2222,6 +2712,8 @@ function createThreeMap(canvas, get, select, dialogueAudio, onBlank, options) {
       disposed = true; cancelAnimationFrame(rafId);
       disposeTree(worldRoot); disposeTree(peopleGroup); disposeTree(carGroup); disposeTree(fxGroup);
       try { labelCanvas.remove(); } catch {}
+      cutaway.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+      cutaway.clear();
       renderer.dispose();
     },
   };

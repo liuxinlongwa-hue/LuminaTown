@@ -1,6 +1,7 @@
-import {islandAt,islands,station,slots,bridges,nearestRoadInfo,isInWater,MAX_LAND_EXPANSIONS} from './public/geography.mjs'
+import {ECONOMY} from './public/economy.mjs'
+import {islandAt,islands,station,slots,bridges,nearestRoadInfo,isInWater,isFootprintClear,MAX_LAND_EXPANSIONS} from './public/geography.mjs'
 // 拾光镇数据驱动世界引擎：ECS 组件存储 + 声明式线路/站点引擎 + 工作流图 + Utility AI 评分器
-import { east, south, buildings as B, roads as R, townMap, walkRoute, clearFootpath, stamp, prisonClearance, baseCount } from './public/world.mjs';
+import { east, south, buildings as B, roads as R, townMap, setInstitutions, walkRoute, clearFootpath, stamp, prisonClearance, baseCount } from './public/world.mjs';
 
 export const WORKFLOWS = {
   commute: ['walk_to_stop', 'board', 'travel', 'alight', 'work'],
@@ -102,6 +103,54 @@ export function isClearBox(box, opts = {}) {
   return true;
 }
 
+// 统一空间占格与净空校验器（所有新建建筑、公共机构、扩建地块与站点共用同一红线）
+export function isSiteClear(w, pt, opts = {}) {
+  if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return false;
+  const {
+    excludeBuildingId = null,
+    excludeInstId = null,
+    districtId = null,
+    minGap = 150,
+    roadMin = 30,
+    waterPad = 6,
+    islandMargin = 14,
+    infraPad = 14,
+    hw = 54,
+    hd = 38,
+  } = opts;
+  const nr = nearestRoadInfo(pt.x, pt.y);
+  const yaw = Number.isFinite(pt.yaw) ? pt.yaw : Math.atan2(-(nr.pt[0] - pt.x), nr.pt[1] - pt.y);
+  if (!isFootprintClear(pt.x, pt.y, yaw, hw, hd, roadMin, waterPad, islandMargin)) return false;
+  for (const b of B) {
+    if (!b || b.id === excludeBuildingId) continue;
+    const reqGap = (b.id === 4 || b.id === 5 || excludeBuildingId === 4 || excludeBuildingId === 5) ? Math.max(265, minGap) : minGap;
+    if (Math.hypot(b.x - pt.x, b.y - pt.y) < reqGap) return false;
+  }
+  for (const pl of (w?.plots || [])) {
+    if (!pl || pl.id === excludeBuildingId) continue;
+    if (Math.hypot(pl.x - pt.x, pl.y - pt.y) < minGap) return false;
+  }
+  for (const ins of (w?.institutions || [])) {
+    if (!ins || ins.id === excludeInstId) continue;
+    const gap = ins.kind === 'prison' ? Math.max(244, minGap) : minGap;
+    if (Math.hypot((ins.x || 0) - pt.x, (ins.y || 0) - pt.y) < gap) return false;
+  }
+  if (w && hitsWorldInfra(footprintOfBuilding(pt, infraPad - 20), w, infraPad, districtId)) return false;
+  return true;
+}
+
+export function findSafeSiteSlot(w, opts = {}) {
+  const { preferIsland = null, excludeInstId = null, excludeBuildingId = null, districtId = null, usedSlots = null } = opts;
+  const occupied = new Set([
+    ...B.filter(b => b && b.id !== excludeBuildingId).map(b => b.slot),
+    ...(w?.plots || []).filter(pl => pl && pl.id !== excludeBuildingId).map(pl => pl.slot),
+    ...(usedSlots || []),
+  ]);
+  const pref = preferIsland != null && islands[preferIsland]?.slots ? islands[preferIsland].slots : [];
+  const pool = [...pref, ...slots];
+  return pool.find(s => !occupied.has(s.slot) && isSiteClear(w, s, { excludeInstId, excludeBuildingId, districtId })) || null;
+}
+
 // 供新建建筑/工厂选址调用：检查候选地块是否与任何机场、站点或未开垦规划区重叠
 export function hitsWorldInfra(box, w, pad = 24, districtId = null) {
   if (!w) return false;
@@ -168,12 +217,12 @@ export function evaluateLocationScore(x, y, industryKey = '', w = null, name = '
 
 // 高铁、航班占用各自的东西向专用走廊。地铁从地下串联四岛。
 const DEFAULT_ROUTES=()=>[
- ['hsr',[0,1]],['air',[2,3]],['metro',[0,2,3,1]]
-].map(([kind,ids])=>({
- id:kind+'-1',kind,name:({air:'云海南线 SG101',hsr:'云海北线 G202',metro:'群岛地铁 1 号线'})[kind],
- color:'#2c679c',speed:kind==='air'?.045:.035,pos:0,dir:1,dwell:8,stopIdx:0,
- stops:ids.map(id=>station(kind,id)),timetable:[]
-}))
+ {id:'hsr-1',kind:'hsr',name:'环城高铁 G202',color:'#2d6fb7',speed:.10,pos:0,dir:1,loop:true,expandable:true,dwell:7,stopIdx:0,stops:[0,1,3,2].map(id=>station('hsr',id)),timetable:[]},
+ {id:'hsr-2',kind:'hsr',name:'外环高铁 G208',color:'#238c7a',speed:.085,pos:1.35,dir:1,loop:true,dwell:7,stopIdx:1,stops:[4,5,7,6].map(id=>station('hsr',id)),timetable:[]},
+ {id:'hsr-3',kind:'hsr',name:'城际快线 G210',color:'#c36a2e',speed:.09,pos:2.2,dir:1,loop:true,dwell:7,stopIdx:2,stops:[0,5,3,6].map(id=>station('hsr',id)),timetable:[]},
+ {id:'air-1',kind:'air',name:'云海南线 SG101',color:'#2c679c',speed:.045,pos:0,dir:1,dwell:8,stopIdx:0,stops:[2,3].map(id=>station('air',id)),timetable:[]},
+ {id:'metro-1',kind:'metro',name:'群岛地铁 1 号线',color:'#386c8e',speed:.045,pos:0,dir:1,dwell:8,stopIdx:0,stops:[0,2,3,1].map(id=>station('metro',id)),timetable:[]},
+]
 
 const DEFAULT_DISTRICTS = () => [
   { id: 'east-new', name: '拾光东区', x: east(1520), y: south(200), w: 340, h: 240, developed: false, progress: 0, desc: '拾光镇东翼未开垦地块 · 可招标开发商业与住宅' },
@@ -190,6 +239,8 @@ const DEFAULT_INSTITUTIONS = () => [
   { id: 'court', kind: 'court', name: '拾光人民法院', zone: '全镇', role: '法官', quota: 2, staffIds: [], x: east(1280), y: south(580), desc: '依法审理偷漏税、治安及民事纠纷案件' },
   { id: 'prison', kind: 'prison', name: '拾光监狱', zone: '全镇', role: '狱警', quota: 3, staffIds: [], x: east(1680), y: south(-560), desc: '依法关押与教育改造经法院判决的服刑人员' },
   { id: 'army', kind: 'army', name: '驻镇卫戍营', zone: '全镇', role: '官兵', quota: 4, staffIds: [], x: east(-420), y: south(920), desc: '国防巡防与极端天气抢险救灾支援部队' },
+  { id: 'lottery', kind: 'lottery', name: '拾光福利彩票中心', zone: '商业中心', role: '福彩专员', quota: 2, staffIds: [], x: east(-520), y: south(460), desc: '拾光镇政府直属公益福利彩票发行与兑奖中心 · 每周二/四/日 20:15 公开开奖，35% 销售额归入城市金库公益金' },
+  { id: 'parking_lot', kind: 'parking', name: '拾光公共停车场', zone: '商业中心', role: '停车管理员', quota: 1, staffIds: [], x: east(-420), y: south(580), desc: '商业中心公共社会停车场 · 规范停放私家车，防止占道违停造成交通拥堵' },
 ];
 
 // 为每个公共机构补齐真实活人编制（支持本城居民与跨城招录的消防员/民警/急救医生/法官）
@@ -218,6 +269,7 @@ export function ensureInstitutionStaff(w) {
       const p = cands[i];
       p.job = inst.role || '公务员';
       p.instId = inst.id;
+      p.site = null;
       p.originCity = '拾光城';
       inst.staffIds.push(p.id);
       used.add(p.id);
@@ -238,7 +290,7 @@ export function repairWorldLayout(w){
   seen[k]=(seen[k]||0)+1
   return seen[k]<=(limits[k]??1)
  })
- // 监狱专门安置在最偏远的西北角外围，其余机构按 4 片区均衡分散
+ // 监狱专门安置在最偏远的西北角外围，其余机构按 4 片区均衡分散（严格校验路/水/站点/建筑净空）
  const farSlots = [...slots].sort((a, b) => Math.hypot(b.x, b.y) - Math.hypot(a.x, a.y));
  const usedInstSlots = new Set();
  for (const [i, b] of w.institutions.entries()) {
@@ -246,9 +298,9 @@ export function repairWorldLayout(w){
   if (b.kind === 'prison') {
    cell = farSlots.find(s => s.x < -800 && s.y < -400 && !usedInstSlots.has(s.slot) && !B.some(x => x && x.slot === s.slot)) || farSlots[0];
   } else {
-   cell = islands[i % 4]?.slots.find(s => !usedInstSlots.has(s.slot) && !B.some(x => x && x.slot === s.slot)) || islands[i % 4]?.slots[Math.floor(i / 4)];
+   cell = findSafeSiteSlot(w, { preferIsland: i % 4, excludeInstId: b.id, usedSlots: usedInstSlots });
   }
-  if (cell) { usedInstSlots.add(cell.slot); Object.assign(b, { x: cell.x, y: cell.y }); }
+  if (cell) { usedInstSlots.add(cell.slot); Object.assign(b, { x: cell.x, y: cell.y, yaw: cell.yaw, slot: cell.slot }); }
  }
  const districtSites=[[-1500,-1250],[-180,1990]]
  for(const [i,d] of w.districts.entries())if(!d.developed){
@@ -279,6 +331,14 @@ export function refreshStationGeo(w){
   d.x=site[0];d.y=site[1];d.w=198;d.h=154;d.island=i%4
  }
  w.routeGeoVersion=2
+}
+export function ensureHsrNetwork(w){
+ if((w.hsrNetworkVersion||0)>=3)return
+ const other=(w.routes||[]).filter(r=>r.kind!=='hsr')
+ const hsr=DEFAULT_ROUTES().filter(r=>r.kind==='hsr')
+ w.routes=[...hsr,...other]
+ w.hsrNetworkVersion=3
+ w.railPlan=null
 }
 const prisonSiteChecks=new WeakMap()
 function placePrison(w){
@@ -325,8 +385,30 @@ export function ensureWorldEngine(w){
  w.districts??=DEFAULT_DISTRICTS()
  w.institutions??=DEFAULT_INSTITUTIONS()
  if(w.layoutVersion!==20)repairWorldLayout(w)
+ townMap(w.plots||[],w.skyIslands||[])
  refreshStationGeo(w)
+ ensureHsrNetwork(w)
+ for(const addId of ['lottery','parking_lot']){
+  if(!w.institutions.some(x=>x.id===addId)){
+   const def=DEFAULT_INSTITUTIONS().find(x=>x.id===addId);
+   const cell=findSafeSiteSlot(w,{preferIsland:2,excludeInstId:addId});
+   if(def){
+    if(cell)Object.assign(def,{x:cell.x,y:cell.y,yaw:cell.yaw,slot:cell.slot});
+    w.institutions.push(def);
+   }
+  }
+ }
+ // 全城所有非监狱公共机构统一自检：一旦与建筑、自建商铺、公交/高铁/机场站点、道路或水域冲突，立即自动迁出到安全空槽
+ for(const [i,ins] of w.institutions.entries()){
+  if(!ins||ins.kind==='prison')continue;
+  if(!isSiteClear(w,ins,{excludeInstId:ins.id,minGap:140,infraPad:2,roadMin:28})){
+   const prefer=ins.id==='lottery'||ins.id==='parking_lot'?2:(i%4);
+   const cell=findSafeSiteSlot(w,{preferIsland:prefer,excludeInstId:ins.id});
+   if(cell)Object.assign(ins,{x:cell.x,y:cell.y,yaw:cell.yaw,slot:cell.slot});
+  }
+ }
  placePrison(w)
+ setInstitutions(w.institutions)
  ensureInstitutionStaff(w)
  return w
 }
@@ -362,6 +444,20 @@ export function scoreTasks(p, w) {
 function advanceRoute(r) {
   if (r.closed && r.dwell || r.stops.length < 2) return;
   if (r.dwell > 0) { r.dwell--; return; }
+  const n=r.stops.length
+  if(r.loop){
+   const dir=r.dir<0?-1:1
+   if(dir>0){
+    const target=Math.floor(r.pos+1e-6)+1
+    r.pos+=r.speed
+    if(r.pos>=target-1e-6){r.pos=target;r.stopIdx=((target%n)+n)%n;r.dwell=7}
+   }else{
+    const target=Math.ceil(r.pos-1e-6)-1
+    r.pos-=r.speed
+    if(r.pos<=target+1e-6){r.pos=target;r.stopIdx=((target%n)+n)%n;r.dwell=7}
+   }
+   return
+  }
   const next=r.stopIdx+r.dir;
   r.pos+=r.speed*r.dir;
   if((r.pos-next)*r.dir>=0){
@@ -381,6 +477,15 @@ export function stationGate(st) {
 export function routeDepartures(route,t,horizon=240){
   if(route.closed||!route.speed||route.stops.length<2)return [];
   const r={...route},departures=[];
+  if(r.loop){
+   const n=r.stops.length
+   for(let elapsed=0;elapsed<horizon;elapsed++){
+    const u=((r.pos%n)+n)%n,at=Math.round(u)
+    if(!r.dwell&&Math.abs(u-at)<1e-5&&!r.stops[at%n].closed)departures.push({stop:at%n,dir:r.dir<0?-1:1,t:t+elapsed+1})
+    advanceRoute(r)
+   }
+   return departures
+  }
   for(let elapsed=0;elapsed<horizon;elapsed++){
     const stop=r.stopIdx,dir=r.dir;
     if(!r.dwell&&r.pos===stop&&!r.stops[stop].closed)departures.push({stop,dir,t:t+elapsed+1});
@@ -442,6 +547,11 @@ function railSite(w,r){
 export function routePoint(route) {
   const stops = route.stops || [];
   if (stops.length < 2) return stops[0] || { x: 0, y: 0, z: 0 };
+  if(route.loop){
+   const n=stops.length,u=((route.pos%n)+n)%n,idx=Math.floor(u),f=u-idx,a=stops[idx],b=stops[(idx+1)%n]
+   return {x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f,z:route.kind==='air'?8+Math.sin(f*Math.PI)*165:route.kind==='hsr'?22.8:1,
+    yaw:Math.atan2(b.y-a.y,b.x-a.x)+(route.dir<0?Math.PI:0),f,idx}
+  }
   const idx = Math.max(0, Math.min(stops.length - 2, Math.floor(route.pos)));
   const f = route.pos - idx;
   const a = stops[idx], b = stops[idx + 1];
@@ -467,6 +577,10 @@ export function worldEngine(w, log, hooks = {}) {
     const departures=routeDepartures(r,w.t,360);
     const code=r.name.match(/\b[A-Z]+\d+\b/)?.[0]||r.id;
     r.timetable=departures.map(({t,stop,dir})=>{
+      if(r.loop){
+       const n=r.stops.length,next=(stop+(dir>0?1:-1)+n)%n;
+       return {t,stopId:r.stops[stop].id,code,dep:stamp(t),destination:r.stops[next].name,arr:stamp(t+Math.ceil(1/r.speed)+7)};
+      }
       const end=dir>0?r.stops.length-1:0;
       return {t,stopId:r.stops[stop].id,code,dep:stamp(t),
         destination:r.stops[end].name,arr:stamp(t+(Math.ceil(1/r.speed)+8)*Math.abs(end-stop)-9)};
@@ -497,7 +611,8 @@ export function worldEngine(w, log, hooks = {}) {
       if(r.stops.some(s=>s.id===st.id)){
         st.id+='west';st.x=i.x+150
       }
-      if(r.stops.some(s=>s.id===st.id)||hitsWorldInfra(footprintOfRouteStop('metro',st),w))continue
+      const box=footprintOfRouteStop('metro',st)
+      if(r.stops.some(s=>s.id===st.id)||hitsWorldInfra(box,w)||!isClearBox(box,{w,pad:12}))continue
       st.name=name;r.stops.push(st)
       return st
     }
@@ -505,8 +620,10 @@ export function worldEngine(w, log, hooks = {}) {
   }
 
   function tick() {
-    const expansions=(w.skyIslands||[]).filter(x=>x?.type==='land-expansion').length;
-    if(expansions<MAX_LAND_EXPANSIONS&&(w.shops?.[53]?.cash||0)>=50000){
+    const expansions=(w.skyIslands||[]).filter(x=>x?.type==='land-expansion');
+    const previous=expansions.at(-1);
+    if(expansions.length<MAX_LAND_EXPANSIONS&&(!previous||w.t-previous.builtAt>=1440)&&
+        (w.shops?.[53]?.cash||0)>=ECONOMY.expansionReserve+ECONOMY.landExpansion){
       const occupied=new Set(B.slice(0,baseCount).filter(Boolean).map(b=>b.slot));
       const validPlots=(w.plots||[]).every(plot=>{
         const cell=slots[plot.slot];
@@ -516,7 +633,7 @@ export function worldEngine(w, log, hooks = {}) {
       if(validPlots){
         w.skyIslands??=[];
         const originalPlots=structuredClone(w.plots||[]);
-        w.skyIslands.push({type:'land-expansion',builtAt:w.t,cost:45000});
+        w.skyIslands.push({type:'land-expansion',builtAt:w.t,cost:ECONOMY.landExpansion});
         let built=false;
         try{townMap(w.plots||[],w.skyIslands);built=true}catch{
           w.skyIslands.pop();
@@ -527,8 +644,9 @@ export function worldEngine(w, log, hooks = {}) {
           townMap(w.plots||[],w.skyIslands);
         }
         if(built){
-          w.shops[53].cash-=45000;
-          log?.('政务',`市政府投入 ¥45000 扩建悬空城市地面，第 ${expansions+1} 期新区与道路开放。`,null,null,53);
+          w.shops[53].cash-=ECONOMY.landExpansion;
+          hooks.financeFx?.(53,'基建施工方',ECONOMY.landExpansion,'市政扩建');
+          log?.('政务',`市政府投入 ¥${ECONOMY.landExpansion} 扩建悬空城市地面，第 ${expansions.length+1} 期新区与道路开放。`,null,null,53);
         }
       }
     }

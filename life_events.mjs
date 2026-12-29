@@ -1,10 +1,12 @@
+import {payWage} from './economy.mjs'
+import {ECONOMY,salaryFor} from './public/economy.mjs'
 import {canWitness,witnessChoice,budgetEntry} from './observation.mjs'
 // 拾光城真实人生百态、生死意外、经济活水与 AI 全能生存工具箱引擎
 // 1. 宏观财政活水回流（防通缩：低保/租房补贴/公职津贴）+ 僵尸空铺法拍盘活
 // 2. 真实意外、职业工伤、过劳晕倒、危重疾病与自然/意外死亡 + 亲友探病 + 遗产继承
 // 3. 人生轨迹分化（安稳平凡 / 野心逐梦 / 逆境挣扎 / 危险暗面）+ 离婚分产 + 债务起诉失信 + 见义勇为表彰
 // 4. AI 全能生存工具箱 executeAgentTool()：让 DeepSeek 大脑真正自由调用这个世界的一切工具！
-import { buildings as B, townMap } from './public/world.mjs';
+import { buildings as B, townMap, homeCapacity, houseId } from './public/world.mjs';
 import { getIndustry, pickScarceIndustry, generateBrandName } from './industries.mjs';
 import { suggestVideo } from './videos.mjs';
 
@@ -36,7 +38,7 @@ export function ensureLifeState(w) {
 }
 
 // 遗产继承闭环：居民离世时自动结算存款、房产与名下店铺，防止资产蒸发或变僵尸
-export function settleInheritance(w, deadPerson, log) {
+export function settleInheritance(w, deadPerson, log, aiAuto = null) {
   ensureLifeState(w);
   const P = w.people || [];
   const S = w.shops || [];
@@ -78,6 +80,8 @@ export function settleInheritance(w, deadPerson, log) {
     ].filter(Boolean).join('、');
     log('生死', `📜 遗产继承：${deadPerson.name} 离世后，由 ${heir.name} 依法继承了 ${summary}。`, heir, deadPerson, 53);
     heir.memory?.push({ t: w.t, kind: '生死', msg: `继承了已故亲友 ${deadPerson.name} 留下的 ${summary}` });
+    aiAuto?.emitInteraction(heir, null, { aBubble: `一定会珍惜 ${deadPerson.name} 留下的 ${summary}…`, aAction: '办理遗产继承', kind: '生死', msg: '', place: 53, duration: 16 });
+    aiAuto?.triggerReflection(heir, `亲友 ${deadPerson.name} 离世，我依法继承了 ${summary}`, '继承遗产');
   } else {
     if (cashAmt > 0 && S[53]) {
       S[53].cash = (S[53].cash || 0) + cashAmt;
@@ -89,11 +93,11 @@ export function settleInheritance(w, deadPerson, log) {
 }
 
 // 1) 政府有限低保救急：每人终生最多只发 3 次少量生活补贴（每次 ¥25），领满 3 次后政府不再发放，必须自力更生！
-function fiscalRebalance(w, log) {
+function fiscalRebalance(w, log, financeFx) {
   const S = w.shops || [];
   const P = w.people || [];
   const treasury = S[53];
-  if (!treasury || (treasury.cash || 0) < 100) return;
+  if (!treasury || (treasury.cash || 0) < ECONOMY.relief) return;
 
   // A) 对贫困成年居民（cash < 10 且饥饿或赤贫）直接发放现金扶持 ¥100，每人严格最多 3 次；满 3 次仍贫困不再扶持！
   const needy = P.filter(p => !p.dead && p.age >= 18 && !p.prison && (p.cash || 0) < 10 && ((p.food || 100) <= 40 || (p.cash || 0) <= 2));
@@ -104,15 +108,17 @@ function fiscalRebalance(w, log) {
     if (used >= 3) {
       if (!p.reliefExhausted) {
         p.reliefExhausted = true;
-        p.memory?.push({ t: w.t, kind: '政务', msg: '已领满 3 次政府 ¥100 现金扶持，政府不再发钱，必须自己想办法活下去' });
-        log('政务', `⛔ 扶持停发：${p.name} 已领满 3 次政府现金扶持（共 ¥300），现仍贫困市政府不再扶持，需靠自己谋生！`, p, null, 53);
+        p.memory?.push({ t: w.t, kind: '政务', msg: '已领满 3 次现金扶持，政府不再发钱，必须自己想办法活下去' });
+        log('政务', `⛔ 扶持停发：${p.name} 已领满 3 次政府现金扶持，现仍贫困市政府不再扶持，需靠自己谋生！`, p, null, 53);
       }
       continue;
     }
     if (helpedCount >= 10) break;
-    const grant = 100;
-    if (treasury.cash >= grant) treasury.cash -= grant;
+    const grant = ECONOMY.relief;
+    if (treasury.cash < grant) break;
+    treasury.cash -= grant;
     p.cash = (p.cash || 0) + grant;
+    financeFx?.(53,p,grant,'政府现金扶持');
     p.reliefCount = used + 1;
     paidSum += grant;
     helpedCount++;
@@ -121,13 +127,14 @@ function fiscalRebalance(w, log) {
   }
 
   // B) 仅当财政宽裕（>= 2500）时给公职人员发津贴
-  if (treasury.cash >= 2500) {
+  if (treasury.cash >= 2*ECONOMY.publicReserve) {
     const staff = P.filter(p => !p.dead && /警察|民警|消防员|医生|教师|审批员|监察员/.test(p.job || '')).slice(0, 15);
     for (const s of staff) {
-      if (treasury.cash < 1800) break;
-      const stipend = 32;
+      if (treasury.cash < ECONOMY.publicReserve) break;
+      const stipend = ECONOMY.publicStipend;
       treasury.cash -= stipend;
       s.cash = (s.cash || 0) + stipend;
+      financeFx?.(53,s,stipend,'公职津贴');
       paidSum += stipend;
     }
   }
@@ -210,7 +217,7 @@ function lifeRisksAndMortality(w, log, go, die, call120) {
   }
 
   const highRiskWorkers = working.filter(p => /煤矿|钢铁|建材|维修|消防|工匠/.test(p.job || ''));
-  if (faintingNow < 1 && highRiskWorkers.length && chance(0.025)) {
+  if (faintingNow < 1 && highRiskWorkers.length && chance(0.006)) {
     const worker = pick(highRiskWorkers);
     const severe = chance(0.25);
     w.lifeStats.workInjuries += 1;
@@ -239,7 +246,7 @@ function lifeRisksAndMortality(w, log, go, die, call120) {
   }
 
   // B) 真实生活意外（突发急症 / 严重车祸 / 老年自然衰老）：让城市里有真实的生老病死
-  if (chance(0.055)) {
+  if (chance(0.006)) {
     // 高龄居民（>= 68 岁）自然衰老或突发心脑血管急症
     const elders = alive.filter(p => p.age >= 68 && !p.emergency);
     if (elders.length && chance(0.55)) {
@@ -295,25 +302,60 @@ function lifeRisksAndMortality(w, log, go, die, call120) {
 }
 
 // 4) 人性冲突闭环：感情裂痕离婚分产 + 债务逾期法院强执 + 见义勇为表彰
-function socialDramaTick(w, log, go) {
+function socialDramaTick(w, log, go, financeFx) {
   const P = w.people || [];
   const S = w.shops || [];
 
-  // A) 伴侣感情裂痕 -> 协议离婚并分割共同财产
+  // A) 伴侣感情裂痕 -> 主动提出分手/离婚，平分共同存款并妥善安排住处
   const couples = P.filter(p => !p.dead && p.partner != null && p.id < p.partner);
+  const dayReview = w.t % 1440 === 890;
   for (const a of couples) {
     const b = P[a.partner];
     if (!b || b.dead) continue;
-    const trust = a.rel?.[b.id]?.trust ?? 30;
+    a.rel ??= {}; b.rel ??= {};
+    // 开局夫妻可能只有婚姻关系而没有初始化双向好感，按稳定伴侣基线补齐，避免误判为感情破裂。
+    const ra = a.rel[b.id] ??= {like: 45, trust: 40, love: 45, talks: 1 };
+    const rb = b.rel[a.id] ??= {like: 45, trust: 40, love: 45, talks: 1 };
+    const trust = ((ra.trust ?? 30) + (rb.trust ?? 30)) / 2, like = ((ra.like ?? 0) + (rb.like ?? 0)) / 2;
     const jailed = (a.prison?.until > w.t) || (b.prison?.until > w.t);
-    if ((trust <= -12 || (jailed && chance(0.18))) && chance(0.35)) {
-      const pool = Math.floor(((a.cash || 0) + (b.cash || 0)) / 2);
-      a.cash = pool; b.cash = pool;
+    let reason = null;
+    if (dayReview) {
+      const missed = (ra.misses || 0) + (rb.misses || 0);
+      const avoid = (ra.avoidUntil || 0) > w.t || (rb.avoidUntil || 0) > w.t;
+      const stressed = jailed || trust < 8 || like < 12 || missed >= 2 || avoid;
+      const happy = !jailed && !avoid && like >= 32 && trust >= 24;
+      let strain = Math.max(ra.relationshipStrain || 0, rb.relationshipStrain || 0);
+      if (happy) strain = Math.max(0, strain - 2);
+      else if (stressed || like < 20 || trust < 10) strain += 2;
+      else strain = Math.max(0, strain - 1);
+      ra.relationshipStrain = rb.relationshipStrain = strain;
+      if (strain >= 12 || strain >= 8 && chance(0.25)) reason = jailed ? '一方违法入狱导致感情破裂' : missed >= 2 ? '多次失约与矛盾让彼此失去信任' : '长期相处不睦，双方决定主动结束这段关系';
+    }
+    if (!reason && trust <= -12 && chance(0.35)) reason = '长期缺乏信任与矛盾激化';
+    if (reason) {
+      const total = Math.max(0, Math.floor(a.cash || 0)) + Math.max(0, Math.floor(b.cash || 0));
+      const half = Math.floor(total / 2);
+      a.cash = half + total % 2; b.cash = half;
+      const sharedHome = a.home === b.home ? a.home : null;
+      let leaving = b;
+      if (sharedHome != null) {
+        const owner = P[w.owners?.[sharedHome]];
+        const hasMinor = x => P.some(c => !c.dead && c.age < 18 && (c.parents || []).includes(x.id) && c.home === sharedHome);
+        if (owner === b || owner !== a && (hasMinor(b) && !hasMinor(a) || !hasMinor(a) && !hasMinor(b) && (b.cash || 0) > (a.cash || 0))) leaving = a;
+        const homes = Object.keys(w.owners || {}).map(Number).filter(id => id !== sharedHome && B[id] && houseId(id));
+        const occupancy = id => P.filter(p => !p.dead && p.home === id).length;
+        const ownAlt = homes.filter(id => w.owners[id] === leaving.id).sort((x, y) => occupancy(x) - occupancy(y))[0];
+        const rentable = homes.filter(id => occupancy(id) < Math.max(1, homeCapacity(B[id]))).sort((x, y) => occupancy(x) - occupancy(y))[0];
+        leaving.home = ownAlt ?? rentable ?? null;
+      }
       a.partner = null; b.partner = null;
-      if (a.home === b.home) b.home = null;
+      delete a.since; delete b.since; delete a.courting; delete b.courting; delete a.courtingSince; delete b.courtingSince; delete a.lastDateAt; delete b.lastDateAt;
+      ra.relationshipStrain = rb.relationshipStrain = 0;
+      ra.avoidUntil = rb.avoidUntil = w.t + 7 * 1440;
+      a.mood = Math.max(0, (a.mood || 50) - 12); b.mood = Math.max(0, (b.mood || 50) - 12);
       w.lifeStats.divorces += 1;
-      const reason = jailed ? '一方违法入狱导致感情破裂' : '长期缺乏信任与矛盾激化';
-      log('家庭', `💔 离婚分产：${a.name} 与 ${b.name} 因${reason}在政务大厅办理离婚，共同存款平分（各得 ¥${pool}）。`, a, b, 53);
+      log('家庭', `💔 主动离婚：${a.name} 与 ${b.name} 因${reason}在政务大厅办理离婚，共同存款 ¥${total} 平分（各得约 ¥${half}），${leaving.name}${leaving.home != null ? '搬入' + B[leaving.home].name : '暂时另寻住处'}。`, a, b, 53);
+      log('情感', `💔 ${a.name} 与 ${b.name} 正式分开，未来仍可各自重新择偶组建新家庭。`, a, b, 53);
       break;
     }
   }
@@ -327,6 +369,7 @@ function socialDramaTick(w, log, go) {
     if ((debtor.cash || 0) >= d.amount) {
       debtor.cash -= d.amount;
       creditor.cash = (creditor.cash || 0) + d.amount;
+      financeFx?.(debtor, creditor, d.amount, '到期归还私人借款');
       log('法治', `✅ 债务清偿：${debtor.name} 按期归还 ${creditor.name} 借款 ¥${d.amount}。`, debtor, creditor, 8);
       w.debts.splice(i, 1);
     } else {
@@ -334,9 +377,14 @@ function socialDramaTick(w, log, go) {
       const seized = Math.min(debtor.cash || 0, d.amount);
       debtor.cash -= seized;
       creditor.cash = (creditor.cash || 0) + seized;
-      if (!w.blacklist.includes(debtor.id)) w.blacklist.push(debtor.id);
-      log('法治', `⚖ 法院强制执行：${debtor.name} 逾期拖欠 ${creditor.name} ¥${d.amount}，经拾光法院裁决划扣 ¥${seized}，并将其列入「失信被执行人」名单（限制贷款与投流）！`, debtor, creditor, 53);
-      w.debts.splice(i, 1);
+      const newlyBlacklisted = !w.blacklist.includes(debtor.id);
+      if (newlyBlacklisted) w.blacklist.push(debtor.id);
+      financeFx?.(debtor, creditor, seized, '法院划扣私人欠款');
+      d.amount -= seized;
+      if (seized || newlyBlacklisted) {
+        log('法治', `⚖ 法院强制执行：${debtor.name} 向 ${creditor.name} 偿还 ¥${seized}，仍欠 ¥${d.amount}，已列为失信被执行人。`, debtor, creditor, 53);
+      }
+      d.dueAt = w.t + 1440;
     }
   }
 
@@ -377,7 +425,7 @@ function socialDramaTick(w, log, go) {
 }
 
 // 5) AI 全能生存工具箱执行器：DeepSeek 大脑通过 JSON 返回 actionTool:{tool, ...} 直接调用真实世界！
-export function executeAgentTool(w, p, toolObj, { log, go, city, relation }) {
+export function executeAgentTool(w, p, toolObj, { log, go, city, relation, financeFx }) {
   if (!toolObj || typeof toolObj !== 'object' || !p || p.dead) return false;
   const tName = String(toolObj.tool || '').trim();
   if (p.prison?.until > w.t && !(tName === 'escape_prison' && p.prison?.escort)) return false;
@@ -464,11 +512,11 @@ export function executeAgentTool(w, p, toolObj, { log, go, city, relation }) {
 
   if (tName === 'part_time') {
     if (p.age < 18 || (p.energy ?? 60) <= 30) return false;
-    const pay = 30 + rand(20);
-    p.cash = (p.cash || 0) + pay;
+    const pay = Math.max(90,Math.round(salaryFor({...p,job:'临时工'}).day*.75))+rand(35);
+    const receipt=payWage(w,p,'临时雇主',pay,financeFx,'零工劳务报酬');
     p.energy = Math.max(0, (p.energy ?? 60) - 18);
     p.action = '打零工赚钱';
-    log('经营', `💪 AI 自主求生：${p.name} 主动去打零工赚取生活费 ¥${pay}（余额 ¥${Math.round(p.cash)}）。`, p, null, p.inside ?? p.at);
+    log('经营', `💪 AI 自主求生：${p.name} 主动去打零工实收 ¥${receipt.net}（余额 ¥${Math.round(p.cash)}）。`, p, null, p.inside ?? p.at);
     return true;
   }
 
@@ -497,50 +545,59 @@ export function executeAgentTool(w, p, toolObj, { log, go, city, relation }) {
   }
 
   if (tName === 'rent_home') {
-    if (p.home != null || (p.cash || 0) < 35) return false;
+    if (p.home != null || (p.cash || 0) < ECONOMY.rent[0]) return false;
     const openHomes = Object.keys(w.owners || {}).map(Number).filter(id => B[id] && P.filter(x => !x.dead && x.home === id).length < (B[id].kind === 2 ? 6 : 3));
     if (!openHomes.length) return false;
     const hid = pick(openHomes);
     const owner=P[w.owners[hid]];
     if(!owner||owner.dead)return false;
-    p.cash -= 25;owner.cash += 25;
-    budgetEntry(p,w.t,'rent',25);budgetEntry(owner,w.t,'income',25);
-    p.home = hid;p.lease={home:hid,rent:25,due:w.t+30*1440};
-    log('住房', `🏠 AI 自主租房：${p.name} 支付首月租金 ¥25，搬进「${B[hid].name}」结束了漂泊！`, p, P[w.owners[hid]], hid);
+    const rent=ECONOMY.rent[B[hid].kind]??ECONOMY.rent[0];
+    if(p.cash<rent)return false;
+    p.cash-=rent;owner.cash+=rent;
+    financeFx?.({name:p.name,placeId:hid},{name:owner.name,placeId:hid},rent,'首月房租');
+    budgetEntry(p,w.t,'rent',rent);budgetEntry(owner,w.t,'income',rent);
+    p.home=hid;p.lease={home:hid,rent,due:w.t+30*1440};
+    log('住房', `🏠 ${p.name} 支付首月租金 ¥${rent}，搬进「${B[hid].name}」。`,p,owner,hid);
     return true;
   }
 
   if (tName === 'bank_loan') {
+    if (p.age<18 || !S[8]) return false;
     if (w.blacklist.includes(p.id)) {
       log('法治', `🚫 贷款被拒：${p.name} 因在法院失信名单中，银行拒绝放款！`, p, null, 8);
       return false;
     }
-    const amt = Math.min(300, Math.max(100, Math.round(Number(toolObj.amount) || 180)));
+    const amt = Math.min(ECONOMY.bankLoanMax,Math.max(ECONOMY.bankLoanMin,Math.round(Number(toolObj.amount)||ECONOMY.bankLoanDefault)));
     if ((S[8]?.cash || 0) < amt) return false;
     S[8].cash -= amt;
     p.cash = (p.cash || 0) + amt;
-    const addBal = Math.round(amt * 1.12);
+    const addBal=Math.round(amt*(1+ECONOMY.loanInterest));
     if (p.loan && typeof p.loan === 'object') {
       p.loan.principal = (p.loan.principal || 0) + amt;
       p.loan.balance = (p.loan.balance || 0) + addBal;
+      if(p.loan.nextDueAt!=null)p.loan.installment=(p.loan.installment||0)+Math.ceil(addBal/12);
     } else {
-      p.loan = { principal: amt, balance: addBal, missed: 0, since: w.t };
+      const previous = Math.max(0,Number(p.loan)||0);
+      p.loan = { principal: previous+amt, balance: previous+addBal, missed: 0, since: w.t, nextDueAt:w.t+30*1440, installment:Math.ceil((previous+addBal)/12) };
     }
-    log('交易', `🏦 AI 自主贷款：${p.name} 向银行申请创业/周转贷款 ¥${amt}（当前待还 ¥${p.loan.balance}）。`, p, null, 8);
+    financeFx?.(8,p,amt,'银行贷款放款');
+    log('交易', `🏦 银行贷款：${p.name} 向银行申请创业/周转贷款 ¥${amt}（当前待还 ¥${p.loan.balance}）。`, p, null, 8);
     return true;
   }
 
   if (tName === 'bank_repay') {
     const due = typeof p.loan === 'object' && p.loan ? (p.loan.balance || 0) : (Number(p.loan) || 0);
-    if (due <= 0 || (p.cash || 0) < 30) return false;
-    const pay = Math.min(due, Math.floor(p.cash * 0.6));
+    if (!S[8] || p.age<18 || due<=0) return false;
+    const pay=toolObj.amount??Math.min(due,Math.floor(p.cash*.6));
+    if (!Number.isFinite(pay)||pay<=0||pay>due||pay>p.cash||(toolObj.amount==null&&p.cash<30)) return false;
     p.cash -= pay;
     const left = Math.max(0, due - pay);
     if (left <= 0) delete p.loan;
     else if (typeof p.loan === 'object') { p.loan.balance = left; p.loan.missed = 0; }
     else p.loan = { principal: left, balance: left, missed: 0, since: w.t };
-    if (S[8]) S[8].cash += pay;
-    log('交易', `🏦 AI 自主还贷：${p.name} 向银行偿还贷款 ¥${pay}（剩余 ¥${left}）。`, p, null, 8);
+    S[8].cash += pay;
+    financeFx?.(p,8,pay,'归还银行贷款');
+    log('交易', `🏦 归还银行贷款：${p.name} 向银行偿还贷款 ¥${pay}（剩余 ¥${left}）。`, p, null, 8);
     return true;
   }
 
@@ -577,20 +634,37 @@ export function executeAgentTool(w, p, toolObj, { log, go, city, relation }) {
     return true;
   }
 
-  if (tName === 'lend_money') {
-    const targetId = Number(toolObj.targetId);
-    const q = P[targetId];
-    const amt = Math.min(120, Math.max(20, Math.round(Number(toolObj.amount) || 50)));
-    if (!q || q.dead || q.id === p.id || (p.cash || 0) < amt + 20) return false;
-    p.cash -= amt;
-    q.cash = (q.cash || 0) + amt;
-    w.debts.push({ id: 'd' + w.t + '-' + p.id, from: p.id, to: q.id, amount: amt, dueAt: w.t + 1440 * 3 });
-    if (relation) {
-      const r = relation(q, p);
-      r.trust = Math.min(100, (r.trust || 0) + 12);
-      r.like = Math.min(100, (r.like || 0) + 10);
+  if (['lend_money','transfer_money','repay_personal'].includes(tName)) {
+    const rawId=toolObj.targetId;
+    const targetId=typeof rawId==='string'&&/^\d+$/.test(rawId)?Number(rawId):rawId;
+    const q=Number.isInteger(targetId)?P[targetId]:undefined;
+    if (p.age<18||!q||q.dead||q.id===p.id||(q.prison?.until>w.t&&!q.prison.escaped)) return false;
+    const lending=tName==='lend_money',repayment=tName==='repay_personal';
+    const amt=lending?Math.min(ECONOMY.privateLoanMax,Math.max(ECONOMY.privateLoanMin,Math.round(Number(toolObj.amount)||ECONOMY.privateLoanDefault))):toolObj.amount;
+    if (!Number.isSafeInteger(amt)||amt<=0||(p.cash||0)<amt+(lending?20:0)||(lending&&q.age<18)) return false;
+    if (repayment) {
+      const debts=w.debts.filter(d=>d.to===p.id&&d.from===q.id&&d.amount>0);
+      if (debts.reduce((total,d)=>total+d.amount,0)<amt) return false;
+      let left=amt;
+      for (const debt of debts) {
+        const paid=Math.min(left,debt.amount);
+        debt.amount-=paid;left-=paid;
+        if (!left) break;
+      }
+      w.debts=w.debts.filter(d=>d.amount>0);
     }
-    log('交易', `🤝 AI 私人借贷：${p.name} 主动借给 ${q.name} ¥${amt} 应急（约定 3 天后归还）。`, p, q, p.inside ?? p.at);
+    p.cash-=amt;q.cash=(q.cash||0)+amt;
+    if (lending) {
+      w.debtSeq=(w.debtSeq||0)+1;
+      w.debts.push({id:'d'+w.t+'-'+p.id+'-'+w.debtSeq,from:p.id,to:q.id,amount:amt,dueAt:w.t+1440*(amt<=500?3:30)});
+      if (relation) {
+        const r=relation(q,p);
+        r.trust=Math.min(100,(r.trust||0)+12);r.like=Math.min(100,(r.like||0)+10);
+      }
+    }
+    const label=lending?'私人借款':repayment?'归还私人借款':'居民转账';
+    financeFx?.(p,q,amt,label);
+    log('交易',`${label}：${p.name} 向 ${q.name} 支付 ¥${amt}${lending?`（${amt<=500?3:30} 天后到期）`:''}。`,p,q,p.inside??p.at);
     return true;
   }
 
@@ -644,6 +718,12 @@ export function executeAgentTool(w, p, toolObj, { log, go, city, relation }) {
           tag: '现场直击', intent: 'news', placeId: p.at ?? 1, eventId: event?.id,
         });
         die(p, ah.ill + '无人施救离世');
+        continue;
+      }
+      // 现代城市应急感知兜底：路人前 30 分钟可选择施救、拍摄或离开，超时后街面求助系统自动定位派车。
+      if (dispatch120 && w.t - ah.since >= 30) {
+        dispatch120(p, null);
+        log('急救', `📡 城市应急求助系统定位到倒地的 ${p.name}，自动联系急救中心派出 120。`, p, null, p.at ?? 1);
         continue;
       }
       // 寻找附近 240px 内的活人目击者
@@ -715,14 +795,14 @@ export function executeAgentTool(w, p, toolObj, { log, go, city, relation }) {
 
 export function lifeEvents(w, log, deps = {}) {
   ensureLifeState(w);
-  const { go, die, call120, dispatch120, observe } = deps;
+  const { go, die, call120, dispatch120, observe, financeFx } = deps;
   function tick() {
     const t = w.t;
     if (t % 5 === 2) bystanderRescueAndExposeTick(w, log, die, dispatch120, observe);
-    if (t % 360 === 60) fiscalRebalance(w, log);
+    if (t % 360 === 60) fiscalRebalance(w, log, financeFx);
     if (t % 1440 === 660) reviveClosedShops(w, log);
     if (t % 60 === 35) lifeRisksAndMortality(w, log, go, die, call120);
-    if (t % 120 === 50) socialDramaTick(w, log, go);
+    if (t % 120 === 50) socialDramaTick(w, log, go, financeFx);
   }
   return { tick };
 }

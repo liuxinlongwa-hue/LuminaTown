@@ -47,12 +47,24 @@ function change(p,t,key,amount,reason){
  p.changes.unshift({t,msg:reason+'，'+key+' '+before+' → '+after})
  p.changes.length=Math.min(6,p.changes.length)
 }
-export function support(p,q,r,t){
+export function support(p,q,r,t,what){
  r.note='在困难时帮过我';r.contact=t
  r.favorsOwed=Math.min(100,(r.favorsOwed??0)+1)
+ r.lastFavor={t,what:what||'在困难时帮忙'}
  if(!(p.helpAfter>t)){
   change(p,t,'互助',4,q.name+' 在困难时伸出了援手')
   p.helpAfter=t+day
+ }
+}
+export function restoreFavorHistory(w,findHelp){
+ for(const p of w.people){
+  if(p.dead)continue
+  for(const [id,r] of Object.entries(p.rel||{})){
+   const q=w.people[id]
+   if(!r.favorsOwed||r.lastFavor||!q||q.dead)continue
+   const event=findHelp(p.id,q.id,w.t-14*day)
+   if(event)r.lastFavor={t:event.t,what:event.kind==='心理'?'在我难过时留下陪伴':'在我求助时伸出援手'}
+  }
  }
 }
 export function outcome(p,q,r,t,met){

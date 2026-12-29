@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
-import {create,engine} from './sim.mjs'
+import {create,engine,relation} from './sim.mjs'
 import {buildings,doorPoint} from './public/world.mjs'
 import {lakePier} from './public/geography.mjs'
+import {vehicleLook} from './public/street.mjs'
 import {brain,messages,cost} from './brain.mjs'
 // 固定离线模拟的随机序列，确保回归可重现。
 let seed=20261226
@@ -11,6 +12,11 @@ const w=create(),events=[],g=engine(w,e=>events.push(e))
 assert.equal(w.people.length,Math.min(240,Math.max(50,Math.trunc(Number(process.env.TOWN_POP)||100))))
 assert.ok(new Set(w.people.map(p=>p.home).filter(x=>x!=null)).size>=28)
 assert.equal(buildings.length,55)
+const vehicleLooks=Array.from({length:120},(_,i)=>vehicleLook('resident:'+i))
+assert.ok(new Set(vehicleLooks.map(v=>v.kind)).size>=6,'居民车辆应覆盖圆顶/两厢/三厢/SUV/旅行车/皮卡')
+assert.ok(new Set(vehicleLooks.map(v=>v.colorIndex)).size>=16,'居民车辆应有丰富车色')
+assert.ok(vehicleLooks.filter(v=>v.kind==='dome').length>=25,'圆顶小车应占稳定且醒目的比例')
+assert.deepEqual(vehicleLook('resident:7'),vehicleLook('resident:7'),'同一居民出车与停车外观必须一致')
 const [p,q]=w.people
 q.inside=q.home
 g.control({op:'weather',v:4})
@@ -43,8 +49,7 @@ let ai=brain(db,w,()=>applied++,'test',mock)
 await ai.ask(p,'测试')
 assert.equal(applied,1)
 assert.equal(ai.stats().fee,cost(800,200,40))
-const hist=JSON.parse(db.prepare('select data from sessions where id=0').get().data)
-assert.deepEqual(messages(p,w,hist,'第二次').slice(0,-2),sentMessages)
+assert.equal(db.prepare('select data from sessions where id=0').get(),undefined,'背景/梦境任务不再写入对话会话')
 assert.notEqual(messages(p,w,[],'')[1].content,messages(q,w,[],'')[1].content)
 w.speed=10;await ai.ask(q,'测试');assert.equal(called,1)
 w.speed=1
@@ -123,10 +128,10 @@ const scene=create(),history=[],town=engine(scene,e=>history.push(e))
 const [owner,neighbor]=scene.people
 assert.equal(Object.keys(scene.owners).length,30)
 assert.equal(scene.people.filter(p=>p.home==null).length,2)
-owner.cash=900
+owner.cash=90000
 town.control({op:'build',id:owner.id,v:3})
 let plant=scene.plots[0]
-assert.ok(plant.cost===350&&owner.cash<=550&&plant.ready>scene.t)
+assert.ok(plant.cost===60000&&owner.cash<=30000&&plant.ready>scene.t)
 assert.throws(()=>town.control({op:'build',id:owner.id,v:0}))
 town.control({op:'expand',id:owner.id,to:11,v:-1})
 assert.equal(buildings.at(-1).kind,-1)
@@ -167,6 +172,10 @@ const [one,two]=talkWorld.people
 for(let x of [one,two])Object.assign(x,{x:340+x.id*18,y:340,inside:null,at:0,action:'散步',due:9999,food:90,cash:90})
 const chat=engine(talkWorld,e=>spoken.push(e),(p,task,id,d)=>{turns.push({p,task,id,d});return true},true)
 chat.meet(one,two)
+assert.equal(turns.length,0,'路过且无话题时不消耗模型请求')
+chat.log('约定',one.name+' 约好把书借给 '+two.name,one,two)
+relation(one,two).contact=talkWorld.t
+chat.meet(one,two)
 assert.equal(spoken.filter(e=>e.kind==="AI对话"||e.kind==="对话").length,0)
 const d=chat.dialogue
 assert.equal(turns[0].p,one)
@@ -190,8 +199,11 @@ assert.equal(two.listener,one.id)
 assert.ok(!chat.say(one,'独白'))
 chat.stopTalk()
 delete one.rel[two.id];delete two.rel[one.id]
+relation(one,two).contact=talkWorld.t
+one.nextTalk=two.nextTalk=0
 chat.meet(one,two)
 const delayed=chat.dialogue
+assert.ok(delayed)
 chat.control({op:'go',id:two.id,v:1})
 assert.ok(!chat.voice(one,{speech:'迟到的句子'},delayed))
 assert.ok(!spoken.some(e=>e.msg.includes('迟到的句子')))
@@ -251,7 +263,7 @@ function booking(accept=true,place=44){
  const world=create()
  world.people.length=2
  const [a,b]=world.people
- for(const p of [a,b])Object.assign(p,{age:19,bed:1380,wake:420,chronotype:'青年作息',cash:100,x:buildings[7].x,y:buildings[7].y,inside:7,at:7,food:90,mood:90,health:100,action:'散步',site:11,home:12,due:3000})
+ for(const p of [a,b])Object.assign(p,{age:19,bed:1380,wake:420,chronotype:'青年作息',cash:100,x:buildings[7].x,y:buildings[7].y,inside:7,at:7,food:90,mood:90,health:100,action:'在公园慢走',site:11,home:12,due:3000})
  const game=engine(world,()=>{},()=>true,true)
  game.meet(a,b)
  let d=game.dialogue
@@ -297,7 +309,6 @@ console.log('通过 · 提议及拒绝、非法地点、读档赴约、普通失
 const {reflect}=await import('./life.mjs')
 const {reserve,affordable,circle,bond}=await import('./public/world.mjs')
 const {calendar}=await import('./agenda.mjs')
-const {relation}=await import('./sim.mjs')
 const social=create(),invites=[]
 social.people.length=3
 const socialGame=engine(social,()=>{},(p,task)=>{invites.push(task);return true},true)
@@ -365,7 +376,7 @@ const shopper=groceries.people[0]
 Object.assign(shopper,{food:0,energy:5,bag:{},cash:4,inside:0,at:0,due:0,aim:{kind:'save',target:90,start:510}})
 pantry.step()
 assert.equal((shopper.bag.鸡蛋||0)+(shopper.bag.蔬菜||0),1)
-assert.equal(shopper.cash,0)
+assert.equal(shopper.cash,4-(shopper.bag.鸡蛋?2:5))
 assert.ok(JSON.parse(messages(shopper,groceries,[],'吃饭').at(-1).content).价值取向)
 console.log('通过 · 家境影响、不同性格的成长分支、成年保留、娱乐预算与紧急进食、模型上下文')
 
@@ -631,7 +642,7 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  Object.assign(p,{inside:0,at:0,due:1e9,cash:cash0,nextTalk:1e9})
  const n=p.wardrobe.length,t0=outfit(p,world.t,world.weather).look.top
  sim.control({op:'clothes',id:p.id})
- assert.equal(p.wardrobe.length,n+1);assert.ok([24,28].includes(cash0-p.cash));assert.notEqual(outfit(p,world.t,world.weather).look.top,t0)
+ assert.equal(p.wardrobe.length,n+1);assert.ok(cash0-p.cash>=115&&cash0-p.cash<=160);assert.notEqual(outfit(p,world.t,world.weather).look.top,t0)
  const t1=outfit(p,world.t,world.weather).look.top;sim.control({op:'dress',id:p.id})
  assert.notEqual(outfit(p,world.t,world.weather).look.top,t1);assert.ok(p.reaction?.text.includes('换上了'))
  world.t=1199;Object.assign(p,{inside:p.home,at:p.home,due:world.t,hygiene:25,path:null,food:80,health:100,energy:80,mood:50,shift:-100,nextTalk:1e9});delete p.activity;delete p.plan;delete p.meeting
@@ -651,7 +662,7 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  }
  const previousSeed=seed
  const wanted=new Set(['在公园写生','在公园打太极','在广场唱歌','在广场跳舞','在广场下棋','在广场拍手歌','在公园练瑜伽','在广场做深蹲','在森林吹口哨','在森林听鸟叫','在广场拍照','在广场讲笑话','在广场欢呼','在家大扫除','在家拖地','在家织毛衣','在家缝补衣服'])
- for(const start of [20261226,730,981,1,5]){
+ for(const start of [20261226,730,981,1,5,2]){
   if(!wanted.size)break
   seed=start
   const world=create(),sim=engine(world,()=>{})
@@ -739,7 +750,7 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  const {roomScene}=await import('./public/rooms.mjs')
  const noop={box(){},ball(){},rod(){}}
  const home=buildings[12]
- const seats=roomScene(noop,home,[{action:'睡觉'},{action:'做晚饭'},{action:'在家织毛衣'},{action:'在家大扫除'}])
+ const seats=roomScene(noop,home,[{action:'睡觉'},{action:'做晚饭'},{action:'在家织毛衣'},{action:'在家大扫除'}],['bed','sofa','stove'])
  assert.equal(seats[0].pose,'sleep');assert.equal(seats[0].furniture,'sleep')
  assert.equal(seats[1].pose,'cook');assert.equal(seats[1].furniture,'work')
  assert.equal(seats[2].pose,'knit');assert.equal(seats[2].furniture,'sofa')
@@ -888,7 +899,7 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  assert.equal(w.hotlines.net.queue.length,1)
  // 每日招标与竞标（中标后必须在地图空地真开工）
  const bidder=w.people.find(p=>p.age>=18&&!p.dead)
- bidder.cash=500;bidder.values.进取=80
+ w.shops[53].cash=250000;bidder.cash=50000;bidder.values.进取=80
  sim.os.dailyTender()
  assert.ok(w.tenders.length>=1,'政府应发布招标公告')
  assert.ok(w.tenders[0].status==='已中标'&&w.tenders[0].winnerName,'应有符合条件的居民中标')
@@ -906,20 +917,21 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  // 航班 / 高铁 / 地铁推进
  w.t=20;sim.transit.tick();sim.transit.manifest()
  assert.equal(w.transit.flight.status,'登机停靠')
- w.t=15;sim.transit.tick()
- assert.equal(w.transit.hsr.status,'上下客')
+ w.t=15;sim.transit.tick();sim.transit.manifest()
+ assert.equal(w.transit.hsr.lines?.length,3,'高铁应包含三条闭环线')
+ assert.match(w.transit.hsr.status,/^\d\/3 列车区间运行$/,'高铁汇总状态应反映三线运行情况')
  // 打车
  w.people[0].cash=20
  const c0=w.people[0].cash
  assert.equal(sim.transit.requestTaxi(w.people[0],'拾光机场'),true)
- assert.ok(c0-w.people[0].cash>=10&&c0-w.people[0].cash<=34)
+ assert.ok(c0-w.people[0].cash>=9&&c0-w.people[0].cash<=34)
  assert.equal(w.transit.taxis.active.length,1)
  // 线上社交与网安巡检
  w.t=45;sim.transit.tick()
  assert.ok(w.onlineChat.length>=1&&w.cyber.scanned>=1,'网安系统应巡检线上言论')
  // 四阶段施工（开垦清场砍树产出木材 → 平整打地基）
  const bidder=w.people.find(p=>p.age>=18&&!p.dead)
- bidder.cash=500;bidder.values.进取=80
+ w.shops[53].cash=250000;bidder.cash=50000;bidder.values.进取=80
  sim.os.dailyTender()
  const pl=w.plots.at(-1),wood0=w.materials.木材
  sim.os.tickConstruction()
@@ -934,7 +946,9 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  const w=create(),sim=engine(w,()=>{})
  assert.ok(WORKFLOWS.commute&&WORKFLOWS.air_trip&&w.routes.length>=3)
  assert.equal(w.routes.find(r=>r.kind==='air').stops.length,2,'应包含 2 机场跨城航线')
- assert.equal(w.routes.find(r=>r.kind==='hsr').stops.length,2,'应包含 2 个高铁站')
+ const hsrRoutes=w.routes.filter(r=>r.kind==='hsr')
+ assert.equal(hsrRoutes.length,3,'应包含 3 条高铁闭环线')
+ assert.ok(hsrRoutes.every(r=>r.loop&&r.stops.length===4),'每条高铁线应由 4 座城区站闭环运行')
  assert.equal(w.routes.find(r=>r.kind==='metro').stops.length,4,'应包含 4 个地铁站')
  const ent=createEntity(w,'custom_trade',{recipe:{wood:2},pos:{x:1,y:2}})
  assert.equal(queryEntities(w,'recipe').length,1)
@@ -949,15 +963,19 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  // 跨城航班飞行高度曲线
  const air=w.routes.find(r=>r.kind==='air');air.pos=0.5
  assert.ok(routePoint(air).z>100,'航班巡航阶段应高空飞越城镇上空')
- console.log('通过 · 数据驱动世界引擎：ECS 组件查询、Utility AI 效用调度、2 机场/多站高铁地铁与动态开新站')
+ console.log('通过 · 数据驱动世界引擎：ECS 组件查询、Utility AI 效用调度、2 机场/三线高铁闭环/地铁与动态开新站')
 }
 {
  const {roads}=await import('./public/world.mjs')
  const {ensureWorldEngine,footprintOfRouteStop,footprintOfDistrict,footprintOfBuilding,boxOverlapsBox,boxHitsRoad,boxHitsRiver,hitsWorldInfra}=await import('./world_engine.mjs')
  const assertNoOverlap=(world,tag)=>{
   const infra=[]
+  const seenStations=new Set()
   for(const rt of world.routes){
    for(const st of rt.stops){
+    const stationKey=rt.kind+':'+(st.id??st.name)
+    if(seenStations.has(stationKey))continue
+    seenStations.add(stationKey)
     const box=footprintOfRouteStop(rt.kind,st)
     assert.equal(boxHitsRiver(box),false,`${tag}: ${st.name} 不能落入河道`)
     assert.equal(boxHitsRoad(box,roads,28),false,`${tag}: ${st.name} 不能覆盖马路或路口`)
@@ -1064,6 +1082,7 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  for(const v of calm.cars)if(v.path?.length)assert.ok(!v.path.some(([x,y])=>privateTrafficBan({x,y})),v.plate+' 行驶路线不得穿过广场')
  const driver=calm.people.find(p=>!p.dead&&p.mobility==='car'&&p.parkingSpot)
  Object.assign(driver,{dest:11,inside:null,at:driver.parkedAt,x:buildings[driver.parkedAt].x,y:buildings[driver.parkedAt].y})
+ for(const k of ['duty','escortRole','escortWith','emergency','chat','chatWith','reply','activity','plan','meeting'])delete driver[k]
  assert.ok(calmSim.transit.prepare(driver,'drive'))
  assert.ok(!driver.path.some(([x,y])=>privateTrafficBan({x,y})),'居民自驾也必须绕开广场')
  const old=create();old.trafficCalmingVersion=1
@@ -1152,7 +1171,7 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  assert.ok(taxiSim.transit.prepare(rider,'taxi'),'居民可乘出租出行')
  assert.equal(rider.journey.phase,'taxiWait')
  const paid=beforeTaxi-rider.cash
- assert.ok(paid>=10&&paid<=34)
+ assert.ok(paid>=9&&paid<=34)
  assert.equal(taxiSim.transit.requestTaxi(null),false)
  guard=0;while(rider.journey&&guard++<2500){taxiWorld.t++;taxiSim.transit.advance(rider)}
  assert.ok(guard<2500,'出租车应完成接驾、行驶和下车')
@@ -1163,4 +1182,71 @@ console.log('通过 · 切换密钥后旧请求不会暂停新连接')
  assert.equal(new Set(lotWorld.people.slice(0,7).map(p=>p.parkingSpot.slot)).size,7)
  seed=previousSeed
  console.log('通过 · 城市生活真实性：午夜多数到家、无饥饿崩盘、夜班/营业时段、真实拥车入位取车与出租轿车闭环')
+}
+{
+ const {settleHousehold,takeSharedFood,planHouseholdGroceries}=await import('./household.mjs')
+ const family=[{id:1,age:38,home:20,cash:100},{id:2,age:9,home:20,cash:0},{id:3,age:66,job:'退休居民',home:20,cash:5}]
+ const before=family.reduce((s,p)=>s+p.cash,0),moved=settleHousehold(family,480)
+ assert.ok(moved.length>=2,'家庭内部应产生赡养转移')
+ assert.ok(family[1].cash>=8&&family[2].cash>=16)
+ assert.equal(family.reduce((s,p)=>s+p.cash,0),before,'家庭互助只能转移，不能凭空增减货币')
+ const pantry=[{id:1,home:20,inside:20,bag:{面包:1}},{id:2,home:20,inside:null,bag:{}}]
+ assert.equal(takeSharedFood(pantry[1],pantry).item,'面包')
+ assert.equal(pantry[0].bag.面包,0);assert.equal(pantry[1].bag.面包,1)
+ const basket=planHouseholdGroceries(family,{鸡蛋:4,蔬菜:4,面包:4},{鸡蛋:3,蔬菜:4,面包:8})
+ assert.ok(basket.items.length&&basket.cost<=family.reduce((s,p)=>s+p.cash,0),'家庭按人数和预算共同采购基础食材')
+ console.log('通过 · 家庭共同收支与家庭食物互助守恒')
+}
+{
+ const world=create(),sim=engine(world,()=>{}),maker=world.people.find(p=>!p.dead&&p.age>=18&&!p.duty)
+ Object.assign(maker,{bag:{木材:2,布料:1},skills:{...(maker.skills||{}),木工:80},inside:maker.home,at:maker.home})
+ sim.control({op:'creation_wish',id:maker.id,v:'想要一把坐着舒服的小木椅'})
+ const wish=world.creation.wishes.at(-1)
+ const draft={name:'舒适小木椅',summary:'木架配软垫，适合在家休息',visual:{kit:'rounded_box',color:'#8a5a3c',scale:[1.2,.8,1]},materials:{木材:2,布料:1},recipe:{minutes:10,skill:'木工'},capabilities:[{type:'seat',comfort:12,mood:3}]}
+ sim.control({op:'creation_propose',id:maker.id,to:wish.id,v:draft})
+ const bp=world.creation.blueprints.at(-1);assert.equal(bp.status,'proposed');assert.equal(wish.status,'proposed')
+ const cashBefore=maker.cash
+ sim.control({op:'creation_make',id:maker.id,v:bp.id})
+ assert.equal(maker.bag.木材,0);assert.equal(maker.bag.布料,0);assert.equal(bp.status,'prototyping')
+ for(let i=0;i<12&&!world.creation.items.length;i++)sim.step()
+ const item=world.creation.items.find(x=>x.blueprintId===bp.id)
+ assert.ok(item&&item.quality>=50,'技能足够的居民完成原型并得到可用物品')
+ assert.equal(bp.status,'published');assert.equal(maker.cash,cashBefore,'试制不得凭空改变现金')
+ const energyBefore=maker.energy,moodBefore=maker.mood
+ sim.control({op:'creation_use',id:maker.id,v:item.id})
+ assert.ok(maker.energy>=energyBefore&&maker.mood>=moodBefore&&item.timesUsed===1)
+ const buyer=world.people.find(q=>q.id!==maker.id&&q.age>=18&&!q.dead);buyer.cash=100
+ const sellerBefore=maker.cash,buyerBefore=buyer.cash
+ sim.control({op:'creation_list',id:maker.id,v:item.id,to:20})
+ const listing=world.creation.listings.at(-1);assert.equal(listing.status,'listed');assert.equal(listing.price,20)
+ assert.throws(()=>sim.control({op:'creation_use',id:maker.id,v:item.id}),'寄售中的物品不能继续自用')
+ sim.control({op:'creation_buy',id:buyer.id,v:listing.id})
+ assert.equal(item.ownerId,buyer.id);assert.equal(listing.status,'sold');assert.equal(maker.cash,sellerBefore+20);assert.equal(buyer.cash,buyerBefore-20)
+ assert.throws(()=>sim.control({op:'creation_propose',id:maker.id,v:{...draft,name:'危险传送器',capabilities:[{type:'teleport',distance:9999}]}}))
+ assert.throws(()=>sim.control({op:'creation_propose',id:maker.id,v:{...draft,name:'原型污染材料',materials:{constructor:1}}}))
+ assert.throws(()=>sim.control({op:'creation_propose',id:maker.id,v:{...draft,name:'原型污染能力',capabilities:[{type:'toString'}]}}))
+ assert.equal(world.creation.blueprints.length,1,'未知能力必须在落库前被拒绝')
+ const restored=JSON.parse(JSON.stringify(world)),again=engine(restored,()=>{})
+ assert.equal(restored.creation.version,1);assert.equal(restored.creation.items.length,1)
+ assert.equal(typeof again.creation.start,'function')
+ const seqWorld=JSON.parse(JSON.stringify(world));seqWorld.creation.seq={};engine(seqWorld,()=>{});assert.ok(seqWorld.creation.seq.blueprint>=1&&seqWorld.creation.seq.item>=1,'旧档序号应从现有对象补齐')
+ const durable=create(),durableSim=engine(durable,()=>{}),artisan=durable.people.find(p=>!p.dead&&p.age>=18&&!p.duty),buyer2=durable.people.find(p=>p.id!==artisan.id&&!p.dead&&p.age>=18)
+ Object.assign(artisan,{bag:{木材:2},skills:{...(artisan.skills||{}),木工:80}})
+ durableSim.control({op:'creation_wish',id:artisan.id,v:'想做一个家庭收纳箱',to:'收纳箱'})
+ durableSim.control({op:'creation_propose',id:artisan.id,to:durable.creation.wishes.at(-1).id,v:{name:'耐用收纳箱',summary:'木制家庭储物箱',visual:{kit:'box',color:'#997050',scale:[1,1,1]},materials:{木材:2},recipe:{minutes:10,skill:'木工'},capabilities:[{type:'storage',capacity:10}]}})
+ durableSim.control({op:'creation_make',id:artisan.id,v:durable.creation.blueprints.at(-1).id});durable.t+=20;durableSim.creation.tick(durable)
+ const chest=durable.creation.items.at(-1);for(let i=0;i<5;i++)durableSim.control({op:'creation_use',id:artisan.id,v:chest.id});assert.equal(artisan.storageCapacity,10,'耐用品重复使用不能叠加容量')
+ durableSim.control({op:'creation_list',id:artisan.id,v:chest.id,to:12});assert.equal(artisan.storageCapacity,0,'寄售时不再计入卖家容量')
+ artisan.dead=true;buyer2.cash=100;assert.throws(()=>durableSim.control({op:'creation_buy',id:buyer2.id,v:durable.creation.listings.at(-1).id}));assert.equal(durable.creation.listings.at(-1).status,'cancelled','卖家死亡后的挂单不得成交')
+ const cancelWorld=create(),cancelSim=engine(cancelWorld,()=>{}),lost=cancelWorld.people.find(p=>!p.dead&&p.age>=18&&!p.duty);lost.bag={木材:2,布料:1};lost.skills={...(lost.skills||{}),木工:80}
+ cancelSim.control({op:'creation_wish',id:lost.id,v:'做一把小木椅'});cancelSim.control({op:'creation_propose',id:lost.id,to:cancelWorld.creation.wishes.at(-1).id,v:draft});const lostBp=cancelWorld.creation.blueprints.at(-1);cancelSim.control({op:'creation_make',id:lost.id,v:lostBp.id});lost.dead=true;cancelWorld.t+=20;cancelSim.creation.tick(cancelWorld);assert.equal(lostBp.status,'proposed','试制者死亡后蓝图必须解除占锁')
+ const previousAutoSeed=seed;seed=20261227
+ const autoWorld=create(),autoSim=engine(autoWorld,()=>{})
+ for(let i=0;i<1100;i++)autoSim.step()
+ assert.ok(autoWorld.creation.wishes.length>=1,'居民会自发产生创造愿望')
+ assert.ok(autoWorld.creation.blueprints.length>=1,'离线或额度不足时应由本地安全蓝图补全')
+ assert.ok(autoWorld.creation.prototypes.some(x=>['done','failed','making'].includes(x.status)),'蓝图为空时会购置材料并进入试制')
+ assert.ok(autoWorld.creationMarketSeeded&&autoWorld.creation.events.some(x=>x.kind==='materials'),'材料市场真实成交而非凭空赠予')
+ seed=previousAutoSeed
+ console.log('通过 · P1 创造内核：愿望、声明式蓝图、白名单验证、自动购置材料/试制、使用与读档')
 }

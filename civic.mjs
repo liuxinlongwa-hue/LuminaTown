@@ -1,3 +1,4 @@
+import {ECONOMY} from './public/economy.mjs'
 import {buildings as B,levels,campuses} from './public/world.mjs'
 const fields=['语文','数学','科学','农业','烹饪','机械','医学','金融','法律','建筑','计算机','教育']
 const careers={农业:['农场工人',4],烹饪:['厨师',3],机械:['工匠',6],医学:['医生',1],金融:['银行职员',8],法律:['警察',9],建筑:['维修工',11],计算机:['设备工程师',6],教育:['教师',2]}
@@ -17,7 +18,7 @@ export function educate(p){
   p.skills[p.major]=45+Math.floor(Math.random()*45)
  }
 }
-export function civic(w,log){
+export function civic(w,log,financeFx){
  const P=w.people,S=w.shops
  function appoint(site,name){
   if(P.some(p=>!p.dead&&p.site===site))return
@@ -72,13 +73,10 @@ export function civic(w,log){
    }
   }
   if(m===360){
-   for(let x of P)if(!x.dead&&x.age>=18&&x.cash>250){
-    let tax=Math.ceil((x.cash-250)*.03);x.cash-=tax;S[53].cash+=tax
-   }
    for(let id of [2,50,51,52,54,9,1]){
-    let sum=Math.min(S[53].cash,Math.max(0,120-S[id].cash))
+    const sum=Math.min(Math.max(0,S[53].cash-ECONOMY.publicReserve),Math.max(0,ECONOMY.publicReserve-S[id].cash))
     S[id].cash+=sum;S[53].cash-=sum
-    if(sum)log('政务','财政拨付 '+sum+' 元给'+B[id].name,null,null,53)
+    if(sum){financeFx?.(53,id,sum,'机构运营拨款');log('政务','财政拨付 '+sum+' 元给'+B[id].name,null,null,53)}
    }
   }
  }

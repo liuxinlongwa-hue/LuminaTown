@@ -43,7 +43,16 @@ const inlineControlTags=new Set(['happy','excited','bored','sad','distressed','a
 const inlineSoundTags=new Set(['laughs','chuckles','giggles','whimpers','cries','sobs','wails','screams','scoffs','inhales','inhales deeply','gasps','exhales','exhales sharply','sighs','pants','wheezing','clears throat','coughs','grunts','groans','sniffs','sneezes','smacks lips','clicks tongue','yawns','laughing hysterically','swallows'])
 const toneTags={开心:'happy',兴奋:'excited',难过:'sad',生气:'angry',紧张:'nervous',恐惧:'fearful',恐慌:'panicked',惊讶:'surprised',厌恶:'disgusted',好奇:'curious',疑惑:'puzzled',自信:'confident',命令:'commanding',恳求:'pleading',冷漠:'indifferent',耳语:'whispering',轻柔:'soft',安抚:'reassuring',大喊:'shouting',咕哝:'muttering',无力:'weak',疲惫:'tired',疼痛:'in pain',快速:'fast',慢速:'slow',极低音量:'very quiet',低音量:'quiet',同情:'sympathetic',高音量:'loud',严肃:'serious',急促:'hurried',讽刺:'sarcastic',边笑说:'laughing',边哭说:'crying',担心:'worried',失望:'disappointed',无望:'hopeless',急切:'desperate',犹豫:'thoughtful',平静:'soft',安慰:'reassuring'}
 export const isInlineSoundTag=tag=>inlineSoundTags.has(String(tag||''))
-export function sanitizeInlineText(text){return String(text||'').replace(/\[([^\]\n]{1,40})\]/g,(_,tag)=>inlineControlTags.has(tag)||inlineSoundTags.has(tag)?`[${tag}]`:'')}
+export function sanitizeInlineText(text){
+ const allowed=tag=>inlineControlTags.has(tag)||inlineSoundTags.has(tag)
+ return String(text||'')
+  .replace(/<\s*(\/?)\s*([^<>\n]{1,40}?)\s*>/g,(_,closing,raw)=>closing?'':allowed(raw.trim().toLowerCase().replace(/\s+/g,' '))?`[${raw.trim().toLowerCase().replace(/\s+/g,' ')}]`:'')
+  .replace(/\[([^\]\n]{1,40})\]/g,(_,raw)=>{const tag=raw.trim().toLowerCase().replace(/\s+/g,' ');return allowed(tag)?`[${tag}]`:''})
+  .replace(/<[^<>\n]{1,80}>/g,'')
+}
+export function plainSpeechText(text){
+ return sanitizeInlineText(text).replace(/\[[^\]\n]{1,40}\]/g,'').replace(/<\/?[^<>\n]{0,40}>?/g,'').replace(/\s+/g,' ').trim()
+}
 
 export function voiceProfile(p,style,pace,cadence){
  const sex=p.sex==='女'?'女':'男', age=p.age
@@ -233,7 +242,7 @@ function volcStream2(key,request,{signal,onAudio=()=>{},connect=(url,options)=>n
 export function spokenLine(w,id,now=Date.now()){
  const p=w.people.find(p=>p.speechId===id),q=w.people[p?.listener]
  if(!p||!q||p.until<=w.t||!Number.isFinite(p.speechAt)||now-p.speechAt>16000||p.speechAt>now+1000||!near(p,q,w))return null
- const text=(p.speechMarkup||p.bubble)?.replace(/<[^>]*>|https?:\/\/\S+|[\p{Extended_Pictographic}\uFE0F\u200D]/gu,'').trim()
+ const text=sanitizeInlineText(p.speechMarkup||p.bubble).replace(/<[^>]*>|https?:\/\/\S+|[\p{Extended_Pictographic}\uFE0F\u200D]/gu,'').trim()
  if(!text||!/[\p{L}\p{N}]/u.test(text))return null
  return {p,text,section:`town-${p.id}-${q.id}`}
 }

@@ -1,3 +1,4 @@
+import {ECONOMY} from './public/economy.mjs'
 // 拾光城「社会百态」大闭环引擎（society.mjs）
 // 1. 彩票与地下牌局（暴富空降福布斯 / 输光欠债）
 // 2. 街头摆地摊 / 卖艺 / 城管劝离与《夜市合法化试点令》
@@ -7,7 +8,7 @@
 // 6. 劳资博弈（黑心压榨欠薪 → 短视频曝光 / 跳槽 / 法院劳动仲裁维权）
 // 7. 江湖算命摊 / 智商税秘籍骗局与报警端窝追赃
 // 8. 炒房包租公涨租与打工人「合租室友」日常
-import { buildings as B } from './public/world.mjs';
+import { buildings as B, walkRoute } from './public/world.mjs';
 import { suggestVideo } from './videos.mjs';
 
 const rand = n => Math.floor(Math.random() * n);
@@ -149,49 +150,356 @@ export function societySystem(w, log, hooks = {}) {
   // =========================================================================
   // 闭环 1：拾光福利彩票 & 地下牌局（暴富空降福布斯 vs 输光欠债）
   // =========================================================================
-  function lotteryAndGambling() {
-    // 每日 20:15 拾光福利彩票开奖
-    if (w.t % 1440 === 1215) {
-      const buyers = P.filter(p => !p.dead && !p.prison && p.age >= 18 && (p.cash || 0) >= 8 && (p.trait === '贪心' || (p.values?.进取 ?? 50) < 45 || chance(0.14))).slice(0, 14);
-      if (!buyers.length) return;
-      let poolAdd = 0;
-      for (const b of buyers) {
-        const ticket = 5;
-        b.cash -= ticket;
-        poolAdd += ticket;
-        if (S[53]) S[53].cash += 2; // 40% 公益金入国库
+  function pad2(n) { return String(n).padStart(2, '0'); }
+  function genTicket() {
+    const set = new Set();
+    while (set.size < 5) set.add(1 + rand(33));
+    const reds = [...set].sort((a, b) => a - b).map(pad2);
+    const blue = pad2(1 + rand(16));
+    return { reds, blue, text: `${reds.join(' ')} + ${blue}` };
+  }
+  function makeNearTicket(win, matchReds, matchBlue) {
+    const set = new Set(win.reds.slice(0, matchReds).map(Number));
+    while (set.size < 5) {
+      const n = 1 + rand(33);
+      if (!win.reds.includes(pad2(n))) set.add(n);
+    }
+    const reds = [...set].sort((a, b) => a - b).map(pad2);
+    let blue = win.blue;
+    if (!matchBlue) {
+      let b = 1 + rand(16);
+      if (pad2(b) === win.blue) b = (b % 16) + 1;
+      blue = pad2(b);
+    }
+    return { reds, blue, text: `${reds.join(' ')} + ${blue}` };
+  }
+
+  function ensureCurrentPool() {
+    w.society.lotteryHistory = Array.isArray(w.society.lotteryHistory) ? w.society.lotteryHistory : [];
+    w.society.lotteryAnnouncements = Array.isArray(w.society.lotteryAnnouncements) ? w.society.lotteryAnnouncements : [];
+    w.society.lotteryStats = w.society.lotteryStats || { totalIssues: 0, totalTickets: 0, totalSales: 0, totalGovFee: 0, totalPaidOut: 0 };
+    w.society.currentPool = w.society.currentPool || { buyers: [], tickets: 0, sales: 0, govFee: 0, regPool: 0 };
+    if (w.society.lotteryJackpot == null || w.society.lotteryJackpot < 3000) w.society.lotteryJackpot = 5000;
+    return w.society.currentPool;
+  }
+
+  function pushLotteryNotice(title, body, kind = '公告') {
+    ensureCurrentPool();
+    w.society.lotteryAnnouncements.unshift({ t: w.t, kind, title, body });
+    if (w.society.lotteryAnnouncements.length > 15) w.society.lotteryAnnouncements.length = 15;
+  }
+
+  function isLotteryDrawDay(t) {
+    // 每周二、四、日开奖（day 0=周一? 按模7：1,3,6 => 每2~3天一期，每周3期）
+    const dow = Math.floor((t || 0) / 1440) % 7;
+    return dow === 1 || dow === 3 || dow === 6;
+  }
+
+  function buyLotteryTicket(p, pool, ticket = 10, silent = false) {
+    const jackpot = w.society.lotteryJackpot || 5000;
+    const hyped = (w.society.lotteryHypeUntil || 0) > w.t;
+    const maxBets = p.trait === '贪心' || (p.cash || 0) >= 12000 ? 5 : (hyped || jackpot >= 15000 ? 4 : 2);
+    const bets = Math.max(1, Math.min(maxBets, 1 + rand(maxBets), Math.floor((p.cash || 0) / ticket)));
+    if (bets <= 0) return 0;
+    const cost = bets * ticket;
+    const fee = Math.round(cost * 0.35);     // 35% 公益金直接入城市金库
+    const toJackpot = Math.round(cost * 0.50); // 50% 滚入特等头奖奖池
+    const toReg = cost - fee - toJackpot;      // 15% 常规奖池
+    p.cash -= cost;
+    if (S[53]) S[53].cash += fee;
+    w.society.lotteryJackpot = Math.min(100000, (w.society.lotteryJackpot || 5000) + toJackpot);
+    hooks.financeFx?.({ name: p.name, placeId: p.at ?? 11, x: p.x, y: p.y }, 53, cost, `购彩 ${bets} 注（公益金 +¥${fee}）`);
+    const tickets = Array.from({ length: bets }, () => genTicket().text);
+    pool.buyers.push({ id: p.id, name: p.name, bets, cost, tickets });
+    pool.tickets += bets;
+    pool.sales += cost;
+    pool.govFee += fee;
+    pool.regPool = (pool.regPool || 0) + toReg;
+    if (!silent) {
+      const msg = hyped
+        ? `听说上期有人中大奖了！我也来买 ${bets} 注沾沾喜气！`
+        : jackpot >= 15000
+          ? `这期福彩奖池都 ¥${jackpot} 了，来 ${bets} 注碰碰运气！`
+          : `老板，机选 ${bets} 注这期的拾光福彩！`;
+      hooks.aiAuto?.emitInteraction(p, null, { aBubble: msg, aAction: `购买福彩 ${bets} 注（¥${cost}）`, kind: '日常', msg: '', place: 11, duration: 10, recordMemory: false });
+    }
+    return bets;
+  }
+
+  function weightedPick(entries, excludeIds) {
+    const list = entries.filter(e => !excludeIds.has(e.id));
+    if (!list.length) return null;
+    const total = list.reduce((s, e) => s + (e.bets || 1), 0);
+    let r = Math.random() * total;
+    for (const e of list) {
+      r -= (e.bets || 1);
+      if (r <= 0) return e;
+    }
+    return list[list.length - 1];
+  }
+
+  function runLotteryDraw() {
+    const pool = ensureCurrentPool();
+    const ticket = 10;
+    const jackpot = w.society.lotteryJackpot || 5000;
+    const hyped = (w.society.lotteryHypeUntil || 0) > w.t;
+    // 动态目标购彩人数：平时 40~65 人，高奖池或中大奖热潮期可达 65~95 人
+    const targetBuyers = hyped ? 65 + rand(31) : jackpot >= 15000 ? 55 + rand(26) : 40 + rand(26);
+    const already = new Set(pool.buyers.map(b => b.id));
+    if (pool.buyers.length < targetBuyers) {
+      const cands = P.filter(p => !p.dead && !p.prison && p.age >= 18 && (p.cash || 0) >= ticket && !already.has(p.id))
+        .sort(() => Math.random() - 0.5);
+      let bubbleShown = 0;
+      for (const p of cands) {
+        if (pool.buyers.length >= targetBuyers) break;
+        const baseRate = p.trait === '贪心' ? 0.88 : (p.values?.进取 ?? 50) < 48 ? 0.72 : 0.52;
+        const rate = Math.min(0.95, baseRate + (hyped ? 0.25 : 0) + (jackpot >= 15000 ? 0.12 : 0));
+        if (!chance(rate)) continue;
+        buyLotteryTicket(p, pool, ticket, bubbleShown >= 2);
+        bubbleShown++;
       }
-      w.society.lotteryJackpot = Math.min(2600, (w.society.lotteryJackpot || 1200) + Math.round(poolAdd * 0.6));
-      const roll = Math.random();
-      if (roll < 0.09) {
-        // 极小概率头奖一夜暴富！
-        const winner = pick(buyers);
-        const prize = w.society.lotteryJackpot;
-        const tax = Math.round(prize * 0.2);
-        const net = prize - tax;
-        winner.cash += net;
-        if (S[53]) S[53].cash += tax;
+    }
+    if (!pool.buyers.length) return null;
+
+    const issue = (w.society.lotteryStats.totalIssues || 0) + 1;
+    const winObj = genTicket();
+    const wonIds = new Set();
+    let grandWinner = null, grandPrize = 0, grandTax = 0, grandNet = 0;
+    const secondWinners = [], luckyWinners = [];
+    let totalPaidOut = 0, extraTax = 0;
+
+    // 1) 特等头奖（6% ~ 10%，按注数加权抽取，奖池越高概率略升）
+    const grandChance = (w.society.lotteryJackpot || 5000) >= 25000 ? 0.10 : (w.society.lotteryJackpot || 5000) >= 12000 ? 0.08 : 0.06;
+    if (Math.random() < grandChance) {
+      const pickEntry = weightedPick(pool.buyers, wonIds);
+      const winner = pickEntry ? P[pickEntry.id] : null;
+      if (winner && !winner.dead) {
+        wonIds.add(winner.id);
+        if (Array.isArray(pickEntry.tickets) && pickEntry.tickets.length) pickEntry.tickets[0] = winObj.text;
+        grandWinner = winner;
+        grandPrize = w.society.lotteryJackpot;
+        grandTax = Math.round(grandPrize * 0.2);
+        grandNet = grandPrize - grandTax;
+        winner.cash += grandNet;
+        if (S[53]) S[53].cash += grandTax;
+        extraTax += grandTax;
+        totalPaidOut += grandNet;
         winner.mood = 100;
-        w.society.lotteryJackpot = 1000;
-        w.society.lotteryWinners.unshift({ name: winner.name, prize: net, t: w.t });
-        mem(winner, '暴富', `买拾光福利彩票中了特等奖！税后净得 ¥${net}，人生彻底翻盘！`);
-        log('经济', `🎰 一夜暴富！${winner.name} 喜中拾光福利彩票头奖 ¥${prize}（缴税 ¥${tax}，税后净入 ¥${net}），全城轰动！`, winner, null, 11);
-        pushBanner?.('gold', `🎰 拾光彩票头奖诞生 · ${winner.name} 一夜暴富！`, `中奖 ¥${prize}（缴税 ¥${tax} 入国库，税后净得 ¥${net}）`);
+        w.society.lotteryJackpot = 5000;
+        w.society.lotteryHypeUntil = w.t + 3 * 1440; // 中大奖触发 3 天全城购彩热潮！
+        w.society.lotteryWinners.unshift({ id: winner.id, name: winner.name, prize: grandNet, gross: grandPrize, tax: grandTax, issue, t: w.t });
+        mem(winner, '暴富', `买拾光福利彩票第 ${issue} 期中了特等奖！税后净得 ¥${grandNet}，人生彻底翻盘！`);
+        hooks.aiAuto?.emitInteraction(winner, null, { aBubble: `天呐！我中了福彩头奖 ¥${grandNet}！！`, aAction: '中得彩票头奖，喜出望外', kind: '经济', msg: '', place: 11, duration: 24 });
+        hooks.aiAuto?.seedRumor({ kind: '热议', msg: `${winner.name} 喜中拾光福利彩票第 ${issue} 期头奖 ¥${grandPrize}，全城轰动！`, place: 11, seedIds: [winner.id], moodDelta: 3, aiReact: true });
+        hooks.aiAuto?.triggerReflection(winner, `我喜中彩票头奖税后净得 ¥${grandNet}`, '一夜暴富');
+        pushLotteryNotice(`🎉 喜报！第 ${issue} 期诞生特等头奖 ¥${grandPrize.toLocaleString()}`, `恭喜 ${winner.name} 凭号码「${winObj.text}」独中头奖 ¥${grandPrize.toLocaleString()}（缴税 ¥${grandTax.toLocaleString()} 入城市金库，税后净得 ¥${grandNet.toLocaleString()}）！下期保底奖池 ¥5,000，欢迎市民踊跃购彩！`, '头奖喜报');
+        pushBanner?.('gold', `🎰 拾光彩票特等头奖诞生 · ${winner.name} 喜中 ¥${grandPrize.toLocaleString()}！`, `第 ${issue} 期开奖号 ${winObj.text} · 缴税 ¥${grandTax.toLocaleString()} 入城市金库，全城掀起购彩热潮！`);
         if (!w.network?.outage) {
           suggestVideo(w, {
             authorId: winner.id, authorName: winner.name, authorJob: winner.job, city: '拾光城',
-            title: `天呐我中头奖了！¥${net}直接改写命运，拾光城真旺我！`,
-            caption: `随手花了 5 块钱买彩票居然中了头奖！以后再也不用发愁怎么活了，请街坊们沾沾喜气！`,
+            title: `天呐我中头奖了！¥${grandNet.toLocaleString()}直接改写命运，拾光城真旺我！`,
+            caption: `在政府福彩中心买了 ${pickEntry.bets} 注居然中了头奖（${winObj.text}）！请全镇街坊沾沾喜气！`,
             tag: '一夜暴富', intent: 'curiosity', placeId: 11,
           }, log);
+          // 围观街坊也发一条短视频热议，带动更多人去买彩票
+          const bystander = P.find(x => !x.dead && !x.prison && x.age >= 18 && x.id !== winner.id);
+          if (bystander) {
+            suggestVideo(w, {
+              authorId: bystander.id, authorName: bystander.name, authorJob: bystander.job, city: '拾光城',
+              title: `真的有人中头奖！刚刚 ${winner.name} 在福彩中心拿走 ¥${grandPrize.toLocaleString()}！`,
+              caption: `亲眼看到福彩中心贴出大红喜报了，下期我也要去机选两注碰碰运气！`,
+              tag: '全城热议', intent: 'curiosity', placeId: 11,
+            }, log);
+          }
         }
-      } else if (roll < 0.42) {
-        const winner = pick(buyers);
-        const prize = 35 + rand(85);
-        winner.cash += prize;
-        winner.mood = clamp((winner.mood || 50) + 15);
-        log('日常', `🎟 福利彩票开奖：${winner.name} 喜中幸运奖 ¥${prize}（下期头奖奖池已累积至 ¥${w.society.lotteryJackpot}）。`, winner, null, 11);
       }
+    }
+
+    // 2) 二等奖（1 名，按当期销售额 12% 动态派发，约 ¥120~¥320，严格控预算不超发）
+    const regBudget = Math.max(180, pool.regPool || Math.round(pool.sales * 0.15));
+    {
+      const e = weightedPick(pool.buyers, wonIds);
+      const wp = e ? P[e.id] : null;
+      if (wp && !wp.dead) {
+        wonIds.add(wp.id);
+        const prize = Math.max(100, Math.min(350, Math.round(regBudget * 0.55)));
+        wp.cash += prize;
+        wp.mood = clamp((wp.mood || 50) + 16);
+        totalPaidOut += prize;
+        const secTicket = makeNearTicket(winObj, 4, true).text;
+        if (Array.isArray(e.tickets) && e.tickets.length) e.tickets[0] = secTicket;
+        secondWinners.push({ id: wp.id, name: wp.name, prize, ticket: secTicket });
+        hooks.aiAuto?.emitInteraction(wp, null, { aBubble: `哈哈！福彩中了二等奖 ¥${prize}！`, aAction: '中得福彩二等奖', kind: '日常', msg: '', place: 11, duration: 14, recordMemory: false });
+      }
+    }
+
+    // 3) 幸运小奖（3~5 名，从剩余常规奖池均分，约 ¥15~¥40/人）
+    const luckyCount = Math.min(5, Math.max(3, Math.floor(pool.buyers.length / 15)));
+    const eachLucky = Math.max(15, Math.min(45, Math.round((regBudget * 0.45) / luckyCount)));
+    for (let i = 0; i < luckyCount; i++) {
+      const e = weightedPick(pool.buyers, wonIds);
+      const wp = e ? P[e.id] : null;
+      if (!wp || wp.dead) break;
+      wonIds.add(wp.id);
+      const prize = eachLucky;
+      wp.cash += prize;
+      wp.mood = clamp((wp.mood || 50) + 8);
+      totalPaidOut += prize;
+      const lucTicket = makeNearTicket(winObj, 2, true).text;
+      if (Array.isArray(e.tickets) && e.tickets.length) e.tickets[0] = lucTicket;
+      luckyWinners.push({ id: wp.id, name: wp.name, prize, ticket: lucTicket });
+    }
+
+    const result = grandWinner ? '头奖' : '常规开奖';
+    const totalGovFee = pool.govFee + extraTax;
+    const rec = {
+      issue, t: w.t, ticketPrice: ticket,
+      winningNumbers: winObj.text,
+      buyerCount: pool.buyers.length,
+      ticketCount: pool.tickets,
+      buyers: pool.buyers.slice(),
+      sales: pool.sales,
+      govFee: totalGovFee,
+      jackpotAfter: w.society.lotteryJackpot,
+      result,
+      winnerId: grandWinner?.id ?? secondWinners[0]?.id ?? null,
+      winnerName: grandWinner?.name ?? secondWinners[0]?.name ?? null,
+      prize: grandWinner ? grandPrize : (secondWinners[0]?.prize || 0),
+      tax: grandTax,
+      net: grandWinner ? grandNet : (secondWinners[0]?.prize || 0),
+      tiers: {
+        grand: grandWinner ? { id: grandWinner.id, name: grandWinner.name, prize: grandPrize, tax: grandTax, net: grandNet, ticket: winObj.text } : null,
+        second: secondWinners,
+        lucky: luckyWinners,
+      },
+    };
+    w.society.lotteryHistory.unshift(rec);
+    if (w.society.lotteryHistory.length > 30) w.society.lotteryHistory.length = 30;
+    w.society.lotteryStats.totalIssues = issue;
+    w.society.lotteryStats.totalTickets += pool.tickets;
+    w.society.lotteryStats.totalSales += pool.sales;
+    w.society.lotteryStats.totalGovFee += totalGovFee;
+    w.society.lotteryStats.totalPaidOut += totalPaidOut;
+
+    const secTxt = secondWinners.map(x => `${x.name}(¥${x.prize})`).join('、');
+    if (grandWinner) {
+      log('经济', `🎰 第 ${issue} 期福彩开奖（${pool.buyers.length} 人共买 ${pool.tickets} 注，销售额 ¥${pool.sales}）：${grandWinner.name} 独中头奖 ¥${grandPrize}！二等奖：${secTxt}，另有 ${luckyWinners.length} 人获幸运奖。`, grandWinner, null, 11);
+    } else {
+      pushLotteryNotice(`🎟 第 ${issue} 期开奖公告 · 号码 ${winObj.text}`, `本期共 ${pool.buyers.length} 人购买 ${pool.tickets} 注（销售额 ¥${pool.sales}），头奖轮空，奖池已滚存至 ¥${w.society.lotteryJackpot.toLocaleString()}！二等奖：${secTxt}，${luckyWinners.length} 人中幸运小奖。`, '开奖公告');
+      pushBanner?.('gov', `🎟 拾光福利彩票第 ${issue} 期开奖 · 号码 ${winObj.text}`, `${pool.buyers.length} 人购彩 · 头奖轮空奖池滚存至 ¥${w.society.lotteryJackpot.toLocaleString()} · 二等奖：${secTxt}`);
+      log('日常', `🎟 第 ${issue} 期福彩开奖（${pool.buyers.length} 人共买 ${pool.tickets} 注，销售额 ¥${pool.sales}）：头奖轮空（奖池滚存至 ¥${w.society.lotteryJackpot}），二等奖 ${secTxt}，${luckyWinners.length} 人中幸运小奖。`, secondWinners[0] ? P[secondWinners[0].id] : null, null, 11);
+    }
+
+    w.society.currentPool = { buyers: [], tickets: 0, sales: 0, govFee: 0, regPool: 0 };
+    return rec;
+  }
+
+  function lotteryAndGambling() {
+    const m = w.t % 1440;
+    const drawDay = isLotteryDrawDay(w.t);
+    const lotInst = (w.institutions || []).find(i => i.id === 'lottery');
+    // 1) 彩票店室内购彩闭环：店内容纳上限 5 人、每人购彩约 5 秒（2 游戏分钟）、超出者在门口有序排队
+    if (lotInst) {
+      const pool = ensureCurrentPool();
+      const already = new Set(pool.buyers.map(b => b.id));
+      // 1a) 店里正在买票的人：时间到 -> 扣款+飘字+气泡+走出店门
+      for (const p of P) {
+        if (p.inside !== 'lottery') continue;
+        if (p.dead || p.prison || p.emergency) { p.inside = null; delete p.lotteryShopUntil; continue; }
+        if (w.t >= (p.lotteryShopUntil || 0)) {
+          p.inside = null;
+          delete p.lotteryShopUntil;
+          p.x = Math.round(lotInst.x + (rand(21) - 10));
+          p.y = Math.round(lotInst.y + 34);
+          if (!already.has(p.id) && (p.cash || 0) >= 10) {
+            buyLotteryTicket(p, pool, 10, false);
+            already.add(p.id);
+          }
+          p.action = '刚买完彩票走出福彩中心';
+        }
+      }
+      let inShopCount = P.filter(x => !x.dead && x.inside === 'lottery').length;
+      const queued = [];
+      // 1b) 正在前往或门口排队的居民：严禁劫持开车中(!p.journey)的居民
+      for (const p of P) {
+        if (!p.lotteryTrip) continue;
+        if (p.dead || p.prison || p.emergency || p.journey || w.t > p.lotteryTrip.until || already.has(p.id)) {
+          delete p.lotteryTrip;
+          continue;
+        }
+        const dist = Math.hypot((p.x || 0) - lotInst.x, (p.y || 0) - lotInst.y);
+        if (dist <= 88) {
+          if (inShopCount < 5) {
+            delete p.lotteryTrip;
+            p.path = null;
+            p.inside = 'lottery';
+            p.x = lotInst.x; p.y = lotInst.y;
+            p.lotteryShopUntil = w.t + 2; // 约 5 秒完成选号购彩
+            p.action = '在拾光福利彩票中心选号买彩票';
+            inShopCount++;
+          } else {
+            queued.push(p);
+          }
+        } else if (!p.path?.length) {
+          const nearB = B.filter(b => b && b.road).sort((a, b) => Math.hypot(a.x - lotInst.x, a.y - lotInst.y) - Math.hypot(b.x - lotInst.x, b.y - lotInst.y))[0];
+          const wp = nearB ? walkRoute(p, { id: -99, x: lotInst.x, y: lotInst.y, yaw: lotInst.yaw || 0, road: nearB.road }) : [];
+          if (wp.length) {
+            p.inside = null;
+            p.path = wp;
+            p.action = '步行前往拾光福利彩票中心买彩票';
+          } else {
+            delete p.lotteryTrip;
+          }
+        }
+      }
+      // 1c) 店满 5 人时，门外整齐排成一列等候
+      queued.forEach((p, idx) => {
+        p.path = null;
+        p.inside = null;
+        p.x = Math.round(lotInst.x - 24 + (idx % 6) * 12);
+        p.y = Math.round(lotInst.y + 38 + Math.floor(idx / 6) * 14);
+        p.action = `在福彩中心门外排队买彩票（第 ${idx + 1} 位）`;
+      });
+    }
+    // 2) 白天 08:00 ~ 20:00 每 10 分钟分批派出空闲步行居民去彩票店（排除开车中的人，确保全天持续有人气）
+    if (lotInst && m >= 480 && m <= 1200 && m % 10 === 0) {
+      const pool = ensureCurrentPool();
+      const jackpot = w.society.lotteryJackpot || 5000;
+      const hyped = (w.society.lotteryHypeUntil || 0) > w.t;
+      const cap = hyped ? 95 : jackpot >= 15000 ? 80 : 65;
+      const onWay = P.filter(p => p.lotteryTrip || p.inside === 'lottery').length;
+      if (pool.buyers.length + onWay < cap && onWay < 10) {
+        const already = new Set(pool.buyers.map(b => b.id));
+        const wave = hyped ? 4 + rand(2) : drawDay ? 3 + rand(2) : 2 + rand(2);
+        const cands = P.filter(p =>
+          !p.dead && !p.prison && !p.emergency && !p.duty && !p.journey && !p.drivingTraffic && !p.lotteryTrip && p.inside !== 'lottery' && !p.escortRole &&
+          p.age >= 18 && (p.cash || 0) >= 20 && !already.has(p.id) &&
+          !['睡觉', '午睡'].includes(p.action) && !/工作中|上课|驾车|出租车/.test(p.action || '')
+        ).sort((a, b) => Math.hypot((a.x || 0) - lotInst.x, (a.y || 0) - lotInst.y) - Math.hypot((b.x || 0) - lotInst.x, (b.y || 0) - lotInst.y))
+         .slice(0, wave);
+        const nearB = B.filter(b => b && b.road).sort((a, b) => Math.hypot(a.x - lotInst.x, a.y - lotInst.y) - Math.hypot(b.x - lotInst.x, b.y - lotInst.y))[0];
+        for (const p of cands) {
+          const wp = nearB ? walkRoute(p, { id: -99, x: lotInst.x, y: lotInst.y, yaw: lotInst.yaw || 0, road: nearB.road }) : [];
+          if (!wp.length) continue;
+          p.inside = null;
+          p.dest = null;
+          p.lotteryTrip = { x: lotInst.x, y: lotInst.y, until: w.t + 240 };
+          p.path = wp;
+          p.action = '前往拾光福利彩票中心买彩票';
+        }
+      }
+    }
+    // 每周 3 期开奖日 20:00 开奖前 15 分钟全城预告横幅 + 彩票中心公告
+    if (drawDay && m === 1200) {
+      const pool = ensureCurrentPool();
+      const nextIssue = (w.society.lotteryStats.totalIssues || 0) + 1;
+      const jp = w.society.lotteryJackpot || 5000;
+      pushLotteryNotice(`📢 今晚 20:15 第 ${nextIssue} 期福彩公开摇奖！`, `当前头奖奖池已累积至 ¥${jp.toLocaleString()}，本期已有 ${pool.buyers.length} 人购买 ${pool.tickets} 注，距离停售还剩 15 分钟！`, '开奖预告');
+      pushBanner?.('gov', `📢 今晚 20:15 拾光福彩第 ${nextIssue} 期即将开奖！`, `当前头奖奖池 ¥${jp.toLocaleString()} · 已有 ${pool.buyers.length} 人购彩（${pool.tickets} 注）`);
+    }
+    // 每周 3 期开奖日 20:15 公开摇奖
+    if (drawDay && m === 1215) {
+      runLotteryDraw();
     }
 
     // 地下牌局（每 220 分钟，贪心/摆烂居民私下赌牌，有人暴赚有人输光欠债）
@@ -237,9 +545,10 @@ export function societySystem(w, log, hooks = {}) {
 
     if (!w.society.nightMarketLegal && !isBusk && chance(0.38)) {
       // 无证占道摆摊被劝离轻罚 + 路人拍视频引发全城讨论 → 累积后倒逼市政府颁布《夜市合法化试点令》！
-      const fine = Math.min(v.cash, 8);
+      const fine = Math.min(v.cash,ECONOMY.minorFine);
       v.cash -= fine;
       if (S[53]) S[53].cash += fine;
+      hooks.financeFx?.(v,53,fine,'占道经营处罚');
       w.society.nightMarketDebates = (w.society.nightMarketDebates || 0) + 1;
       mem(v, '民生', `在广场摆「${kind}」因占道被劝离罚款 ¥${fine}，希望政府能划个合法夜市`);
       log('民生', `🍢 街头烟火争议：${v.name} 在广场摆「${kind}」赚了 ¥${earn}，因无证占道被巡逻劝离并轻罚 ¥${fine}。`, v, null, 11);
@@ -352,9 +661,10 @@ export function societySystem(w, log, hooks = {}) {
       if (S[rm.shopId]) S[rm.shopId].cash += 45; // 网友同情支持回流消费
       let penalty = '';
       if (culprit && !culprit.dead) {
-        const fine = Math.min(culprit.cash || 0, 35);
+        const fine = Math.min(culprit.cash || 0,ECONOMY.ordinaryFine);
         culprit.cash -= fine;
         if (S[53]) S[53].cash += fine;
+        hooks.financeFx?.(culprit,53,fine,'造谣处罚');
         culprit.moral = clamp((culprit.moral ?? 50) - 10);
         penalty = `造谣者 ${culprit.name} 被监察局与警方查实罚款 ¥${fine}`;
         mem(culprit, '法治', `造谣「${shopName}」被查实反转打脸，被罚 ¥${fine}`);
@@ -565,5 +875,5 @@ export function societySystem(w, log, hooks = {}) {
     godAnomalyInvestigators();
   }
 
-  return { tick };
+  return { tick, runLotteryDraw };
 }

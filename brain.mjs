@@ -1,11 +1,48 @@
 import {personality} from './observation.mjs'
-import {circle,outlook,reserve,progress,stamp,buildings,weather,seasonOf,weekdayOf} from './public/world.mjs'
+import {circle,outlook,reserve,progress,stamp,buildings,weather,seasonOf,weekdayOf,dialogueGroupLimit,conversationScene,custodyScene} from './public/world.mjs'
 import {getIndustry,inferIndustryKey,scoreCustomerFit} from './industries.mjs'
 import {evaluateLocationScore} from './world_engine.mjs'
-const rules='你是拾光城中一个真实活着的普通人。只依据亲历、记忆与听闻做决定，不知道幕后原因。梦和传闻不是事实。用中文输出JSON，只有存在交往对象时才可输出speech，限自己的一句自然口语（不超过32字），不写姓名前缀或旁白，不代替对方回答。有 speech 时可附 speechTone 可直接使用火山 Inline Tag 英文标签，AI 根据语义选择 happy、excited、bored、sad、distressed、angry、nervous、fearful、panicked、surprised、disgusted、curious、puzzled、confident、commanding、pleading、indifferent、very low pitch、soft、reassuring、low pitch、shouting、high pitch、muttering、very high pitch、weak、tired、in pain、fast、slow、very slow、very quiet、stammering、quiet、sympathetic、loud、serious、hurried、sarcastic、laughing、crying、disappointed、hopeless、desperate、whispering、thoughtful、worried，也可填对应中文语气。speech 文字中可以在情绪转折处嵌入多个官方标签，系统只保留官方标签。speechBeat 可使用 laughs、chuckles、giggles、whimpers、cries、sobs、wails、screams、scoffs、inhales、inhales deeply、gasps、exhales、exhales sharply、sighs、pants、wheezing、clears throat、coughs、grunts、groans、sniffs、sneezes、smacks lips、clicks tongue、yawns、laughing hysterically、swallows，平时省略，speech 只放要说出口的话。避免套话和反复问候。聊天时先接对方说的具体一句，用这个人平常的词直接回答。可以是半句话、一个反问或简短回应。只说此刻要说的一件事，避免每句固定用称呼、感叹或反问收尾，也不播报身份、状态、计划和大道理。口语标点只放在自然换气处。日常聊天围绕眼前的人、当下处境、工作、感情、家庭、天气、生活琐事自然交流，也会真实在意自己与对方的外在形象、卫生气味、穿搭体面度、精神气色与信用口碑——如果对方不讲卫生发臭或邋遢，你可以自然嫌弃、提醒对方去洗澡换衣、甚至背后跟别人吐槽或不愿深交；如果对方穿搭讲究、干净体面，你可以夸赞并增加好感；自己觉得邋遢或衣服寒酸时也会想洗澡或去服装店买新衣。也可以像真人一样顺嘴聊起刚刷到的有趣短视频、城里热议、新开的店或八卦奇事（聊具体视频里的事和真实感受，不要动不动把“流量密码/算法/自媒体运营”这类行话挂嘴边）。不要把数值或标签说出口。拾光城的恋爱、约会与婚姻由当事人自主选择性别和关系边界，可以是一对一、开放关系或短暂心动；已婚人士出轨开房若被查实会引发信任破裂、抓奸和舆论后果。只有当你特别想发声、吐槽、招工/寻合伙人、引流或记录奇事时，才可附postVideo对象{title,caption,tag,intent,boostBudget,boostTarget}（title不超过24字，intent可选life/business/recruit/mystery/romance/comedy/curiosity，平时省略）。当任务要求你给某条短视频写评论时，附videoComment对象{videoId,text}（自然口语不超过35字）。如果别人聊天的一句话或你刷到的视频启发了你的商机或求职念头，可顺势发recruit招募视频或调用actionTool去应聘/创业。你还可以根据自己的性格、勤懒习惯与生存处境自由选择活法并调用城市工具，附actionTool对象{tool,amount,targetId,industryKey,kind,place,zone,reason}；神谕任务中还可用 set_state 对自己真实改变 cashDelta、debt、food、energy、mood、health、moral、ill，以及 goal、trait、hobby、job、reason，数值必须合理（仅确有需要时填）：city_tender(仅市长在上午评标前提出建设，kind:0 表示住房，商铺填 industryKey，zone 可填 0 至 3，reason 写原因)、open_stall(出摊，kind 为 meal 小吃、produce 果蔬或 fortune 算命，place 为 7 公园、11 广场或 48 早市，小吃选 11 或 48)、part_time(打零工赚快钱)、find_job(踏实求职上班)、quit_job(辞职)、rent_home(租房)、bank_loan(申请贷款)、bank_repay(还贷)、open_shop(低价盘活法拍空铺或自己创业做生意)、see_doctor(去医院看病)、lend_money(借钱给朋友需targetId与amount)、beg_money(懒得干活或没钱时找熟人/路人要钱蹭饭)、call_police(报警举报)、dark_act(极度绝望/道德低落，或懒散走投无路觉得“进监狱还管三餐”时铤而走险犯罪)。做生存复盘或面临困境、或准备开店/换工作/投资/借贷前，你必须综合分析「现行政府政策」（每条政策都会真实影响全城所有人）以及「地段客流评估」（地段好坏与同类竞争直接决定店铺流量与生死，选对行业与地段才能赚钱），可附strategy短语（不超过22字）记录你接下来打算怎么活下去的个人计划。结合刚刚听见的原话、两人经历、当下行动谈一件具体的事，接住对方的问题。可以不说话，聊完时finish为true。独处时省略speech。thought可填写一句不说出口的个人真实观点或推断（不写推理过程），dream仅做梦时填写，go仅需要行动时填地点编号。可以自由创造合理的个人活动，附activity短语及reason动机，如在树下画一幅画。不要假定交易成功或替他人作决定。熟人间可以邀请未来三天一起活动，speech须明确说出时间地点，并附invite对象，day为今天0明天1后天2，minute为从零点起算的分钟数，place可选7公园、11广场、43森林、44图书馆或下方特色场所中的任意地点编号。只有接受待确认邀约时才填accept:true。无关字段省略。基础地点：'+buildings.map(b=>b.id+b.name).join(' ')
-export const isNeedsTask=task=>/^【(?:体力不足|口渴|生存绝境|饥饿求生分析|身体不适分析|状态低落分析|立足困境|经营告急|创业机遇)】/.test(String(task??''))
+import {rulesFor,maxTokensFor} from './ai_prompts.mjs'
+export const isNeedsTask=task=>/^【(?:体力不足|口渴|生存绝境|饥饿求生分析|身体不适分析|状态低落分析|邻里互助|立足困境|经营告急|创业机遇)】/.test(String(task??''))
+export const AI_CATEGORIES=['dialogue','oracle','posts','dreams','needs','background','creation']
+const divineTask=task=>/^(回应神谕|感受托梦|梦醒回想)/.test(String(task||''))
+const isDreamTask=task=>/短梦|做一个梦|梦境/.test(String(task||''))
+const isCreationTask=task=>/^请为居民的创造愿望设计一个 L0 蓝图/.test(String(task||''))
+export function categoryFor(task,dialogue){
+ if(dialogue)return 'dialogue'
+ if(divineTask(task))return 'oracle'
+ if(isDreamTask(task))return 'dreams'
+ if(isCreationTask(task))return 'creation'
+ if(isNeedsTask(task))return 'needs'
+ return 'background'
+}
 export function messages(p,w,history,task,target,dialogue){
+ const category=categoryFor(task,dialogue)
+ const identity=typeof p.prompt==='string'?p.prompt.slice(0,1200):p.name
  const q=w.people[target],r=p.rel[target]
+ const custody=dialogue&&custodyScene(p,w.t)
+ const scene=dialogue&&conversationScene(p,w)
+ if(custody||dialogue?.ids?.length>2){
+  const members=dialogue.ids.filter(id=>id!==p.id).map(id=>{
+   const other=w.people[id],link=p.rel[id]
+   return {id,姓名:other.name,当前行动:custody?custodyScene(other,w.t):other.action,印象:link?outlook(p,other,w.t):undefined}
+  })
+  const lines=(dialogue.lines||[]).map(({id,line})=>({发言者:w.people[id].name,原话:line}))
+  const recall=p.memories?.filter(e=>dialogue.ids.includes(e.peer)).slice(-2).map(e=>e.msg.slice(0,85))
+  return [{role:'system',content:rulesFor(custody?'custody':'group')},{role:'user',content:identity},
+   {role:'user',content:JSON.stringify({时间:stamp(w.t),地点:scene.地点,现场:scene,
+    服刑情况:custody?{剩余小时:Math.ceil((p.prison.until-w.t)/60),本人的罪名:p.prison.crime,
+     最近管教评估:p.prison.reviews?.[0]?.msg}:undefined,
+    同组:members,刚才的发言:lines,共同经历:recall,任务:task})}]
+ }
+ if(category==='dreams'||task.startsWith('【邻里互助】')){
+  const dreams=category==='dreams'
+  const state=dreams?{地点:buildings[p.inside??p.at]?.name,心情:p.mood,目标:p.goal,
+   亲历:(p.memories||[]).slice(-3).map(e=>e.msg.slice(0,75)),
+   感知:(p.observations||[]).slice(0,2).map(e=>[e.source,e.confidence,e.msg.slice(0,75)]),任务:task}
+   :{人格:personality(p),对象:q?.name,信任:r?.trust,曾受帮助:r?.lastFavor,任务:task}
+  return [{role:'system',content:rulesFor(dreams?'dreams':'neighbor')},{role:'user',content:identity},{role:'user',content:JSON.stringify(state)}]
+ }
  const describeAppearance=x=>{
   if(!x)return undefined
   const hyg=(x.hygiene??80)<35?'浑身邋遢有明显异味（很久没洗澡换衣）':(x.hygiene??80)<58?'衣着略显凌乱不够清爽':'干净清爽、整洁体面'
@@ -14,24 +51,24 @@ export function messages(p,w,history,task,target,dialogue){
   const cred=(w.blacklist||[]).includes(x.id)?'法院失信黑名单':x.criminalRecord?.length?'曾有服刑案底':(x.followers?.length||0)>=15?'全城知名网红达人':'信用口碑良好'
   return {卫生与气味:hyg,穿搭形象:wear,精神气色:look,社会信用:cred}
  }
- const other=q&&{姓名:dialogue?.reason?undefined:q.name,来意:dialogue?.reason,可见行动:q.action,外在印象与信用:describeAppearance(q),关系:r&&{我的印象:outlook(p,q,w.t),信任:r.trust,好感:r.like,交谈次数:r.talks},刚听到的原话:dialogue?.last,共同经历:p.memory.filter(e=>e&&e.kind!=='心声'&&typeof e.msg==='string'&&e.msg.includes(q.name)&&e.msg.includes(p.name)).slice(-5)}
+ const other=q&&{姓名:dialogue?.reason?undefined:q.name,来意:dialogue?.reason,可见行动:q.action,外在印象与信用:describeAppearance(q),关系:r&&{我的印象:outlook(p,q,w.t),信任:r.trust,好感:r.like,交谈次数:r.talks},刚听到的原话:dialogue?.last,共同经历:p.memory.filter(e=>e&&e.kind!=='心声'&&typeof e.msg==='string'&&(e.peer===q.id||e.peer==null&&e.msg.includes(q.name)&&e.msg.includes(p.name))).slice(-2).map(e=>e.msg.slice(0,85))}
  // 本轮只取少量与对方相关或最近的重要经历，控制长期运行的输入长度。
  const important=p.memories||[]
  const relevant=q?important.filter(e=>e.peer===q.id).slice(-2):[]
  const recall=[...new Set([...relevant,...important.slice(-4).reverse()])].slice(0,4)
- const plans=w.agenda?.filter(a=>a.ids.includes(p.id)).sort((a,b)=>a.time-b.time).slice(0,4).map(a=>[stamp(a.time),buildings[a.place].name,a.action,w.people[a.ids.find(id=>id!==p.id)]?.name])
+ const plans=w.agenda?.filter(a=>a.ids.includes(p.id)).sort((a,b)=>a.time-b.time).slice(0,4).map(a=>[stamp(a.time),buildings[a.place]?.name||w.institutions?.find(i=>i.id===a.place)?.name||'拾光城',a.action,w.people[a.ids.find(id=>id!==p.id)]?.name])
  const focus=p.aim&&{目标:p.aim.title,进展:progress(p,w.people,w.t),需要:p.aim.target,原因:p.aim.why}
  const divine=/^(回应神谕|感受托梦|梦醒回想)/.test(String(task||''))
  const activeEmo=p.emotions?Object.entries(p.emotions).filter(([,v])=>v>=20).map(([k,v])=>k+v).join('、'):''
  const heardNews=(w.rumors||[]).filter(u=>u.knownBy.includes(p.id)).slice(0,2).map(u=>u.msg)
- const inPrison=!!(p.prison&&p.prison.until>w.t)
+ const inPrison=!!(p.prison&&p.prison.until>w.t&&!p.prison.escaped)
  const hotVideos=(w.videos||[]).filter(v=>v.isHot||v.intent==='mystery'||(v.comments?.length||0)>=3).slice(0,2).map(v=>`《${v.title}》(${v.authorName}发，${(v.caption||'').slice(0,28)})`)
  const sharedVid=!inPrison&&p.sharedVideo&&w.t-p.sharedVideo.t<480?`${p.sharedVideo.fromName}转发的《${p.sharedVideo.title}》`:undefined
  const watchedVidObj=!inPrison&&p.lastVideo&&w.t-p.lastVideo.t<240?(w.videos||[]).find(v=>v.id===p.lastVideo.id):null
  const watchedVid=!inPrison&&p.lastVideo&&w.t-p.lastVideo.t<240?`《${p.lastVideo.title}》（${p.lastVideo.authorName}发${watchedVidObj?.caption?'：'+watchedVidObj.caption.slice(0,30):''}）`:undefined
  const vp=w.videoPlatform||{}
  const isCreator=!inPrison&&((p.followers?.length||0)>=5||(p.creatorStats?.posts||0)>=2)
- const showMediaCtx=!inPrison&&(isCreator||Math.random()<0.45)
+ const showMediaCtx=!inPrison&&(isCreator||!!watchedVid||!!sharedVid)
  const trendTags=(vp.trendingTopics||[]).filter(x=>!x.saturated).slice(0,2).map(x=>x.tag)
  const myMedia=!inPrison&&isCreator?{人设:p.creatorPersona||'普通市民',粉丝:p.followers?.length||0,今日热词:vp.hotTopicOverride||trendTags.join('、')||undefined}:undefined
  const featSpots=inPrison?undefined:(w.plots||[]).filter(l=>l.open&&!l.closed&&l.kind>=3).map(l=>{
@@ -50,14 +87,45 @@ export function messages(p,w,history,task,target,dialogue){
  const cityTenders=(w.tenders||[]).filter(td=>td.status==='招标中').slice(0,2).map(td=>`${td.title}(起拍¥${td.price})`)
  const financeStatus={人生轨迹:p.lifePath||'安稳平凡',勤懒习惯:workStyle,合租室友:p.roommate!=null&&w.people?.[p.roommate]?.name?w.people[p.roommate].name:undefined,财产被没收经历:p.confiscation?.text||undefined,自己店铺地段评级:myShopLoc?`${myPlot.name}·${myShopLoc.grade}(流量系数${myShopLoc.score}x，所在${myShopLoc.zoneLabel}，周边同业${myShopLoc.sameNear}家)`:undefined,现行政府政策:activePolicies.length?activePolicies:undefined,政府当前招标项目:cityTenders.length?cityTenders:undefined,世界异象探索度:(p.awakening||0)>=25?`极高（${p.awakening}%，你深感城里怪事频发，正在怀疑自己到底是不是真人、拾光城是不是虚拟世界、头顶有没有“上帝”在注视）`:undefined,当前求生策略:p.survivalPlan||undefined,已领政府救急补贴:`${p.reliefCount||0}/3次`,银行贷款:loanBal,案底记录:recordTxt,失信黑名单:(w.blacklist||[]).includes(p.id)?'是（禁止贷款/投流）':undefined,城内可拍低价空铺:inPrison?undefined:(closedCount||undefined)}
  const prisonTaskHint=inPrison?'【你在拾光监狱服刑中，失去人身自由且没有手机，严禁说自己在外面或刷短视频，也不要填 postVideo/go/invite/actionTool。请结合你的罪名与性格，真实表达狱中心境：如懊悔反思、盘算出狱后重新做人、思念家人，或心怀怨恨打算出狱报复/另作打算。】':''
- let now={季节:seasonOf(w.t).name,星期:weekdayOf(w.t).name,兴趣:p.hobby||p.interests,服刑状态:prisonInfo,自媒体近况:myMedia,生存与财务:financeStatus,特色消费与约会场所:featSpots||undefined,听说的近事:inPrison?undefined:(heardNews.length?heardNews:undefined),全网热议:showMediaCtx&&hotVideos.length?hotVideos:undefined,朋友转发:sharedVid,刚刷到的视频:watchedVid,刚才的感受:divine?p.reaction:undefined,情绪状态:activeEmo||undefined,孕期:p.pregnancy?(p.pregnancy.checked?'怀孕中（已产检，预产期'+stamp(p.pregnancy.dueAt)+'）':'怀孕中（待产检，预产期'+stamp(p.pregnancy.dueAt)+'）'):undefined,生命剩余分钟:p.deathAt==null?undefined:p.deathAt-w.t,价值取向:p.values,人格倾向:personality(p),最近感知:p.observations?.filter(e=>w.t-e.t<2880).slice(0,4).map(e=>({来源:e.source,可信度:e.confidence,内容:e.msg})),上一次状态决策:p.needDecision?.status!=='思考中'?p.needDecision:undefined,近期目标:focus,希望留存的生活费:reserve(p),相熟的朋友:circle(p,w.people,w.t).slice(0,4).map(x=>x.name),近期变化:p.changes?.[0]?.msg,待确认邀约:inPrison?undefined:(dialogue?.offer&&[stamp(dialogue.offer.time),buildings[dialogue.offer.place].name]),日程:inPrison?undefined:plans,长期记忆:recall.map(e=>stamp(e.t)+e.msg),时间:stamp(w.t),地点:inPrison?'拾光监狱（在押监舍）':buildings[p.inside??p.at].name,行动:p.action,年龄:p.age,职业:inPrison?'在押服刑人员（原：'+p.job+'）':p.job,技能:p.skills,学段:p.level,住所:inPrison?'拾光监狱':(p.home==null?'无固定住所':buildings[p.home].name),身体情况:p.ill,体力:p.energy,疲劳感:p.energy<=26?'腿沉、注意力涣散，需要马上歇一会儿':p.energy<=42?'有些累，想减少活动':undefined,动机:p.reason,目标:p.goal,余额:p.cash,心情:p.mood,饱腹:p.food,天气:p.inside==null&&!inPrison?weather[w.weather]:undefined,感觉异常:p.odd,重要经历:p.key,近期:p.memory.slice(-5),交往对象:other,任务:divine?`你刚刚经历了「${p.reaction?.kind||task}」——耳边/梦中清晰浮现：「${p.reaction?.raw||''}」${p.reaction?.effectSummary?'；紧接着你真切感受到现实发生了变化：'+p.reaction.effectSummary:''}。请完全结合你的性格、道德底线（${p.moral??70}/100）、野心、现有存款（¥${Math.round(p.cash||0)}）和当下处境，深度思考这句指引或异象，写出真实的内心反应 thought，并自主决定顺从还是抗拒、是否立刻付诸行动：例如调用 actionTool:{tool:"open_shop"} 创业开店、bank_repay 还贷、rent_home 租房、find_job 求职、see_doctor 看病、dark_act 铤而走险犯罪（若你本就偏激/走投无路或被蛊惑动摇），或用 go+activity 前往指引地点，或更新 strategy 人生计划，或震撼时附 postVideo 分享奇遇（不说话 speech，不重复发钱或改寿命）。`:(task+prisonTaskHint)}
- return [{role:'system',content:rules},{role:'user',content:p.prompt},...history,{role:'user',content:JSON.stringify(now)}]
+ const now={现场:scene||undefined,季节:seasonOf(w.t).name,星期:weekdayOf(w.t).name,兴趣:p.hobby||p.interests,服刑状态:prisonInfo,自媒体近况:myMedia,生存与财务:financeStatus,特色消费与约会场所:featSpots||undefined,听说的近事:inPrison?undefined:(heardNews.length?heardNews:undefined),全网热议:showMediaCtx&&hotVideos.length?hotVideos:undefined,朋友转发:sharedVid,刚刷到的视频:watchedVid,刚才的感受:divine?p.reaction:undefined,情绪状态:activeEmo||undefined,孕期:p.pregnancy?(p.pregnancy.checked?'怀孕中（已产检，预产期'+stamp(p.pregnancy.dueAt)+'）':'怀孕中（待产检，预产期'+stamp(p.pregnancy.dueAt)+'）'):undefined,生命剩余分钟:p.deathAt==null?undefined:p.deathAt-w.t,价值取向:p.values,人格倾向:personality(p),最近感知:p.observations?.filter(e=>w.t-e.t<2880).slice(0,4).map(e=>({来源:e.source,可信度:e.confidence,内容:e.msg})),上一次状态决策:p.needDecision?.status!=='思考中'?p.needDecision:undefined,正在落实的计划:p.followThrough?.tool,近期目标:focus,希望留存的生活费:reserve(p),相熟的朋友:circle(p,w.people,w.t).slice(0,4).map(x=>x.name),近期变化:p.changes?.[0]?.msg,待确认邀约:inPrison?undefined:(dialogue?.offer&&[stamp(dialogue.offer.time),buildings[dialogue.offer.place]?.name||w.institutions?.find(i=>i.id===dialogue.offer.place)?.name||'约定地点']),日程:inPrison?undefined:plans,长期记忆:recall.map(e=>stamp(e.t)+e.msg),时间:stamp(w.t),地点:inPrison?'拾光监狱（在押监舍）':(buildings[p.inside??p.at]?.name||w.institutions?.find(i=>i.id===(p.inside??p.at))?.name||'街道'),行动:p.action,年龄:p.age,职业:inPrison?'在押服刑人员（原：'+p.job+'）':p.job,技能:p.skills,学段:p.level,住所:inPrison?'拾光监狱':(p.home==null?'无固定住所':(buildings[p.home]?.name||'住宅')),身体情况:p.ill,体力:p.energy,疲劳感:p.energy<=26?'腿沉、注意力涣散，需要马上歇一会儿':p.energy<=42?'有些累，想减少活动':undefined,动机:p.reason,目标:p.goal,余额:p.cash,心情:p.mood,饱腹:p.food,天气:p.inside==null&&!inPrison?weather[w.weather]:undefined,感觉异常:p.odd,重要经历:p.key,近期:p.memory.slice(-5),交往对象:other,任务:divine?`你刚刚经历了「${p.reaction?.kind||task}」——耳边/梦中清晰浮现：「${p.reaction?.raw||''}」${p.reaction?.effectSummary?'；紧接着你真切感受到现实发生了变化：'+p.reaction.effectSummary:''}。请完全结合你的性格、道德底线（${p.moral??70}/100）、野心、现有存款（¥${Math.round(p.cash||0)}）和当下处境，深度思考这句指引或异象，写出真实的内心反应 thought，并自主决定顺从还是抗拒、是否立刻付诸行动：例如调用 actionTool:{tool:"open_shop"} 创业开店、bank_repay 还贷、rent_home 租房、find_job 求职、see_doctor 看病、dark_act 铤而走险犯罪（若你本就偏激/走投无路或被蛊惑动摇），或用 go+activity 前往指引地点，或更新 strategy 人生计划，或震撼时附 postVideo 分享奇遇（不说话 speech，不重复发钱或改寿命）。`:(task+prisonTaskHint)}
+ const context=category==='needs'?{
+  时间:now.时间,地点:now.地点,行动:p.action,人格:now.人格倾向,余额:p.cash,体力:Math.round(p.energy),
+  饱腹:Math.round(p.food),心情:Math.round(p.mood),职业:p.job,住址编号:p.home,病况:p.ill,近期目标:focus,生活费:now.希望留存的生活费,
+  正在落实的计划:p.followThrough?.tool,近期决策:now.上一次状态决策,近期回忆:now.长期记忆.slice(0,2),
+  经营: /经营告急|创业机遇/.test(task)?financeStatus:undefined,任务:now.任务
+ }:now
+ return [{role:'system',content:rulesFor(category)},{role:'user',content:identity},...history,{role:'user',content:JSON.stringify(context)}]
+}
+// 对话历史只保留时间、地点、行动、对方刚说的话和上一句回复，避免每轮重复发送整份约 2KB 的状态快照。
+function compactHistoryMessage(m){
+ if(!m||typeof m.content!=='string')return m
+ let o;try{o=JSON.parse(m.content)}catch{return m}
+ if(!o||typeof o!=='object'||Array.isArray(o))return m
+ if(m.role==='assistant'){
+  const keep={}
+  if(typeof o.speech==='string'&&o.speech.trim())keep.speech=o.speech.trim().slice(0,80)
+  if(typeof o.thought==='string'&&o.thought.trim())keep.thought=o.thought.trim().slice(0,60)
+  if(typeof o.finish==='boolean')keep.finish=o.finish
+  if(!Object.keys(keep).length)return {role:'assistant',content:'{}'}
+  return {role:'assistant',content:JSON.stringify(keep)}
+ }
+ if(m.role==='user'&&('时间' in o||'任务' in o)){
+  const keep={时间:o.时间,地点:o.地点,行动:o.行动,任务:typeof o.任务==='string'?o.任务.slice(0,64):undefined}
+  const heard=o.交往对象?.刚听到的原话||o.交往对象?.来意
+  if(heard)keep.对方原话=String(heard).slice(0,80)
+  if(o.刚才的感受)keep.刚才的感受=String(o.刚才的感受).slice(0,80)
+  return {role:'user',content:JSON.stringify(keep)}
+ }
+ return {role:m.role,content:JSON.stringify(o).slice(0,480)}
 }
 export function cost(hit,miss,out){return (hit*.04+miss*2+out*8)/1e6}
 export function brain(db,w,apply,token=process.env.DEEPSEEK_API_KEY,request=fetch){
- db.exec('CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY,data TEXT); CREATE TABLE IF NOT EXISTS usage(day TEXT,person INTEGER,hit INTEGER,miss INTEGER,out INTEGER,fee REAL)')
+ db.exec('CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY,data TEXT); CREATE TABLE IF NOT EXISTS usage(day TEXT,person INTEGER,hit INTEGER,miss INTEGER,out INTEGER,fee REAL,pool TEXT,reason TEXT)')
+ const usageCols=new Set(db.prepare('PRAGMA table_info(usage)').all().map(x=>x.name))
+ if(!usageCols.has('pool'))db.exec('ALTER TABLE usage ADD COLUMN pool TEXT')
+ if(!usageCols.has('reason'))db.exec('ALTER TABLE usage ADD COLUMN reason TEXT')
  const date=()=>new Date().toLocaleDateString('sv-SE')
- let maxConc=Math.max(1,Math.min(10,Number(w.aiDialogueConcurrency??w.aiConcurrency??2)||2))
+ let maxConc=dialogueGroupLimit(w.aiDialogueConcurrency??w.aiConcurrency)
  let oracleMax=Math.max(1,Math.min(10,Number(w.aiOracleConcurrency??2)||2))
  let postMax=Math.max(1,Math.min(10,Number(w.aiPostConcurrency??2)||2))
  let backgroundMax=Math.max(1,Math.min(10,Number(w.aiBackgroundConcurrency??2)||2))
@@ -65,27 +133,92 @@ export function brain(db,w,apply,token=process.env.DEEPSEEK_API_KEY,request=fetc
  let inFlight=0,dialogueInFlight=0,oracleInFlight=0,backgroundInFlight=0,needsInFlight=0,commentInFlight=0,error='',commentLast=0,retryAt=0,generation=0
  let postWaitAt
  const groups=new Map()
- const divineTask=task=>/^(回应神谕|感受托梦|梦醒回想)/.test(String(task||''))
+ const dialogueHistory=new WeakMap()
  const active=new Map(),lastByPool={dialogue:0,background:0,needs:0}
  let failures=0
- const poolFor=(task,dialogue)=>dialogue?'dialogue':divineTask(task)?'oracle':isNeedsTask(task)?'needs':'background'
+ const ensureCategories=()=>{w.aiCategories??={};for(const key of AI_CATEGORIES)if(typeof w.aiCategories[key]!=='boolean')w.aiCategories[key]=true;return w.aiCategories}
+ const categoryEnabled=key=>ensureCategories()[key]!==false
+ const poolFor=(task,dialogue)=>{const cat=categoryFor(task,dialogue);return cat==='dialogue'?'dialogue':cat==='oracle'?'oracle':cat==='needs'?'needs':'background'}
  const poolBusy=pool=>pool==='oracle'?oracleInFlight:pool==='needs'?needsInFlight:pool==='background'?backgroundInFlight:dialogueInFlight
  const poolLimit=pool=>pool==='oracle'?oracleMax:pool==='needs'?needsMax:pool==='background'?backgroundMax:maxConc
  const canPool=(pool,dialogue)=>dialogue?groups.get(dialogue)===false||groups.size<maxConc:poolBusy(pool)<poolLimit(pool)
+ const spotlightLimit=()=>Math.max(0,Math.round(Number(w.aiSpotlightPerHour??6)))
+ function spotlightState(){
+  const hour=Math.floor(w.t/60)
+  if(w.aiSpotlightHour!==hour){w.aiSpotlightHour=hour;w.aiSpotlightCounts={total:0}}
+  return w.aiSpotlightCounts??={total:0}
+ }
+ function canSpotlight(p,cat){
+  if(!w.aiOptimized||cat==='dialogue'||cat==='oracle')return true
+  if(!categoryEnabled(cat))return false
+  const limit=spotlightLimit(),used=spotlightState().total||0
+  if(used>=limit)return false
+  // 梦和普通背景任务给能改变生活的决策保留最后一个小时名额。
+  if(cat==='dreams'||cat==='background'){
+   if(used>=Math.max(0,limit-1))return false
+   if(cat==='dreams')return true
+   return w.aiOnePerPersonDay===false||p?.aiBackgroundDay!==Math.floor(w.t/1440)
+  }
+  return w.aiOnePerPersonDay===false||p?.aiAutonomyDay!==Math.floor(w.t/1440)
+ }
+ function reserveSpotlight(p,cat){
+  if(!w.aiOptimized||cat==='dialogue'||cat==='oracle')return {ok:true,tracked:false}
+  if(!canSpotlight(p,cat))return {ok:false}
+  const state=spotlightState();state.total=(state.total||0)+1;state[cat]=(state[cat]||0)+1
+  const field=cat==='dreams'?null:cat==='background'?'aiBackgroundDay':'aiAutonomyDay'
+  const day=Math.floor(w.t/1440),prevDay=field&&p?.[field]
+  const tracked=field&&w.aiOnePerPersonDay!==false&&Number.isInteger(p?.id)
+  if(tracked)p[field]=day
+  return {ok:true,counts:state,field:tracked?field:null,prevDay,day}
+ }
+ function releaseSpotlight(p,cat,reservation){
+  const {counts,field,prevDay,day}=reservation
+  if(counts){
+   counts.total=Math.max(0,counts.total-1)
+   counts[cat]=Math.max(0,counts[cat]-1)
+  }
+  if(field&&p?.[field]===day){
+   if(prevDay==null)delete p[field];else p[field]=prevDay
+  }
+ }
+ function usageOverview(){
+  const total={calls:0,hit:0,miss:0,output:0,fee:0},byPool={}
+  for(const row of db.prepare("SELECT COALESCE(pool,'legacy') pool,count(*) calls,total(hit) hit,total(miss) miss,total(out) output,total(fee) fee FROM usage WHERE day=? GROUP BY COALESCE(pool,'legacy')").all(date())){
+   const {pool,...v}=row;byPool[pool]=v
+   total.calls+=v.calls;total.hit+=v.hit;total.miss+=v.miss;total.output+=v.output;total.fee+=v.fee
+  }
+  return {...total,byPool}
+ }
  function stats(){
-  return {enabled:!!token,busy:inFlight>0||commentInFlight>0,inFlight:inFlight+commentInFlight,maxConcurrency:maxConc,dialogueConcurrency:maxConc,oracleConcurrency:oracleMax,postConcurrency:postMax,backgroundConcurrency:backgroundMax,needsConcurrency:needsMax,dialogueInFlight,oracleInFlight,backgroundInFlight,needsInFlight,postInFlight:commentInFlight,error,failures,retryAt,activeRequests:[...active.values()],waiting:{dialogue:[...groups.values()].filter(b=>b===false).length,oracle:w.people.filter(p=>p.oraclePending&&!p.dead).length,posts:postWaitAt===w.t?1:0},paused:isPaused(),postsPending:commentInFlight>0,postsWaiting:postWaitAt===w.t,...db.prepare('SELECT count(*) calls,total(hit) hit,total(miss) miss,total(out) output,total(fee) fee FROM usage WHERE day=?').get(date())}
+  return {enabled:!!token,busy:inFlight>0||commentInFlight>0,inFlight:inFlight+commentInFlight,maxConcurrency:maxConc,dialogueConcurrency:maxConc,oracleConcurrency:oracleMax,postConcurrency:postMax,backgroundConcurrency:backgroundMax,needsConcurrency:needsMax,dialogueInFlight,oracleInFlight,backgroundInFlight,needsInFlight,postInFlight:commentInFlight,error,failures,retryAt,activeRequests:[...active.values()],waiting:{dialogue:[...groups.values()].filter(b=>b===false).length,oracle:w.people.filter(p=>p.oraclePending&&!p.dead).length,posts:postWaitAt===w.t?1:0},paused:isPaused(),postsPending:commentInFlight>0,postsWaiting:postWaitAt===w.t,optimized:!!w.aiOptimized,preset:w.aiPreset||'custom',categories:{...ensureCategories()},postIntervalMinutes:Math.max(24,Number(w.aiPostIntervalMinutes??72)||72),spotlightPerHour:spotlightLimit(),spotlightUsed:w.aiSpotlightHour===Math.floor(w.t/60)?(w.aiSpotlightCounts?.total||0):0,postsEnabled:categoryEnabled('posts'),...usageOverview()}
  }
  function isPaused(){return !token||process.env.TOWN_BUDGET==='0'||w.speed>5||(!!error&&Date.now()<retryAt)}
  function setConcurrency(next){
-  maxConc=Math.max(1,Math.min(10,Math.round(Number(next)||2)))
+  maxConc=dialogueGroupLimit(next)
   w.aiConcurrency=maxConc;w.aiDialogueConcurrency=maxConc
  }
  function setDialogueConcurrency(next){setConcurrency(next)}
- function setOracleConcurrency(next){oracleMax=Math.max(1,Math.min(10,Math.round(Number(next)||2)));w.aiOracleConcurrency=oracleMax}
- function setPostConcurrency(next){postMax=Math.max(1,Math.min(10,Math.round(Number(next)||2)));w.aiPostConcurrency=postMax}
- function setBackgroundConcurrency(next){backgroundMax=Math.max(1,Math.min(10,Math.round(Number(next)||2)));w.aiBackgroundConcurrency=backgroundMax}
- function setNeedsConcurrency(next){needsMax=Math.max(1,Math.min(10,Math.round(Number(next)||2)));w.aiNeedsConcurrency=needsMax}
+ function setOracleConcurrency(next){oracleMax=Math.max(1,Math.min(10,Math.round(Number(next)||2)));w.aiOracleConcurrency=oracleMax;w.aiPreset='custom'}
+ function setPostConcurrency(next){postMax=Math.max(1,Math.min(10,Math.round(Number(next)||2)));w.aiPostConcurrency=postMax;w.aiPreset='custom'}
+ function setBackgroundConcurrency(next){backgroundMax=Math.max(1,Math.min(10,Math.round(Number(next)||2)));w.aiBackgroundConcurrency=backgroundMax;w.aiPreset='custom'}
+ function setNeedsConcurrency(next){needsMax=Math.max(1,Math.min(10,Math.round(Number(next)||2)));w.aiNeedsConcurrency=needsMax;w.aiPreset='custom'}
  function setBudget(){}
+ function setCategory(key,on){
+  if(!AI_CATEGORIES.includes(key))return false
+  ensureCategories()[key]=!!on;w.aiPreset='custom';return true
+ }
+ function setPreset(name){
+  const presets={
+   balanced:{oracle:2,post:1,background:1,needs:1,postInterval:72,spotlight:6,categories:{dialogue:true,oracle:true,posts:true,dreams:true,needs:true,background:true,creation:true}},
+   immersive:{oracle:2,post:1,background:1,needs:1,postInterval:72,spotlight:8,categories:{dialogue:true,oracle:true,posts:true,dreams:true,needs:true,background:true,creation:true}},
+   ultra:{oracle:2,post:1,background:1,needs:1,postInterval:144,spotlight:2,categories:{dialogue:true,oracle:true,posts:false,dreams:false,needs:false,background:false,creation:false}},
+  }
+  const p=presets[name];if(!p)return false
+  setOracleConcurrency(p.oracle);setPostConcurrency(p.post);setBackgroundConcurrency(p.background);setNeedsConcurrency(p.needs)
+  Object.assign(ensureCategories(),p.categories)
+  w.aiPostIntervalMinutes=p.postInterval;w.aiSpotlightPerHour=p.spotlight;w.aiOnePerPersonDay=true;w.aiPreset=name
+  return true
+ }
  function available(priority=false,dialogue=null,category=priority?'oracle':'background'){
   if(!token||process.env.TOWN_BUDGET==='0'||w.speed>5)return false
   const now=Date.now()
@@ -95,29 +228,33 @@ export function brain(db,w,apply,token=process.env.DEEPSEEK_API_KEY,request=fetc
   return canPool(category,dialogue)&&(priority||now-(lastByPool[category]||0)>=Math.max(350,Math.round(1400/poolLimit(category))))
  }
  function reserveDialogue(dialogue){
-  if(!available(false,null,'dialogue')||groups.size>=maxConc)return false
+  if(!token||!categoryEnabled('dialogue')||process.env.TOWN_BUDGET==='0'||w.speed>5||Date.now()<retryAt||groups.size>=maxConc||dialogueInFlight>=maxConc||groups.has(dialogue))return false
   groups.set(dialogue,false)
   return true
  }
  function releaseDialogue(dialogue){groups.delete(dialogue)}
- function canAsk(task,dialogue=null){
+ function canAsk(task,dialogue=null,p=null){
+  const category=categoryFor(task,dialogue)
+  if(!categoryEnabled(category)||!canSpotlight(p,category))return false
   const pool=poolFor(task,dialogue)
   return available(pool==='oracle',dialogue,pool)
  }
  async function ask(p,task,target,dialogue,priority=false){
   const isDivine=divineTask(task)
   const pri=priority||isDivine
+  const category=categoryFor(task,dialogue)
+  if(!categoryEnabled(category))return false
   const pool=poolFor(task,dialogue)
   if(!available(pri,dialogue,pool))return false
-  // ponytail: 保留最近两轮，长期经历由居民记忆提供；若需要更长对话，可按主题摘要。
-  const history=JSON.parse(db.prepare('SELECT data FROM sessions WHERE id=?').get(p.id)?.data||'[]')
-  const old=history.slice(-4)
-  let m=messages(p,w,old,task,target,dialogue)
-  if(Buffer.byteLength(JSON.stringify(m))>36000){
-   let highlights=db.prepare("SELECT msg FROM events WHERE (a=? OR b=?) AND kind IN ('家庭','生死','神谕','日记','异常') ORDER BY id DESC LIMIT 12").all(p.id,p.id).reverse()
-   m=messages(p,w,[{role:'user',content:'往事摘录'+JSON.stringify(highlights)},...old.slice(-4)],task,target,dialogue)
-  }
-  const max=cost(0,Buffer.byteLength(JSON.stringify(m))+2048,256)
+  const spot=reserveSpotlight(p,category)
+  if(!spot.ok)return false
+  // 本场短历史随对话对象一起销毁，跨场回忆由两人真正的共同经历提供。
+  const stateful=category==='dialogue'
+  const old=stateful?(dialogueHistory.get(dialogue)?.get(p.id)||[]):[]
+  const m=messages(p,w,old,task,target,dialogue)
+  const maxOut=dialogue?Math.max(480,maxTokensFor(dialogue&&custodyScene(p,w.t)?'custody':dialogue?.ids?.length>2?'group':category)):maxTokensFor(category)
+  const reason=task.match(/^【([^】]+)】/)?.[1]||({dialogue:'对话',dreams:'梦境',creation:'创造蓝图',oracle:divineTask(task)?String(task).slice(0,6):'神谕',background:task.slice(0,18)}[category]||task.slice(0,18))
+  const max=cost(0,Buffer.byteLength(JSON.stringify(m))+2048,maxOut)
   const current=generation
   if(dialogue)groups.set(dialogue,true)
   inFlight++
@@ -127,13 +264,14 @@ export function brain(db,w,apply,token=process.env.DEEPSEEK_API_KEY,request=fetc
   else backgroundInFlight++
   if(!pri)lastByPool[pool]=Date.now()
   const requestId=Symbol()
-  active.set(requestId,{person:p.id,pool,reason:task.match(/^【([^】]+)】/)?.[1]||task.slice(0,36)})
+  active.set(requestId,{person:p.id,pool,reason})
   const start=w.t,epoch=w.epoch,revision=p.revision,reaction=p.reaction,day=date()
-  const reserve=db.prepare('INSERT INTO usage VALUES(?,?,0,0,0,?)').run(day,p.id,max)
+  const reserve=db.prepare('INSERT INTO usage(day,person,hit,miss,out,fee,pool,reason) VALUES(?,?,0,0,0,?,?,?)').run(day,p.id,max,category,reason)
   try{
-   let r=await request('https://api.deepseek.com/chat/completions',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({model:'deepseek-flash',messages:m,thinking:{type:'disabled'},response_format:{type:'json_object'},max_tokens:300})})
+   let r=await request('https://api.deepseek.com/chat/completions',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({model:'deepseek-flash',messages:m,thinking:{type:'disabled'},response_format:{type:'json_object'},max_tokens:maxOut})})
    if(!r.ok){
     db.prepare('DELETE FROM usage WHERE rowid=?').run(reserve.lastInsertRowid)
+    releaseSpotlight(p,category,spot)
     if(current!==generation)return false
     failures++
     if(r.status===402){error='DeepSeek 余额不足（HTTP 402），每 10 秒自动重试中…';retryAt=Date.now()+10000}
@@ -144,15 +282,24 @@ export function brain(db,w,apply,token=process.env.DEEPSEEK_API_KEY,request=fetc
    if(![hit,miss,out].every(n=>Number.isInteger(n)&&n>=0))throw Error()
    db.prepare('UPDATE usage SET hit=?,miss=?,out=?,fee=? WHERE rowid=?').run(hit,miss,out,cost(hit,miss,out),reserve.lastInsertRowid)
    if(current!==generation)return false
-   let content=data.choices[0].message.content,obj=JSON.parse(content)
-   if(!obj||typeof obj!=='object')throw Error()
+   const choice=data.choices[0]
+   if(choice.finish_reason==='length')return false
+   let content=choice.message.content,obj=JSON.parse(content)
+   if(!obj||typeof obj!=='object'||Array.isArray(obj))throw Error()
    error='';retryAt=0
    if(p.dead||epoch!==w.epoch||(!pri&&((!dialogue&&reaction!==p.reaction)||revision!==p.revision||w.t-start>Math.max(30,16*w.speed))))return false
+   const turn=dialogue?.turn
    const accepted=apply(p,obj,target,task,dialogue)
-   // 已离场或被打断的回复不能在下一次对话中变成既成事实。
-   if(accepted!==false){
+   // 已离场或被打断的回复不能在下一次对话中变成既成事实；仅连续对话写入会话。
+   if(accepted!==false&&stateful&&(turn==null||dialogue.turn>turn)&&typeof obj.speech==='string'&&obj.speech.trim()){
+    const last=[m.at(-1),{role:'assistant',content}]
+    if(dialogue.ids?.length===2){
+     let turns=dialogueHistory.get(dialogue)
+     if(!turns){turns=new Map();dialogueHistory.set(dialogue,turns)}
+     turns.set(p.id,[...old,...last.map(compactHistoryMessage)].slice(-4))
+    }
     const latest=JSON.parse(db.prepare('SELECT data FROM sessions WHERE id=?').get(p.id)?.data||'[]')
-    db.prepare('INSERT OR REPLACE INTO sessions VALUES(?,?)').run(p.id,JSON.stringify([...latest,m.at(-1),{role:'assistant',content}]))
+    db.prepare('INSERT OR REPLACE INTO sessions VALUES(?,?)').run(p.id,JSON.stringify([...latest,...last]))
    }
    return accepted
   }catch{if(current!==generation)return false;failures++;error='网络请求异常，10 秒后自动重试…';retryAt=Date.now()+10000}
@@ -168,7 +315,7 @@ export function brain(db,w,apply,token=process.env.DEEPSEEK_API_KEY,request=fetc
  }
  // 到期的帖子批次等下一空位，已开场的对话组仍使用自己的名额。
  function canComment(wait=false){
-  if(!token||process.env.TOWN_BUDGET==='0'||w.speed>5)return false
+  if(!token||process.env.TOWN_BUDGET==='0'||w.speed>5||!categoryEnabled('posts'))return false
   const now=Date.now()
   if(retryAt>now)return false
   if(commentInFlight>=postMax){if(wait)postWaitAt=w.t;return false}
@@ -178,40 +325,63 @@ export function brain(db,w,apply,token=process.env.DEEPSEEK_API_KEY,request=fetc
  async function askPosts(topic,viewers,posts,onDone,offer){
   if(!canComment()||!viewers.length)return false
   const current=generation,epoch=w.epoch,day=date()
+  const recent=w.videos||[]
+  const saturated=w.videoPlatform?.saturatedTags||[]
+  const lanes=['职业现场','家庭日常','邻里互助','运动健康','阅读观影','游戏电竞','手作创造','城市历史','消费观察','宠物趣事','城市文化','街头见闻']
+  const laneStart=Math.floor(w.t/24)%lanes.length
+  const explore=[...lanes.slice(laneStart),...lanes.slice(0,laneStart)].filter(x=>!saturated.some(tag=>tag.includes(x)||x.includes(tag))).slice(0,4)
+  const styles=['具体动作开场','一句对话开场','时间地点速写','短清单','反差提问','工作现场手记']
+  const recentTitles=recent.slice(0,8).map(v=>v.title)
+  const blockedDrafts=(w.videoPlatform?.blockedDrafts||[]).slice(-3).map(x=>x.title)
   const payload={
    城市时间:w.t,
    选题:topic?{标题:topic.title,线索:topic.caption,目击者:topic.authorId,事件编号:topic.eventId,类型:topic.intent}:null,
    商单报价:offer,
-   居民:viewers.map(p=>({id:p.id,姓名:p.name,年龄:p.age,职业:p.job,性格:p.trait,爱好:p.hobby,正在:p.action,近事:p.memory?.slice(-3).map(e=>e.msg)})),
+   本批建议文风:styles[Math.floor(w.t/24)%styles.length],
+   建议探索方向:explore,
+   近期已用标题:recentTitles,
+   饱和标签:saturated,
+   饱和题材:w.videoPlatform?.saturatedTopics||[],
+   已被去重拦截的草稿:blockedDrafts,
+   居民:viewers.map(p=>{
+     const unique=[...new Set((p.memory||[]).filter(e=>e?.msg&&!/找饮水|饿了|先吃|发软|体力|起床|准备睡觉/.test(e.msg)).map(e=>e.msg))]
+     return {id:p.id,姓名:p.name,年龄:p.age,职业:p.job,性格:p.trait,爱好:p.hobby,正在:p.action,近日独特经历:(unique.length?unique:(p.memory||[]).map(e=>e.msg)).slice(-3),近24小时发帖数:recent.filter(v=>v.t>w.t-1440&&v.authorId===p.id).length}
+    }),
    可阅读帖子:posts.map(v=>({id:v.id,作者:v.authorName,标签:v.tag,标题:v.title,内容:v.caption,已有评论:v.comments.slice(-2).map(c=>c.text),投流余量:v.boostLeft})),
    城市热点:w.videoPlatform?.hotTopicOverride
   }
-  const sys='你负责虚拟城市拾光城的社区帖子。依据居民经历决定是否原创发帖，并依据内容相关性、新鲜度和实际兴趣推荐帖子。线索仅供参考，不照抄标题或捏造已经发生的事。分别依每位居民的身份判断是否看帖、点赞、收藏、评论或转发。普通点赞、收藏、转发、评论不会自动关注作者。如果写的是给定目击选题，可以在 post 中填该事件编号 eventId。只有居民明确想继续看作者、觉得内容对自己有用、想与作者交往或想发展恋爱关系时，才将 follow、useful、wantMore 或 romanceIntent 填 true。作者回不回关是独立决定。明确想线下见面可在 reactions 或 followBacks 填 meetIntent:true。只输出 JSON：{"post":{"authorId":整数,"title":"标题","caption":"正文","tag":"标签","intent":"life或business等"},"recommendations":["帖子ID"],"reactions":[{"personId":整数,"postId":"帖子ID","view":true,"like":false,"favorite":false,"share":false,"comment":"可省略","follow":false,"useful":false,"wantMore":false,"romanceIntent":false}],"followBacks":[{"authorId":整数,"viewerId":整数}]}。没有合适创意时省略post。每位居民最多一条互动。'
+  const sys='你负责拾光城社区帖子。依据居民经历原创发帖，并按相关性、新鲜度和真实兴趣推荐互动。线索须改写成作者第一人称见闻，不照抄标题或捏造经历；不得复用近期标题、开头、核心句式或已拦截草稿，饱和标签与建议方向仅供参考，没把握就省略post。优先写具体职业现场、地点细节、人物对话或个人发现；不要“饿了先吃口热饭/累到发软先歇会儿/合作欢迎”等万能模板，只有确有新经历才写饮食、疲劳或商单。标题12-22字，正文80-160字，自然口语，不总结大道理。每位居民最多一条互动；普通赞藏转评不会自动关注，只有明确想看、有用、想交往或恋爱时才填 follow/useful/wantMore/romanceIntent=true；线下意愿可填 meetIntent:true。评论须引用该帖具体细节且不复读，只想点赞就省略comment；事件帖可在post里填eventId。只输出JSON：{"post":{"authorId":整数,"title":"标题","caption":"正文","tag":"标签","intent":"life或business等"},"recommendations":["帖子ID"],"reactions":[{"personId":整数,"postId":"帖子ID","view":true,"like":false,"favorite":false,"share":false,"comment":"可省略","follow":false,"useful":false,"wantMore":false,"romanceIntent":false}],"followBacks":[{"authorId":整数,"viewerId":整数}]}。无新鲜素材时省略post/comment，只做推荐互动。'
   const firstPost=posts.length===0?' 若可阅读帖子为空，必须从候选居民中选一位，结合其当前行动或近事写一条普通原创 post，包含 authorId、title、caption。不虚构交易、约会或其他已发生的事实。':''
   const m=[{role:'system',content:sys+firstPost+'可为普通帖子填写 boostBudget（模拟元，0～80）和 boostTarget（all、female、couple、single、business、youth）。若有商单报价，按候选居民兴趣和店铺是否相关决定是否接单。接单时额外输出 campaign:{shopId,authorId,title,caption,boostTarget}，只用报价中的商户和候选居民，正文注明合作，不声称做过未发生的体验。推荐时结合受众与投流余量。'},{role:'user',content:JSON.stringify(payload)}]
   commentInFlight++;commentLast=Date.now()
   const requestId=Symbol()
   active.set(requestId,{person:topic?.authorId??viewers[0].id,pool:'posts',reason:topic?'社区选题':'推荐与互动'})
   try{
-   const r=await request('https://api.deepseek.com/chat/completions',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},signal:AbortSignal.timeout(16000),body:JSON.stringify({model:'deepseek-flash',messages:m,thinking:{type:'disabled'},response_format:{type:'json_object'},max_tokens:520})})
+   const r=await request('https://api.deepseek.com/chat/completions',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},signal:AbortSignal.timeout(30000),body:JSON.stringify({model:'deepseek-flash',messages:m,thinking:{type:'disabled'},response_format:{type:'json_object'},max_tokens:900})})
    if(!r.ok){
     if(current!==generation)return false
     if(r.status===402){error='DeepSeek 余额不足（HTTP 402），每 10 秒自动重试中…';retryAt=Date.now()+10000}
     else{error='DeepSeek 返回 HTTP '+r.status+'，10 秒后自动重试…';retryAt=Date.now()+10000}
     return false
    }
-   const data=await r.json(),u=data.usage,hit=u.prompt_cache_hit_tokens||0,miss=u.prompt_tokens-hit,out=u.completion_tokens
+   let data
+   try{data=await r.json()}catch{throw Object.assign(Error('invalid_response_json'),{code:'BAD_RESPONSE_JSON'})}
+   if(data?.choices?.[0]?.finish_reason==='length')throw Object.assign(Error('response_truncated'),{code:'TRUNCATED'})
+   const content=data?.choices?.[0]?.message?.content
+   if(typeof content!=='string'||!content.trim())throw Object.assign(Error('empty_response'),{code:'EMPTY_RESPONSE'})
+   const u=data.usage||{},hit=u.prompt_cache_hit_tokens||0,miss=u.prompt_tokens-hit,out=u.completion_tokens
    if(![hit,miss,out].every(n=>Number.isInteger(n)&&n>=0))throw Error()
-   db.prepare('INSERT INTO usage VALUES(?,?,?,?,?,?)').run(day,viewers[0].id,hit,miss,out,cost(hit,miss,out))
+   db.prepare('INSERT INTO usage(day,person,hit,miss,out,fee,pool,reason) VALUES(?,?,?,?,?,?,?,?)').run(day,viewers[0].id,hit,miss,out,cost(hit,miss,out),'posts',topic?'社区选题':'推荐与互动')
    if(current!==generation||epoch!==w.epoch||w.speed>5||process.env.TOWN_BUDGET==='0')return false
-   const obj=JSON.parse(data.choices[0].message.content)
+   let obj
+   try{obj=JSON.parse(content)}catch{throw Object.assign(Error('invalid_content_json'),{code:'BAD_CONTENT_JSON'})}
    error='';retryAt=0
    onDone(obj)
    return true
-  }catch{if(current===generation){failures++;error='帖子请求异常，10 秒后重试';retryAt=Date.now()+10000}return false}
+  }catch(err){if(current===generation){failures++;const detail=/AbortError|TimeoutError|aborted|timeout/i.test(String(err?.name||'')+' '+String(err?.message||''))?'请求超过30秒':err?.code==='TRUNCATED'?'返回内容被截断':err?.code==='EMPTY_RESPONSE'?'模型返回为空':err?.code==='BAD_RESPONSE_JSON'||err?.code==='BAD_CONTENT_JSON'||err instanceof SyntaxError?'返回内容不是有效 JSON':'网络或接口异常';error='帖子请求异常：'+detail+'，10 秒后重试';retryAt=Date.now()+10000}return false}
   finally{active.delete(requestId);commentInFlight=Math.max(0,commentInFlight-1)}
  }
  // 旧请求仍须计费，但不应使新连接进入冷却或发出旧回复。
  function replaceKey(next){token=next;generation++;error='';retryAt=0;lastByPool.dialogue=lastByPool.background=lastByPool.needs=0;commentLast=0;postWaitAt=undefined}
- return {stats,ask,available,canAsk,reserveDialogue,releaseDialogue,canComment,askPosts,replaceKey,setBudget,setConcurrency,setDialogueConcurrency,setOracleConcurrency,setPostConcurrency,setBackgroundConcurrency,setNeedsConcurrency,isPaused}
+ return {stats,ask,available,canAsk,reserveDialogue,releaseDialogue,canComment,askPosts,replaceKey,setBudget,setConcurrency,setDialogueConcurrency,setOracleConcurrency,setPostConcurrency,setBackgroundConcurrency,setNeedsConcurrency,setCategory,setPreset,categoryEnabled,categories:ensureCategories,isPaused}
 }

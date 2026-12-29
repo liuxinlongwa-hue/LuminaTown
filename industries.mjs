@@ -1,3 +1,4 @@
+import {GOODS_PRICES} from './public/economy.mjs'
 // 拾光城 360 行垂直行业蓝图引擎
 // 铁律：名称、原料、产出、库存、客群画像、结算公式 100% 同源强绑定，杜绝“开烘焙店卖木材 / 开画廊做面包”！
 
@@ -23,7 +24,7 @@ function restaurant(key, label, inputs, defaultPrice, hours) {
 function clothing(key,label,sex,styles) {
   return {
     key, label, category:'时尚穿搭', mode:'service', baseKind:3, inputs:['衣物'], product:label+'成衣',
-    defaultPrice:32, hours:[540,1230], upkeep:8, capacity:6, job:'服装店员', skill:'社交', retail:'clothing', styles,
+    defaultPrice:GOODS_PRICES.衣物, hours:[540,1230], upkeep:8, capacity:6, job:'服装店员', skill:'社交', retail:'clothing', styles,
     audienceLabel:sex==='男'?'男装顾客':'女装顾客', services:['选购'+label], suffixes:[label+'店'],
     matchScore:p=>p.age>=12&&p.sex===sex ? ((p.wardrobe?.length||0)<5?2.6:1.1) : .3,
   };
@@ -41,17 +42,17 @@ export const INDUSTRY_CATALOG = {
   },
   hardware_store: {
     key:'hardware_store', label:'五金工具', category:'轻工制造', mode:'factory', baseKind:5,
-    inputs:['钢材','木材'], product:'五金工具', defaultPrice:38, upkeep:8, capacity:6,
+    inputs:['钢材','木材'], product:'五金工具', defaultPrice:GOODS_PRICES.五金工具, upkeep:8, capacity:6,
     hours:[510,1120], job:'五金技工', skill:'机械', retail:'tool',
     audienceLabel:'工匠、维修工与农林矿业从业者', services:['锤、斧、镐与农用工具'], suffixes:['五金工具铺'],
     matchScore:p=>p.age>=18&&!p.bag?.五金工具 ? (/工匠|维修|农场|矿工|技工|伐木/.test(p.job)?3.2:.9) : .1,
   },
   menswear:clothing('menswear','男装','男',[['工装夹克','#526555'],['深灰西装','#323f57'],['牛仔外套','#4073a3'],['条纹衬衫','#76958c'],['立领外套','#876a54']]),
   womenswear:clothing('womenswear','女装','女',[['针织开衫','#b46681'],['浅色风衣','#c19d78'],['深紫外套','#795c88'],['碎花裙','#d88d99'],['湖蓝衬衫','#5391a5']]),
-  shaxian:restaurant('shaxian','沙县小吃',['面粉','蔬菜','猪肉'],12,[570,1320]),
-  hulatang:restaurant('hulatang','洛阳胡辣汤',['面粉','蔬菜','牛肉'],11,[420,710]),
-  beef_soup:restaurant('beef_soup','洛阳牛肉汤',['面粉','牛肉'],16,[420,840]),
-  barbecue:restaurant('barbecue','东北大腰子烤串',['猪肉','蔬菜'],18,[990,1410]),
+  shaxian:restaurant('shaxian','沙县小吃',['面粉','蔬菜','猪肉'],18,[570,1320]),
+  hulatang:restaurant('hulatang','洛阳胡辣汤',['面粉','蔬菜','牛肉'],12,[420,710]),
+  beef_soup:restaurant('beef_soup','洛阳牛肉汤',['面粉','牛肉'],18,[420,840]),
+  barbecue:restaurant('barbecue','东北大腰子烤串',['猪肉','蔬菜'],35,[990,1410]),
   steel_mill: {
     key: 'steel_mill', label: '钢铁冶炼业', category: '基础工业', mode: 'factory', baseKind: 5,
     inputs: ['原煤'], product: '钢材', defaultPrice: 28, upkeep: 22, capacity: 8,
@@ -70,7 +71,7 @@ export const INDUSTRY_CATALOG = {
   },
   woodwork: {
     key: 'woodwork', label: '木器家具制造', category: '轻工制造', mode: 'factory', baseKind: 5,
-    inputs: ['木材'], product: '家具', defaultPrice: 24, upkeep: 12, capacity: 6,
+    inputs: ['木材'], product: '家具', defaultPrice: GOODS_PRICES.家具, upkeep: 12, capacity: 6,
     audienceLabel: '新房业主、超市、民宿与办公楼',
     services: ['实木家具定制', '原木家居', '榫卯工艺木器'],
     suffixes: ['木器厂', '实木家具坊', '木业工坊', '家居制造厂'],
@@ -113,7 +114,7 @@ export const INDUSTRY_CATALOG = {
   },
   pet_feed: {
     key: 'pet_feed', label: '宠物营养食品', category: '宠物经济', mode: 'factory', baseKind: 6,
-    inputs: ['面粉', '蔬菜'], product: '宠物粮', defaultPrice: 11, upkeep: 10, capacity: 6,
+    inputs: ['面粉', '蔬菜'], product: '宠物粮', defaultPrice: GOODS_PRICES.宠物粮, upkeep: 10, capacity: 6,
     audienceLabel: '宠物店与全城养宠居民',
     services: ['天然犬猫粮', '宠物冻干零食'],
     suffixes: ['宠粮工坊', '宠物营养厂'],

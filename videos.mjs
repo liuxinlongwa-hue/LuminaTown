@@ -27,6 +27,26 @@ const PERSONAS = [
   '艺术策展人', '市井观察员', '生活美学博主', '创业实干派',
 ];
 
+const TOPIC_BUCKETS = [
+  ['饮食琐事', /饿|便当|面包|热饭|热菜|先吃|吃饱|早餐|晚饭|食堂|下厨|做饭/],
+  ['疲劳休息', /太累|发软|硬撑|腿沉|歇一会|休息|熬夜|困|没劲/],
+  ['商业合作', /合作|推广|商单|探店|投流|欢迎.*来|回馈|正常营业/],
+  ['治安事件', /嫌疑|失窃|偷窃|报警|曝光|通缉|抓现行|判刑/],
+  ['情感家庭', /约会|恋爱|心动|伴侣|分手|离婚|相亲|家人|孩子/],
+  ['医疗健康', /医院|挂号|看病|生病|受伤|康复|医生|发烧|头晕/],
+  ['工作手艺', /上班|加班|项目|手艺|维修|编程|创作|订单|顾客|店里|账本/],
+  ['休闲运动', /公园|散步|跑步|健身|电竞|钓鱼|电影|音乐|读书|图书馆|骑行/],
+];
+function normalizeText(s){return String(s||'').toLowerCase().replace(/[\s，。、！？：；,.!?:;（）()【】\[\]“”"'《》—\-…]/g,'')}
+function bigramSet(s){const chars=[...normalizeText(s)],out=new Set();for(let i=0;i+1<chars.length;i++)out.add(chars[i]+chars[i+1]);return out}
+function similarText(a,b){
+  const na=normalizeText(a),nb=normalizeText(b);if(!na||!nb)return false;if(na===nb)return true;
+  const A=bigramSet(a),B=bigramSet(b);if(!A.size||!B.size)return false;
+  let hit=0;for(const x of A)if(B.has(x))hit++;
+  return 2*hit/(A.size+B.size)>=(Math.min(na.length,nb.length)<=8?.72:.76);
+}
+function topicBuckets(text){return TOPIC_BUCKETS.filter(([,re])=>re.test(String(text||''))).map(([k])=>k)}
+
 export const AD_TIERS = {
   affordable: { label: '亲民阶梯', basic: 15, targeted: 45, viewsPerYuan: 4.5 },
   standard:   { label: '标准竞价', basic: 30, targeted: 85, viewsPerYuan: 3.0 },
@@ -81,6 +101,8 @@ export function ensureVideos(w) {
     saturatedTags: [],
     hotTopicOverride: null,
   };
+  w.videoPlatform.blockedDrafts ??= [];
+  w.videoPlatform.saturatedTopics ??= [];
   w.onlineRomances ??= [];
   w._vidSeq ??= w.videos.length + 1;
   return w;
@@ -106,7 +128,7 @@ export function refreshPlatformTrends(w) {
   const trends = [];
   for (const item of tagMap.values()) {
     const ratio = item.count / total;
-    const isSat = item.count >= 4 && ratio >= 0.28;
+    const isSat = item.count >= 3 && ratio >= 0.26;
     if (isSat) saturated.push(item.tag);
     trends.push({
       tag: item.tag,
@@ -119,6 +141,9 @@ export function refreshPlatformTrends(w) {
   }
   trends.sort((a, b) => (a.saturated === b.saturated ? b.avgScore - a.avgScore : (a.saturated ? 1 : -1)));
   vp.saturatedTags = saturated;
+  const topicCounts=new Map();
+  for(const v of recent.filter(v=>(w.t-(v.t||0))<=1440))for(const key of topicBuckets(`${v.title||''} ${v.caption||''}`))topicCounts.set(key,(topicCounts.get(key)||0)+1);
+  vp.saturatedTopics=[...topicCounts].filter(([,count])=>count>=2).map(([topic])=>topic);
   vp.trendingTopics = trends.slice(0, 6);
 
   // 更新每条视频的同质化限流标志与基础推荐分
@@ -171,7 +196,18 @@ export function publishVideo(w, {
   subjectId = null, exposureTone = null, eventId = null,
 }, log = null) {
   ensureVideos(w);
-  if (!title?.trim() || !caption?.trim() || w.videos.some(v => v.title === title && w.t - v.t < 360)) return null;
+  const cleanTitle=String(title||'').trim(),cleanCaption=String(caption||'').trim();
+  if(!cleanTitle||!cleanCaption)return null;
+  const recent=w.videos.filter(v=>w.t-(v.t||0)<=3*1440).slice(0,30);
+  const buckets=topicBuckets(cleanTitle+' '+cleanCaption);
+  let blocked=null;
+  if(recent.some(v=>similarText(cleanTitle,v.title)||similarText(cleanCaption,v.caption)))blocked='标题或正文与近期帖子过于相似';
+  else if(!eventId&&buckets.some(k=>recent.filter(v=>w.t-(v.t||0)<=1440&&topicBuckets(`${v.title||''} ${v.caption||''}`).includes(k)).length>=2))blocked='同一题材近24小时已发布2条，自动拦截重复内容';
+  if(blocked){
+    w.videoPlatform.blockedDrafts.push({t:w.t,title:cleanTitle.slice(0,40),reason:blocked});
+    if(w.videoPlatform.blockedDrafts.length>8)w.videoPlatform.blockedDrafts.splice(0,w.videoPlatform.blockedDrafts.length-8);
+    return null;
+  }
   const author = authorId != null ? w.people?.[authorId] : null;
   if (author) {
     ensureCreatorProfile(author);
@@ -186,8 +222,8 @@ export function publishVideo(w, {
     authorPersona: author?.creatorPersona || '市井观察员',
     authorFollowers: author?.followers?.length || 0,
     city,
-    title: String(title).slice(0, 40),
-    caption: String(caption || title).slice(0, 110),
+    title: cleanTitle.slice(0, 40),
+    caption: cleanCaption.slice(0, 110),
     tag,
     intent: (/突然.*变|严重不符|天气预报|反常|异常|起死回生|神秘|虚拟|真人|上帝|世界真相|怪事|抓现行|头奖/.test(`${title} ${caption}`) && !['business', 'recruit', 'sponsored', 'rescue', 'compete'].includes(intent)) ? 'mystery' : intent,
     intentLabel: INTENT_LABELS[intent] || '生活记录',
@@ -243,6 +279,8 @@ export function addPostComment(w, v, p, text, log) {
   if (!v || !p || p.dead || p.prison?.until > w.t || p.id === v.authorId ||
       typeof text !== 'string' || !text.trim() || v.comments.some(c => c.id === p.id)) return false;
   const body = text.trim().slice(0, 80);
+  const recentComments=w.videos.flatMap(x=>(x.comments||[]).filter(c=>w.t-(c.t||0)<=2880));
+  if(recentComments.some(c=>similarText(body,c.text)))return false;
   v.comments.push({id:p.id,name:p.name,job:p.job,text:body,ai:true,t:w.t});
   log('短视频', p.name + ' 评论了《' + v.title + '》', p, null, v.placeId);
   return true;
@@ -296,9 +334,10 @@ export function videoSystem(w, log, {ask,observe,schedule}) {
   ensureVideos(w);
   const queue = [];
   leads.set(w, queue);
-  let pending = false, nextAt;
+  let pending = false, nextAt, lastPostAt;
   function tick() {
-    if(!ask?.posts&&queue.length&&w.t%24===6&&!w.network?.outage){
+    const aiPosts=!!ask?.posts&&ask.postsEnabled?.()!==false
+    if(!aiPosts&&queue.length&&w.t%24===6&&!w.network?.outage){
       const index=queue.findIndex(topic=>topic.eventId);
       if(index>=0){
         const topic=queue.splice(index,1)[0];
@@ -307,17 +346,20 @@ export function videoSystem(w, log, {ask,observe,schedule}) {
         if(published&&event)observe.record(event,w.people[topic.authorId],'公开发布现场记录');
       }
     }
-    if (pending || w.speed>5 || w.network?.outage || !ask?.posts ||
-        (nextAt==null?w.videos.length&&w.t%24!==6:w.t<nextAt)) return;
+    const interval=Math.max(24,Math.round(Number(w.aiPostIntervalMinutes??72)||72))
+    const routineDue=nextAt==null?(w.videos.length===0||w.t%interval===6):w.t>=nextAt
+    const eventReady=(lastPostAt==null||w.t>=lastPostAt+24)&&(w.videos.length===0||w.t%24===6)
+    const eventTopic=eventReady?queue.find(topic=>topic.eventId):undefined
+    if (pending || w.speed>5 || w.network?.outage || !aiPosts || !(eventTopic||routineDue)) return;
+    const topic=eventTopic||queue.find(topic=>!topic.eventId)
     const candidates = w.people.filter(p => !p.dead && !(p.prison?.until > w.t) &&
       !p.emergency && p.age >= 13 && !['睡觉','午睡'].includes(p.action));
     if (!candidates.length) return;
-    const topic = queue[0];
     const start = Math.floor(w.t / 24) * 6 % candidates.length;
     const viewers = [...candidates.slice(start), ...candidates.slice(0,start)].slice(0,6);
     const author = topic?.authorId == null ? null : candidates.find(p => p.id === topic.authorId);
     if (author && !viewers.includes(author)) viewers.unshift(author);
-    const posts = w.videos.slice(0,12);
+    const posts = w.videos.slice(0,10);
     const boost=(AD_TIERS[w.videoPlatform.adTier]||AD_TIERS.affordable).basic, fee=20;
     const shopId=[0,3,45,46,47,49,...(w.plots||[]).filter(l=>l.kind>=3&&l.open&&!l.closed).map(l=>l.id)]
       .find(id=>w.shops[id]?.cash>=boost+fee+90&&
@@ -326,11 +368,10 @@ export function videoSystem(w, log, {ask,observe,schedule}) {
     const creators=viewers.filter(p=>p.age>=18&&p.id!==owner).map(p=>p.id);
     const offer=shop&&creators.length?{shopId,shopName:(w.plots||[]).find(l=>l.id===shopId)?.name||({0:'超市',3:'餐厅',45:'咖啡馆',46:'健身房',47:'旅店',49:'宠物店'})[shopId],fee,boost,creators}:null;
     pending = true;
-    nextAt=w.t+24;
     const accepted = ask.posts(topic, viewers, posts, result => {
       pending = false;
       if (!result || typeof result !== 'object') return;
-      if (topic && queue[0] === topic) queue.shift();
+      const index=queue.indexOf(topic);if(index>=0)queue.splice(index,1);
       const post = result.post, campaign=result.campaign;
       const writer = viewers.find(p => p.id === post?.authorId && !p.dead && !(p.prison?.until > w.t));
       if (writer && post.intent!=='sponsored' && typeof post.title === 'string' && typeof post.caption === 'string') {
@@ -416,7 +457,8 @@ export function videoSystem(w, log, {ask,observe,schedule}) {
       }
       refreshPlatformTrends(w);
     },offer);
-    if (accepted !== true) {pending = false;nextAt=w.t+(accepted==='wait'?1:4);}
+    if (accepted === true) {lastPostAt=w.t;nextAt=w.t+interval;}
+    else {pending = false;if(!eventTopic)nextAt=w.t+(accepted==='wait'?1:4);}
   }
   return {tick};
 }

@@ -64,14 +64,33 @@ function hexOf(c) { return '#' + colorOf(c).getHexString(); }
 // 只有车灯、警灯、光束、涟漪这类需要逐车/逐帧调 emissive/opacity 的材质才单独 new。
 // ---------------------------------------------------------------------------
 const PAINT_MAT = new THREE.MeshStandardMaterial({
-  vertexColors: true, roughness: 0.82, metalness: 0.0,
+  vertexColors: true, roughness: 0.72, metalness: 0.02,
 });
-const VEHICLE_MAT = new THREE.MeshStandardMaterial({
-  vertexColors: true, roughness: 0.5, metalness: 0.05,
+const VEHICLE_MAT = new THREE.MeshPhysicalMaterial({
+  vertexColors: true, roughness: 0.30, metalness: 0.22,
+  clearcoat: 0.85, clearcoatRoughness: 0.16,
 });
 const PROP_MAT = new THREE.MeshStandardMaterial({
-  vertexColors: true, roughness: 0.7, metalness: 0.02,
+  vertexColors: true, roughness: 0.78, metalness: 0.02,
 });
+let _aoTex = null, _aoGeo = null;
+function contactShadowMesh(rx = 12, rz = 22, opacity = 0.36) {
+  if (!_aoTex && typeof document !== 'undefined') {
+    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 64;
+    const cx = cv.getContext('2d');
+    const gr = cx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    gr.addColorStop(0, 'rgba(18,24,20,0.85)');
+    gr.addColorStop(0.55, 'rgba(18,24,20,0.38)');
+    gr.addColorStop(1, 'rgba(18,24,20,0)');
+    cx.fillStyle = gr; cx.fillRect(0, 0, 64, 64);
+    _aoTex = new THREE.CanvasTexture(cv);
+  }
+  if (!_aoGeo) { _aoGeo = new THREE.PlaneGeometry(2, 2); _aoGeo.rotateX(-PI / 2); }
+  const mat = new THREE.MeshBasicMaterial({ map: _aoTex, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
+  const m = new THREE.Mesh(_aoGeo, mat);
+  m.scale.set(rx, 1, rz); m.position.y = 0.28; m.renderOrder = 1;
+  return m;
+}
 
 // 通用基础几何缓存（只缓存「单位」件；变换在 applyMatrix4 前 clone，不会污染缓存）
 const GEO_BANK = new Map();
@@ -150,6 +169,35 @@ class PaintPart {
   box(color, x, y, z, w, h, d, o = {}) {
     const g = UNIT_BOX();
     return this._add(g, color, M4(x, y, z, o.rx || 0, o.ry || 0, o.rz || 0, w, h, d), o.slot);
+  }
+
+  /** 车顶/座舱梯形棱柱：底宽大、顶宽小，可带前后偏移，生成真实倾斜的 A/C 柱与平直车顶面。 */
+  prism(color, x, y, z, w, h, d, topW = w, topD = d, o = {}) {
+    const k = [w, h, d, topW, topD, o.topShift || 0].map(v => Math.round(v * 100) / 100).join('_');
+    const g = unitGeo('pr_' + k, () => {
+      const bx = w / 2, tX = topW / 2, bz = d / 2, tz = topD / 2, hy = h / 2, sh = o.topShift || 0;
+      const p = [
+        -bx, -hy, -bz,  bx, -hy, -bz,  bx, -hy, bz,  -bx, -hy, bz,
+        -tX,  hy, sh - tz,  tX,  hy, sh - tz,  tX,  hy, sh + tz,  -tX,  hy, sh + tz,
+      ];
+      const idx = [
+        0, 1, 2, 0, 2, 3,       // 底面
+        4, 7, 6, 4, 6, 5,       // 顶面
+        3, 2, 6, 3, 6, 7,       // 车头斜面 +z
+        1, 0, 4, 1, 4, 5,       // 车尾斜面 -z
+        0, 3, 7, 0, 7, 4,       // 左侧 -x
+        2, 1, 5, 2, 5, 6,       // 右侧 +x
+      ];
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+      geo.setIndex(idx);
+      // 每个面独立顶点，保持车顶/Pillar 折线清晰，不产生跨面的怪异圆滑高光。
+      const flat = geo.toNonIndexed();
+      flat.computeVertexNormals();
+      geo.dispose();
+      return flat;
+    });
+    return this._add(g, color, M4(x, y, z, o.rx || 0, o.ry || 0, o.rz || 0, 1, 1, 1), o.slot);
   }
 
   /** 竖直圆柱（中心在 x,y,z；rt 顶半径 rb 底半径） */
@@ -1387,6 +1435,22 @@ function makePhone(ud) {
   return { g };
 }
 
+function makeRoomDish(ud, cup) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.CylinderGeometry(cup ? 1.25 : 2.7, cup ? 1.05 : 1.6, cup ? 2.8 : 1.25, 10),
+    new THREE.MeshStandardMaterial({ color: cup ? '#548fa8' : '#eee8da', roughness: .65 })
+  );
+  const top = new THREE.Mesh(
+    new THREE.CylinderGeometry(cup ? 1.04 : 2.35, cup ? 1.04 : 2.35, .16, 10),
+    new THREE.MeshStandardMaterial({ color: cup ? '#9ed3dc' : '#b08251', roughness: .75 })
+  );
+  top.position.y = cup ? 1.28 : .58;
+  g.add(body, top);g.position.set(0,-1,0);g.rotation.x = -1.1;
+  (cup ? ud.handR : ud.handL).add(g);
+  return { g };
+}
+
 function makeBook(ud) {
   const g = new THREE.Group();
   g.name = 'book';
@@ -1646,7 +1710,7 @@ function resolvePoseState(p, opts) {
   if (/急救|抢救|心肺复苏/.test(action)) {
     return { state: /医|护士|急救/.test(job) ? 'cpr' : 'faint', phaseTag: '', moving: false };
   }
-  if (/睡觉|午睡|熟睡|准备睡觉/.test(action) && !moving) return { state: 'sleep', phaseTag: '', moving: false };
+  if (/睡觉|午睡|熟睡|准备睡觉/.test(action) && !moving && !(opts?.inside && opts?.canSleep === false)) return { state: 'sleep', phaseTag: '', moving: false };
   // —— AI 动作词表：更多生活动作（轮椅/如厕/小便/开车/蹲下/理货）映射到已有骨骼姿态 ——
   if (p.mobility==='wheelchair' && p.path || /轮椅/.test(action)) return { state: 'sit', phaseTag: 'wheelchair', moving: false };
   if (/蹲下|蹲着|蹲厕|蹲马桶|如厕|上厕所/.test(action)) return { state: 'squat', phaseTag: 'toilet', moving: false };
@@ -1709,7 +1773,7 @@ function resolvePoseState(p, opts) {
     else if (/拖地/.test(action)) state = 'mop';
     else if (/织毛衣/.test(action)) state = 'knit';
     else if (/缝补/.test(action)) state = 'sew';
-    else if (/赛车|开黑|打游戏|下棋|打牌/.test(action)) state = 'sit';
+    else if (/赛车|开黑|打游戏|下棋|打牌|看电视|手机|刷视频|坐下|歇一会|小憩/.test(action)) state = 'sit';
     else if (/坐着|坐在|歇息|小憩|休息片刻|打盹/.test(action)) state = 'sit';
     else if (/巡逻|站岗|出警|执勤|追捕|抓捕|灭火|救火|勘查|调查/.test(action)) state = 'duty';
     else if (/工作|上班|上课|值班|看诊|诊病|煮|做饭|烘焙|烹|制作|收银|理货|摆摊|卖|播种|采摘|挤奶|喂|浇|耕|训练|健身|锻炼/.test(action)) state = 'work';
@@ -2502,6 +2566,7 @@ export function animatePerson3D(group, p, timeSec, dt, opts) {
       state = /你好|再见|回见|拜拜|招呼|早安|晚安/.test(opts.speech) ? 'wave' : 'talk';
     }
   }
+  if (opts.seated && state === 'idle') state = 'sit';
   const key = state + (r.phaseTag ? ':' + r.phaseTag : '');
   if (anim.state !== key) { anim.state = key; anim.t = 0; } else anim.t += dt;
   const t = anim.t;
@@ -2524,7 +2589,17 @@ export function animatePerson3D(group, p, timeSec, dt, opts) {
     else if (/[?？]/.test(opts.speech)) { tg.headRZ=.18; tg.elbowLX=-1.45; tg.armLZ=-.56; }
     else if (/[！!]|太好|开心/.test(opts.speech)) { tg.armLX=-1.1; tg.armLZ=-.72; tg.elbowLX=-.9; }
   }
+  if (opts.seated && ['eat', 'drink', 'read', 'write', 'talk', 'wave', 'knit', 'sew'].includes(state)) {
+    tg.rigY = -8.2; tg.legLX = tg.legRX = -1.42; tg.kneeLX = tg.kneeRX = 1.42;
+  }
   hideAllProps(ud);
+  if (state === 'eat') ensureProp(ud,'bowl',u=>makeRoomDish(u,false)).g.visible = true;
+  if (state === 'drink') ensureProp(ud,'cup',u=>makeRoomDish(u,true)).g.visible = true;
+  if (state === 'sit' && /手机|刷视频/.test(p.action || '')) {
+    ensureProp(ud, 'phone', makePhone).g.visible = true;
+    tg.headRX = .43;
+    tg.armRX = -.72; tg.armRZ = -.21; tg.elbowRX = -1.46;
+  }
   if(opts.listening&&!opts.moving)tg.headRX=.08+.09*Math.sin(t*4);
   if(opts.carrying && r.phaseTag!=='wheelchair'){
     const bag=ensureProp(ud,'shoppingBag',u=>{
@@ -2837,14 +2912,14 @@ function animateStroller(group, p, timeSec, dt, opts) {
 }
 
 // ============================================================================
-// 七、车辆：轿车 / 警车 / 救护车 / 消防车 / 货车 / 公交 / 出租 / 自行车
+// 七、车辆：12 类乘用车（含圆顶迷你、海豚流线、超跑、旅行、行政、豪华、SUV、掀背、皮卡）/ 警车 / 救护车 / 消防车 / 货车 / 公交 / 出租 / 自行车
 //    createVehicle3D(kind, color) → THREE.Group（车头朝 +z，原点在车底中心）
 //    userData.wheels: 可绕 rotation.z 自转的车轮组；crank 供自行车踩踏
 // ============================================================================
 export function createVehicle3D(kind = 'sedan', color = '#c4553f') {
   const g = new THREE.Group();
   g.name = 'vehicle-' + kind;
-  const wheels = [];
+  const wheels = [], frontWheels = [];
   const bodyColor = /^#[0-9a-f]{6}$/i.test(color || '') ? color : '#c4553f';
   const dark = '#25292e', chrome = '#b8c0c8', pane = '#6f9db5';
   const part = new PaintPart();
@@ -2861,13 +2936,14 @@ export function createVehicle3D(kind = 'sedan', color = '#c4553f') {
     for (let i = 0; i < 4; i++) b.box('#eef2f4', 0, 0, 0, r * 1.05, thick * .26, .3, { rz: i * PI / 4 });
     spin.add(b.mesh(PROP_MAT, { shadow: false }));
     wheels.push(spin);
+    if (z > 0) frontWheels.push(wrap);
     return spin;
   };
 
   const glass = (b, x, y, z, w, h, d) => b.box(pane, x, y, z, w, h, d, {});
   const lamps = (frontZ, y, halfW, backZ) => {
-    const fm = solid('#fff8d6', { emissive: '#ffe99c', ei: .9 });
-    const tm = solid('#ff3b30', { emissive: '#ff281e', ei: .55 });
+    const fm = new THREE.MeshStandardMaterial({ color: '#fff8d6', roughness: 0.35, emissive: '#ffe99c', emissiveIntensity: .9 });
+    const tm = new THREE.MeshStandardMaterial({ color: '#ff3b30', roughness: 0.35, emissive: '#ff281e', emissiveIntensity: .55 });
     // 柔光渐变车灯地面光锥（夜晚自动点亮，绝不生硬发黄）
     if (!createVehicle3D._beamTex) {
       const cv = document.createElement('canvas'); cv.width = 64; cv.height = 128;
@@ -2889,7 +2965,7 @@ export function createVehicle3D(kind = 'sedan', color = '#c4553f') {
     for (const sx of [-halfW, halfW]) {
       const hl = new THREE.Mesh(UNIT_BOX(), fm); hl.scale.set(3.6, 2.2, 1.1); hl.position.set(sx, y, frontZ); g.add(hl);
       const tl = new THREE.Mesh(UNIT_BOX(), tm); tl.scale.set(3.8, 1.9, 1.1); tl.position.set(sx, y, backZ); g.add(tl);
-      const bm = new THREE.Mesh(beamGeo, beamMat); bm.position.set(sx * 0.85, 0.75, frontZ + 19); bm.renderOrder = 3; g.add(bm);
+      const bm = new THREE.Mesh(beamGeo, beamMat); bm.position.set(sx * 0.85, 0.95, frontZ + 19); bm.renderOrder = 3; g.add(bm);
     }
     g.headMat = fm; g.tailMat = tm; g.headBeamMat = beamMat;
     return { fm, tm, beamMat };
@@ -2927,7 +3003,7 @@ export function createVehicle3D(kind = 'sedan', color = '#c4553f') {
     // 车灯 / 车铃
     const bl = new THREE.Mesh(UNIT_SPHERE(8, 6), solid('#ffe7a4', { emissive: '#ffd56e', ei: .75 }));
     bl.scale.set(1.25, 1.25, 1.0); bl.position.set(0, 13.4, 10.9); g.add(bl);
-    g.userData = { wheels, crank, kind, headMats: [], beacons: [] };
+    g.userData = { wheels, frontWheels, crank, kind, headMats: [], beacons: [] };
     g.add(part.mesh(VEHICLE_MAT));
     g.traverse(o => { if (o.isMesh) o.castShadow = true; });
     return g;
@@ -2945,15 +3021,15 @@ export function createVehicle3D(kind = 'sedan', color = '#c4553f') {
     addWheel(-9.2, 4.3, -11.5, 4.2, 2.5); addWheel(9.2, 4.3, -11.5, 4.2, 2.5);
     addWheel(-9.2, 4.3, 11.5, 4.2, 2.5); addWheel(9.2, 4.3, 11.5, 4.2, 2.5);
     if (kind === 'police') {
-      const red = solid('#ff3b30', { emissive: '#ff3b30', ei: .9 });
-      const blue = solid('#3b82f6', { emissive: '#3b82f6', ei: .9 });
+      const red = new THREE.MeshStandardMaterial({ color: '#ff3b30', roughness: 0.35, emissive: '#ff3b30', emissiveIntensity: .9 });
+      const blue = new THREE.MeshStandardMaterial({ color: '#3b82f6', roughness: 0.35, emissive: '#3b82f6', emissiveIntensity: .9 });
       const b1 = new THREE.Mesh(UNIT_BOX(), red); b1.scale.set(5.2, 2.2, 3.4); b1.position.set(-3.1, 19.7, -3.4); g.add(b1);
       const b2 = new THREE.Mesh(UNIT_BOX(), blue); b2.scale.set(5.2, 2.2, 3.4); b2.position.set(3.1, 19.7, -3.4); g.add(b2);
       part.box('#244266', 0, 11.0, 0, 20.4, 1.6, 33);
-      g.userData = { wheels, kind, beacons: [red, blue], headMats: [] };
+      g.userData = { wheels, frontWheels, kind, beacons: [red, blue], headMats: [] };
     } else {
       part.box('#f9f0c5', 0, 20.1, -2.6, 8.5, 2.6, 4.2);
-      g.userData = { wheels, kind, beacons: [], headMats: [] };
+      g.userData = { wheels, frontWheels, kind, beacons: [], headMats: [] };
     }
     lamps(19.1, 9.8, 7.2, -19.1);
     g.add(part.mesh(VEHICLE_MAT));
@@ -2973,12 +3049,12 @@ export function createVehicle3D(kind = 'sedan', color = '#c4553f') {
     part.box('#3974a8', 0, 19.5, 12.0, 18, 1.2, 12);
     addWheel(-9.8, 4.5, -12.5, 4.4, 2.6); addWheel(9.8, 4.5, -12.5, 4.4, 2.6);
     addWheel(-9.8, 4.5, 12.5, 4.4, 2.6); addWheel(9.8, 4.5, 12.5, 4.4, 2.6);
-    const red = solid('#ff3b30', { emissive: '#ff3b30', ei: .9 });
-    const blue = solid('#3b82f6', { emissive: '#3b82f6', ei: .9 });
+    const red = new THREE.MeshStandardMaterial({ color: '#ff3b30', roughness: 0.35, emissive: '#ff3b30', emissiveIntensity: .9 });
+    const blue = new THREE.MeshStandardMaterial({ color: '#3b82f6', roughness: 0.35, emissive: '#3b82f6', emissiveIntensity: .9 });
     const b1 = new THREE.Mesh(UNIT_BOX(), red); b1.scale.set(4.6, 2.4, 3.6); b1.position.set(-3, 21.0, 6); g.add(b1);
     const b2 = new THREE.Mesh(UNIT_BOX(), blue); b2.scale.set(4.6, 2.4, 3.6); b2.position.set(3, 21.0, 6); g.add(b2);
     lamps(22.3, 8.8, 7.2, -18.4);
-    g.userData = { wheels, kind, beacons: [red, blue] };
+    g.userData = { wheels, frontWheels, kind, beacons: [red, blue] };
     g.add(part.mesh(VEHICLE_MAT));
     g.traverse(o => { if (o.isMesh) o.castShadow = true; });
     return g;
@@ -2998,12 +3074,12 @@ export function createVehicle3D(kind = 'sedan', color = '#c4553f') {
     addWheel(-10.6, 5.0, -15, 5.0, 2.8); addWheel(10.6, 5.0, -15, 5.0, 2.8);
     addWheel(-10.6, 5.0, -3, 5.0, 2.8); addWheel(10.6, 5.0, -3, 5.0, 2.8);
     addWheel(-10.6, 5.0, 22, 4.6, 2.8); addWheel(10.6, 5.0, 22, 4.6, 2.8);
-    const red = solid('#ff3b30', { emissive: '#ff3b30', ei: .9 });
-    const blue = solid('#3b82f6', { emissive: '#3b82f6', ei: .9 });
+    const red = new THREE.MeshStandardMaterial({ color: '#ff3b30', roughness: 0.35, emissive: '#ff3b30', emissiveIntensity: .9 });
+    const blue = new THREE.MeshStandardMaterial({ color: '#3b82f6', roughness: 0.35, emissive: '#3b82f6', emissiveIntensity: .9 });
     const b1 = new THREE.Mesh(UNIT_BOX(), red); b1.scale.set(4.8, 2.4, 3.6); b1.position.set(-3.2, 22.2, 11); g.add(b1);
     const b2 = new THREE.Mesh(UNIT_BOX(), blue); b2.scale.set(4.8, 2.4, 3.6); b2.position.set(3.2, 22.2, 11); g.add(b2);
     lamps(27.15, 11.5, 8.4, -24.15);
-    g.userData = { wheels, kind, beacons: [red, blue] };
+    g.userData = { wheels, frontWheels, kind, beacons: [red, blue] };
     g.add(part.mesh(VEHICLE_MAT));
     g.traverse(o => { if (o.isMesh) o.castShadow = true; });
     return g;
@@ -3018,7 +3094,7 @@ export function createVehicle3D(kind = 'sedan', color = '#c4553f') {
     addWheel(-10.4, 4.8, -17, 4.8, 2.8); addWheel(10.4, 4.8, -17, 4.8, 2.8);
     addWheel(-10.4, 4.8, 17, 4.8, 2.8); addWheel(10.4, 4.8, 17, 4.8, 2.8);
     lamps(27.2, 7.2, 8.3, -27.2);
-    g.userData = { wheels, kind, beacons: [] };
+    g.userData = { wheels, frontWheels, kind, beacons: [] };
     g.add(part.mesh(VEHICLE_MAT));
     g.traverse(o => { if (o.isMesh) o.castShadow = true; });
     return g;
@@ -3032,27 +3108,262 @@ export function createVehicle3D(kind = 'sedan', color = '#c4553f') {
     part.box('#8d623a', 0, 22.8, -11, 22.8, 1.3, 30.4);
     for (const sx of [-11.4, 11.4]) part.box('#7d552f', sx, 14.0, -11, .5, 3.2, 28);
     addWheel(-9.9, 4.7, -18, 4.6, 2.7); addWheel(9.9, 4.7, -18, 4.6, 2.7);
-    addWheel(-9.9, 4.7, 15.5, 4.6, 2.7); addWheel(9.9, 4.7, 15.5, 4.6, 2.7);
-    addWheel(-9.9, 4.7, 24, 4.2, 2.5); addWheel(9.9, 4.7, 24, 4.2, 2.5);
+    addWheel(-9.9, 4.7, -7.5, 4.6, 2.7); addWheel(9.9, 4.7, -7.5, 4.6, 2.7);
+    addWheel(-9.9, 4.5, 16.5, 4.4, 2.5); addWheel(9.9, 4.5, 16.5, 4.4, 2.5);
     lamps(23.6, 9.2, 7.2, -26.1);
-    g.userData = { wheels, kind, beacons: [] };
+    g.userData = { wheels, frontWheels, kind, beacons: [] };
     g.add(part.mesh(VEHICLE_MAT));
     g.traverse(o => { if (o.isMesh) o.castShadow = true; });
     return g;
   }
 
-  // 默认轿车（含颜色差异化）
-  part.box(bodyColor, 0, 9.4, 0, 20, 6.4, 38);
-  part.box(bodyColor, 0, 14.0, -2.6, 16.6, 6.4, 18.4);
-  part.box(shadeHex(bodyColor, -.16), 0, 17.1, -2.6, 14.7, .9, 15.4);
-  glass(part, 0, 14.0, 6.4, 13.4, 4.4, 1.1);
-  glass(part, 0, 14.0, -11.6, 13.6, 4.2, 1.1);
-  for (const sx of [-8.15, 8.15]) glass(part, sx, 14.1, -2.6, .8, 4.0, 14.2);
-  for (const sx of [-9.8, 9.8]) part.box(dark, sx, 4.8, 0, .45, 1.4, 28);
-  addWheel(-9.1, 4.2, -11.5, 4.2, 2.5); addWheel(9.1, 4.2, -11.5, 4.2, 2.5);
-  addWheel(-9.1, 4.2, 11.5, 4.2, 2.5); addWheel(9.1, 4.2, 11.5, 4.2, 2.5);
-  lamps(19.1, 9.6, 7.2, -19.1);
-  g.userData = { wheels, kind: 'sedan', beacons: [] };
+  const style = ['dome', 'dolphin', 'ferrari', 'audi_wagon', 'benz', 'rolls', 'chery_suv', 'kia_hatch', 'pickup', 'suv', 'wagon', 'sedan'].includes(kind) ? kind : 'sedan';
+  const shadowBody = shadeHex(bodyColor, -.16), deepBody = shadeHex(bodyColor, -.34), lightBody = shadeHex(bodyColor, .42);
+  const addFour = (frontZ, rearZ, r = 4.2, thick = 2.45, halfW = 9.0) => {
+    addWheel(-halfW, r, rearZ, r, thick); addWheel(halfW, r, rearZ, r, thick);
+    addWheel(-halfW, r, frontZ, r, thick); addWheel(halfW, r, frontZ, r, thick);
+  };
+  const belt = (sx, y, z, len, color = chrome) => part.box(color, sx, y, z, .24, .28, len, {});
+
+  if (style === 'dome') {
+    // MINI 风格紧凑圆角车：短机舱、直立梯形座舱与整块对比车顶；车顶是完整平面，不再出现圆形补片。
+    part.prism(bodyColor, 0, 9.0, 0, 19.6, 6.0, 35.8, 19.0, 33.8, {});
+    part.ell(bodyColor, 0, 9.0, 17.0, 8.9, 3.0, .92, { seg: 16, rings: 8 });
+    part.ell(bodyColor, 0, 9.0, -17.0, 8.9, 3.0, .92, { seg: 16, rings: 8 });
+    part.box(shadowBody, 0, 5.95, 0, 18.6, 1.0, 33.4, {});
+    part.prism(bodyColor, 0, 14.1, -1.8, 17.2, 5.9, 22.4, 14.6, 16.6, { topShift: -.25 });
+    part.prism(shadowBody, 0, 17.2, -2.0, 14.8, .42, 17.0, 14.2, 16.0, {});
+    part.box(pane, 0, 14.55, 9.22, 13.2, 4.05, .72, { rx: -.22 });
+    part.box(pane, 0, 14.45, -12.95, 13.3, 3.9, .72, { rx: .18 });
+    for (const sx of [-8.25, 8.25]) {
+      part.box(pane, sx, 14.5, 2.5, .68, 3.9, 5.45, {});
+      part.box(pane, sx, 14.5, -4.35, .68, 3.9, 5.45, {});
+      part.box(bodyColor, sx * 1.01, 14.5, -.9, .72, 4.05, .55, {});
+      part.box(bodyColor, sx * 1.11, 13.45, 5.5, 1.8, 1.0, 1.2, {});
+      belt(sx < 0 ? -9.86 : 9.86, 11.65, -.1, 26.0);
+    }
+    // 圆角小格栅、三横条与圆形灯组位置，保留 MINI 的紧凑表情但不放真实车标。
+    part.box('#27343b', 0, 9.15, 17.7, 8.2, 3.15, .34, {});
+    for (const y of [8.25, 9.15, 10.05]) part.box(chrome, 0, y, 17.9, 7.2, .2, .16, {});
+    part.box(chrome, 0, 6.3, 17.75, 13.2, .9, .9, {});
+    part.box(chrome, 0, 6.3, -17.75, 13.2, .9, .9, {});
+    addFour(11.25, -11.15, 4.2, 2.5, 8.85);
+    lamps(18.1, 9.3, 7.0, -18.1);
+  } else if (style === 'dolphin') {
+    // 海豚式流线两厢：海洋美学曲面、悬浮深色车顶和短前后悬。
+    part.prism(bodyColor, 0, 9.2, -.2, 19.8, 6.0, 37.5, 19.2, 35.4, { topShift: -.2 });
+    part.ell(bodyColor, 0, 9.2, 18.45, 9.0, 2.95, 1.0, { seg: 14, rings: 7 });
+    part.ell(bodyColor, 0, 9.2, -18.55, 9.0, 2.95, 1.0, { seg: 14, rings: 7 });
+    part.prism(bodyColor, 0, 14.3, -3.2, 16.4, 5.8, 25.5, 12.8, 17.4, { topShift: -1.8 });
+    part.prism(shadeHex(bodyColor, -.42), 0, 17.22, -5.0, 11.7, .28, 13.6, 10.9, 11.8, {});
+    part.box(pane, 0, 14.55, 6.9, 13.1, 4.4, .95, { rx: -.55 });
+    part.box(pane, 0, 14.45, -14.0, 13.4, 4.1, .95, { rx: .50 });
+    for (const sx of [-8.25, 8.25]) {
+      part.box(pane, sx, 14.55, -3.2, .7, 4.1, 16.2, {});
+      part.box(dark, sx * 1.012, 14.55, -3.5, .75, 4.2, .48, {});
+      belt(sx < 0 ? -9.75 : 9.75, 11.15, -.2, 30.5);
+    }
+    part.box(chrome, 0, 6.3, 18.95, 13.2, .65, 1.0, {});
+    part.box(chrome, 0, 6.3, -19.0, 13.2, .65, 1.0, {});
+    addFour(12.1, -12.2, 4.15, 2.4, 8.9);
+    lamps(18.95, 9.75, 7.05, -18.9);
+  } else if (style === 'ferrari') {
+    // 意式低趴超跑：楔形长车头、低矮溜背座舱、侧进气口与固定尾翼。
+    part.prism(bodyColor, 0, 8.0, -.2, 20.3, 4.5, 41.5, 19.4, 38.8, { topShift: -.1 });
+    part.ell(bodyColor, 0, 7.45, 19.45, 8.8, 2.35, .95, { seg: 16, rings: 7 });
+    part.ell(bodyColor, 0, 8.05, -19.7, 9.2, 2.75, .85, { seg: 16, rings: 7 });
+    part.prism(bodyColor, 0, 11.5, -1.8, 15.0, 3.8, 16.8, 10.6, 10.2, { topShift: -2.0 });
+    part.prism('#273741', 0, 13.44, -3.8, 9.9, .22, 9.2, 9.2, 8.2, {});
+    part.box(pane, 0, 11.75, 5.15, 12.8, 2.85, .82, { rx: -.72 });
+    part.box(pane, 0, 11.7, -8.35, 11.4, 2.45, .78, { rx: .62 });
+    for (const sx of [-7.35, 7.35]) {
+      part.box(pane, sx, 11.65, -1.7, .55, 2.15, 8.0, {});
+      part.box(dark, sx * 1.36, 8.35, -7.1, .35, 1.95, 5.3, {});
+    }
+    for (const sx of [-6.4, 6.4]) part.box(dark, sx, 10.9, -19.25, .62, 1.9, 1.25, {});
+    part.box(deepBody, 0, 12.05, -19.65, 17.5, .5, 2.15, {});
+    part.box(dark, 0, 5.68, 20.35, 17.6, .42, 1.6, {});
+    part.box('#8f2926', 0, 8.0, -20.42, 11.0, .42, .25, {});
+    // 后轮更宽，形成超跑常见的前小后大姿态。
+    addWheel(-9.18, 4.25, 12.7, 4.25, 2.65); addWheel(9.18, 4.25, 12.7, 4.25, 2.65);
+    addWheel(-9.25, 4.52, -12.4, 4.52, 2.78); addWheel(9.25, 4.52, -12.4, 4.52, 2.78);
+    lamps(20.55, 8.1, 7.25, -20.55);
+  } else if (style === 'audi_wagon') {
+    // 德系运动旅行车：修长平直车顶、三段侧窗、车顶行李架与低矮宽体。
+    part.prism(bodyColor, 0, 9.15, -.2, 20.0, 6.2, 41.5, 19.4, 39.5, {});
+    part.ell(bodyColor, 0, 9.15, 19.25, 8.9, 2.95, 1.0, { seg: 14, rings: 7 });
+    part.ell(bodyColor, 0, 9.15, -20.35, 9.0, 2.95, .85, { seg: 14, rings: 7 });
+    part.prism(bodyColor, 0, 14.0, -4.6, 16.8, 6.2, 32.0, 14.4, 27.0, { topShift: -1.1 });
+    part.prism(shadowBody, 0, 17.12, -5.7, 13.2, .26, 23.0, 12.4, 21.4, {});
+    for (const sx of [-6.0, 6.0]) part.box(chrome, sx, 17.45, -5.6, .52, .44, 22.0, {});
+    part.box(pane, 0, 14.2, 8.55, 13.8, 4.3, .95, { rx: -.45 });
+    part.box(pane, 0, 14.15, -18.35, 13.5, 4.1, .9, { rx: .25 });
+    for (const sx of [-8.32, 8.32]) {
+      for (const z of [2.45, -4.95, -12.15]) part.box(pane, sx, 14.1, z, .7, 4.0, 6.2, {});
+      for (const z of [-1.25, -8.6]) part.box(shadowBody, sx * 1.015, 14.1, z, .74, 4.05, .55, {});
+      belt(sx < 0 ? -9.95 : 9.95, 11.8, -4.6, 26.0);
+      part.box(dark, sx * 1.175, 4.78, -.2, .42, 1.25, 28.0, {});
+    }
+    addFour(12.8, -12.8, 4.25, 2.5, 9.0);
+    lamps(20.6, 9.55, 7.1, -20.8);
+  } else if (style === 'benz') {
+    // 德系行政轿车：长机舱、直瀑镀铬格栅、平直车顶与全景天窗。
+    part.prism(bodyColor, 0, 9.25, -.2, 19.9, 6.2, 42.0, 19.3, 41.0, {});
+    part.ell(bodyColor, 0, 9.25, 19.4, 8.9, 2.95, 1.0, { seg: 14, rings: 7 });
+    part.ell(bodyColor, 0, 9.25, -20.5, 8.95, 2.95, .85, { seg: 14, rings: 7 });
+    part.prism(bodyColor, 0, 13.75, -3.0, 16.5, 5.95, 21.0, 13.8, 14.6, { topShift: -.5 });
+    part.prism(shadowBody, 0, 16.78, -3.45, 13.4, .24, 13.4, 12.8, 12.4, {});
+    part.prism('#273640', 0, 16.93, -3.45, 5.7, .16, 6.5, 5.2, 5.8, {});
+    part.box(pane, 0, 14.0, 6.25, 13.5, 4.2, 1.0, { rx: -.34 });
+    part.box(pane, 0, 14.0, -11.65, 13.5, 4.05, .95, { rx: .30 });
+    for (const sx of [-8.15, 8.15]) {
+      part.box(pane, sx, 14.05, -2.8, .74, 3.95, 14.5, {});
+      part.box(shadowBody, sx * 1.012, 14.05, -2.8, .78, 4.0, .55, {});
+      belt(sx < 0 ? -9.96 : 9.96, 11.85, -3.0, 16.5);
+      part.box(chrome, sx * 1.235, 10.25, -.2, .26, .28, 34.0, {});
+      part.box(dark, sx * 1.195, 4.85, -.2, .4, 1.25, 28.5, {});
+    }
+    // 直瀑式进气格栅：保留行政车辨识度，不使用真实车标。
+    part.box(chrome, 0, 9.35, 21.0, 7.4, 4.1, .48, {});
+    part.box('#1d282d', 0, 9.35, 21.28, 6.2, 3.15, .25, {});
+    for (let i = -2; i <= 2; i++) part.box(chrome, i * 1.08, 9.35, 21.45, .27, 2.68, .16, {});
+    part.ell(chrome, 0, 12.65, 20.25, .34, .34, 1.1, { seg: 10, rings: 6 });
+    addFour(12.8, -12.8, 4.3, 2.5, 9.05);
+    lamps(21.05, 9.55, 7.35, -21.15);
+  } else if (style === 'rolls') {
+    // 英式长轴豪华轿车：长车头、高直瀑格栅、对开门腰线与双色正式车顶。
+    part.prism(bodyColor, 0, 9.4, -.3, 20.2, 6.5, 43.2, 19.5, 42.0, {});
+    part.ell(bodyColor, 0, 9.4, 20.0, 9.0, 3.05, 1.0, { seg: 14, rings: 7 });
+    part.ell(bodyColor, 0, 9.4, -21.1, 9.05, 3.05, .85, { seg: 14, rings: 7 });
+    part.prism(bodyColor, 0, 14.3, -4.2, 17.0, 6.3, 31.5, 14.8, 26.0, { topShift: -.6 });
+    part.prism(lightBody, 0, 17.49, -4.8, 14.2, .30, 23.0, 13.4, 22.0, {});
+    part.box(pane, 0, 14.45, 8.25, 13.7, 4.3, 1.0, { rx: -.32 });
+    part.box(pane, 0, 14.4, -18.55, 13.6, 4.15, .95, { rx: .22 });
+    for (const sx of [-8.45, 8.45]) {
+      part.box(pane, sx, 14.45, -4.4, .72, 4.15, 25.5, {});
+      part.box(bodyColor, sx * 1.012, 14.45, -5.0, .76, 4.2, .65, {});
+      belt(sx < 0 ? -10.05 : 10.05, 12.15, -4.4, 25.8);
+      part.box(chrome, sx * 1.24, 10.35, -.5, .25, .32, 36.0, {});
+      part.box(shadowBody, sx * 1.012, 13.9, -6.0, .18, 4.8, .22, {});
+      part.box(dark, sx * 1.22, 4.95, -.3, .38, 1.2, 29.0, {});
+    }
+    // 高耸的镀铬格栅与立式银色饰条。
+    part.box(chrome, 0, 10.0, 21.62, 7.6, 5.3, .5, {});
+    part.box('#1b282e', 0, 10.0, 21.92, 6.3, 4.2, .25, {});
+    for (let i = -3; i <= 3; i++) part.box(chrome, i * .86, 10.0, 22.08, .23, 3.85, .14, {});
+    part.box(chrome, 0, 6.35, 21.72, 14.4, .58, 1.0, {});
+    part.box(chrome, 0, 6.35, -21.85, 14.4, .58, 1.0, {});
+    addFour(13.3, -13.2, 4.45, 2.6, 9.1);
+    lamps(21.98, 9.35, 7.25, -22.0);
+  } else if (style === 'chery_suv') {
+    // 紧凑型城市 SUV：直立车头、大嘴横条格栅、车顶行李架与前后护板。
+    part.prism(bodyColor, 0, 9.85, 0, 20.0, 7.4, 39.4, 19.3, 38.0, {});
+    part.box(dark, 0, 6.3, 0, 20.5, 2.0, 39.8, {});
+    part.ell(bodyColor, 0, 9.85, 19.35, 9.0, 3.2, .95, { seg: 14, rings: 7 });
+    part.ell(bodyColor, 0, 9.85, -19.55, 9.0, 3.2, .85, { seg: 14, rings: 7 });
+    part.prism(bodyColor, 0, 15.0, -3.0, 18.1, 7.8, 27.0, 16.0, 23.0, { topShift: -.6 });
+    part.prism(shadowBody, 0, 18.96, -3.6, 16.0, .26, 22.5, 15.2, 21.3, {});
+    for (const sx of [-6.2, 6.2]) part.box(chrome, sx, 19.3, -3.6, .55, .48, 22.0, {});
+    for (const z of [-10.2, 2.2]) part.box(chrome, 0, 19.32, z, 12.8, .26, .5, {});
+    part.box(pane, 0, 15.35, 10.15, 14.7, 4.85, .95, { rx: -.22 });
+    part.box(pane, 0, 15.3, -16.35, 14.8, 4.45, .95, { rx: .18 });
+    for (const sx of [-9.03, 9.03]) {
+      part.box(pane, sx, 15.4, -3.0, .76, 4.65, 20.5, {});
+      part.box(shadowBody, sx * 1.015, 15.4, -3.0, .8, 4.7, .58, {});
+      part.box(chrome, sx < 0 ? -9.95 : 9.95, 11.7, -.2, .24, .28, 29.0, {});
+    }
+    part.box(dark, 0, 9.75, 19.78, 9.2, 3.45, .35, {});
+    for (const y of [8.85, 9.75, 10.65]) part.box(chrome, 0, y, 19.99, 8.6, .27, .16, {});
+    part.box(chrome, 0, 6.25, 20.0, 13.6, 1.1, 1.0, {});
+    part.box(chrome, 0, 6.25, -19.95, 13.6, 1.1, 1.0, {});
+    addFour(12.4, -12.4, 4.75, 2.78, 9.0);
+    lamps(20.05, 10.9, 7.25, -20.0);
+  } else if (style === 'kia_hatch') {
+    // 运动掀背车：短尾溜背顶、宽幅虎啸式格栅与上翘尾翼。
+    part.prism(bodyColor, 0, 9.0, -.2, 19.7, 6.0, 37.4, 19.0, 35.8, {});
+    part.ell(bodyColor, 0, 9.0, 18.7, 8.85, 2.9, 1.0, { seg: 14, rings: 7 });
+    part.ell(bodyColor, 0, 9.0, -19.05, 8.9, 2.9, .9, { seg: 14, rings: 7 });
+    part.prism(bodyColor, 0, 13.55, -4.2, 16.4, 5.8, 24.5, 13.2, 17.6, { topShift: -2.0 });
+    part.prism(shadowBody, 0, 16.49, -6.2, 12.0, .23, 15.6, 11.4, 14.2, {});
+    part.box(pane, 0, 13.85, 5.3, 13.1, 4.0, .9, { rx: -.62 });
+    part.box(pane, 0, 13.85, -14.65, 13.0, 3.75, .88, { rx: .56 });
+    for (const sx of [-8.15, 8.15]) {
+      part.box(pane, sx, 13.7, -3.6, .68, 3.75, 15.2, {});
+      part.box(shadowBody, sx * 1.015, 13.7, -3.7, .72, 3.8, .55, {});
+      belt(sx < 0 ? -9.8 : 9.8, 11.3, -.2, 29.0);
+      part.box(dark, sx * 1.18, 4.72, -.2, .4, 1.2, 26.5, {});
+    }
+    part.box(dark, 0, 8.75, 18.86, 10.0, 2.15, .34, {});
+    part.box(chrome, 0, 9.9, 18.98, 10.3, .26, .16, {});
+    part.box(chrome, 0, 7.58, 18.98, 10.3, .26, .16, {});
+    part.box(shadowBody, 0, 12.3, -18.85, 14.6, .45, 1.85, { rx: .10 });
+    for (const sx of [-6.2, 6.2]) part.box(dark, sx, 11.5, -18.7, .55, 1.4, 1.2, {});
+    addFour(11.5, -11.4, 4.15, 2.42, 8.9);
+    lamps(19.0, 9.15, 6.95, -19.0);
+  } else if (style === 'pickup') {
+    // 皮卡：独立梯形驾驶室与开放货斗，车顶为连续梯形面，无圆形补丁。
+    part.box(bodyColor, 0, 8.7, 0, 20, 6.4, 40);
+    part.ell(bodyColor, 0, 9.2, 19.35, 8.9, 3.1, 1.05, { seg: 14, rings: 7 });
+    part.prism(bodyColor, 0, 13.55, 5.0, 17.8, 7.2, 16.2, 15.0, 12.6, { topShift: -.35 });
+    part.box(pane, 0, 14.5, 13.08, 14.3, 4.2, .92, { rx: -.16 });
+    part.box(pane, 0, 14.45, -3.2, 13.8, 3.65, .88, {});
+    for (const sx of [-8.02, 8.02]) glass(part, sx, 14.5, 4.75, .72, 4.0, 11.1);
+    part.box('#3b4046', 0, 9.2, -11.2, 16.8, .8, 19.4, {});
+    for (const sx of [-8.5, 8.5]) part.box(bodyColor, sx, 11.0, -11.2, 1.45, 3.6, 21.0, {});
+    part.box(bodyColor, 0, 11.0, -21.05, 17.9, 3.6, 1.35, {});
+    part.box(chrome, 0, 9.5, -21.78, 4.8, .32, .2, {});
+    part.box(chrome, 0, 13.7, -3.35, 15.4, .48, .5, {});
+    for (const sx of [-7.4, 7.4]) part.box(chrome, sx, 11.8, -3.35, .45, 3.4, .45, {});
+    part.box(chrome, 0, 8.1, 19.9, 15.0, 1.2, 1.15, {});
+    part.box(chrome, 0, 8.1, -20.9, 15.0, 1.2, 1.15, {});
+    addFour(12.6, -11.3, 4.45, 2.65, 8.95);
+    lamps(20.2, 9.45, 7.1, -20.2);
+  } else if (style === 'suv') {
+    // 高底盘 SUV：高座舱梯形顶、深色护板、车顶行李架。
+    part.box(bodyColor, 0, 9.9, 0, 20.2, 7.0, 39);
+    part.box(dark, 0, 6.45, 0, 20.5, 2.0, 39.8);
+    part.prism(bodyColor, 0, 15.0, -3.0, 18.1, 8.1, 27.0, 15.6, 22.5, { topShift: -.5 });
+    part.prism(shadowBody, 0, 18.96, -3.5, 15.6, .26, 22.1, 14.8, 20.9, {});
+    for (const sx of [-6.1, 6.1]) part.box(chrome, sx, 19.3, -3.5, .55, .48, 22.0, {});
+    part.box(pane, 0, 15.45, 10.45, 14.8, 4.9, .95, { rx: -.18 });
+    part.box(pane, 0, 15.3, -16.5, 14.9, 4.5, .95, { rx: .15 });
+    for (const sx of [-9.08, 9.08]) glass(part, sx, 15.45, -3.0, .75, 4.7, 20.6);
+    part.box(chrome, 0, 6.2, 19.85, 13.2, 1.2, 1.1);
+    part.box(chrome, 0, 6.2, -19.85, 13.2, 1.2, 1.1);
+    addFour(12.4, -12.3, 4.75, 2.75, 9.0);
+    lamps(19.9, 10.6, 7.25, -19.9);
+  } else if (style === 'wagon') {
+    // 长顶旅行车：大平直车顶、连续三段侧窗、实用车顶架。
+    part.box(bodyColor, 0, 9.0, -.3, 20, 6.3, 40.5);
+    part.ell(bodyColor, 0, 8.9, 19.45, 8.8, 2.9, 1.0, { seg: 14, rings: 7 });
+    part.prism(bodyColor, 0, 13.75, -4.4, 16.7, 6.25, 28.5, 14.8, 24.8, { topShift: -.5 });
+    part.prism(shadowBody, 0, 16.9, -4.9, 13.6, .25, 21.6, 13.0, 20.6, {});
+    for (const sx of [-6.0, 6.0]) part.box(chrome, sx, 17.22, -4.9, .48, .42, 21.5, {});
+    part.box(pane, 0, 14.1, 9.6, 13.5, 4.1, .95, { rx: -.22 });
+    part.box(pane, 0, 14.1, -18.45, 13.7, 3.9, .9, {});
+    for (const sx of [-8.4, 8.4]) for (const z of [3.3, -4.0, -11.2]) glass(part, sx, 14.1, z, .7, 3.9, 6.1);
+    for (const sx of [-9.8, 9.8]) part.box(dark, sx, 4.75, -.2, .42, 1.25, 28);
+    addFour(12.2, -12.8, 4.2, 2.45, 8.95);
+    lamps(20.25, 9.3, 7.1, -20.6);
+  } else {
+    // 经典三厢：平直轿车顶与前后倾斜玻璃，车顶保留完整漆面，不用圆形装饰盖。
+    part.box(bodyColor, 0, 9.3, 0, 20, 6.3, 37.5);
+    part.ell(bodyColor, 0, 9.2, 18.15, 8.7, 2.95, 1.0, { seg: 14, rings: 7 });
+    part.ell(bodyColor, 0, 9.2, -18.15, 8.7, 2.95, 1.0, { seg: 14, rings: 7 });
+    part.prism(bodyColor, 0, 13.8, -2.6, 16.5, 6.15, 18.4, 14.4, 15.8, { topShift: -.25 });
+    part.prism(shadowBody, 0, 16.9, -2.85, 14.2, .24, 14.6, 13.6, 13.8, {});
+    part.prism('#273640', 0, 17.03, -2.85, 4.9, .14, 5.8, 4.5, 5.1, {});
+    part.box(pane, 0, 14.0, 6.15, 13.4, 4.2, .98, { rx: -.22 });
+    part.box(pane, 0, 14.0, -11.35, 13.5, 4.1, .96, { rx: .20 });
+    for (const sx of [-8.15, 8.15]) glass(part, sx, 14.05, -2.6, .78, 3.95, 14.2);
+    for (const sx of [-9.75, 9.75]) part.box(dark, sx, 4.8, 0, .44, 1.3, 28);
+    part.box(chrome, 0, 6.25, 19.15, 12.8, 1.0, 1.0);
+    part.box(chrome, 0, 6.25, -19.15, 12.8, 1.0, 1.0);
+    addFour(11.6, -11.6, 4.2, 2.45, 9.05);
+    lamps(19.15, 9.55, 7.05, -19.15);
+  }
+  g.userData = { wheels, frontWheels, kind: style, beacons: [] };
+  g.add(contactShadowMesh(11.8, 22.5, 0.34));
   g.add(part.mesh(VEHICLE_MAT));
   g.traverse(o => { if (o.isMesh) o.castShadow = true; });
   return g;

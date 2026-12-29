@@ -1,4 +1,5 @@
-import {islands,islandAt,slots,CURVED_ROADS,SLOTS_PER_ZONE,distToSeg,isInWater,nearestRoadInfo,lakePier,onLakePier,setLandExpansion} from './geography.mjs'
+import {ECONOMY,GOODS_PRICES} from './economy.mjs'
+import {islands,islandAt,slots,CURVED_ROADS,SLOTS_PER_ZONE,distToSeg,isInWater,nearestRoadInfo,lakePier,onLakePier,setLandExpansion,isFootprintClear} from './geography.mjs'
 export const weather=['晴天','多云','小雨','暴雨','下雪','大雾','干旱','雷阵雨','冰雹']
 export const windDirs=['北','东北','东','东南','南','西南','西','西北']
 export const seasons=['春','夏','秋','冬']
@@ -30,7 +31,7 @@ export const sites=['超市','医院','学校','餐厅','南田农场','北坡�
 export const jobs='超市老板:1 超市员工:4 农场主:2 农场工人:6 餐厅老板:1 厨师:4 医生:3 教师:2 警察:2 银行职员:2 工坊老板:1 工匠:5 维修工:3 学生:5 退休居民:3 酒吧老板:1 调酒师:1 待业:4'.split(' ').flatMap(s=>Array(+s.split(':')[1]).fill(s.split(':')[0]))
 export const roles=['超市','农场','餐厅','厨','医','教师','警','银行','工坊','工匠','学生','酒吧','调酒']
 export const work=[0,4,3,3,1,2,9,8,6,6,2,42,42]
-export const items={蔬菜:4,面粉:5,鸡蛋:3,面包:8,便当:10,药品:18,婴儿用品:16,木材:8,家具:36,水果:4,衣物:24}
+export const items={...GOODS_PRICES}
 export function stamp(t){return '第'+(1+Math.floor(t/1440))+'天 '+[Math.floor(t/60)%24,t%60].map(x=>String(x).padStart(2,'0')).join(':')}
 export const buildings=[],roads=[],outdoors=[4,5,7,10,11,43,48]
 const nodes=new Map()
@@ -51,6 +52,24 @@ function street(points,bridge=false){
 }
 const paths=new Map()
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)
+export function custodyScene(p,t){
+ if(!(p?.prison?.until>t)||p.prison.escaped)return
+ if(p.prison.escort)return p.inside===1?'医院（在押就医）':'押送就医途中'
+ return '拾光监狱放风区'
+}
+export function conversationScene(p,w){
+ const custody=custodyScene(p,w.t),here=buildings[p.inside??p.at]
+ const place=custody||(p.inside!=null?here?.name:here?.name?here.name+'附近':'街道')
+ const role=custody?'在押人员':p.inside===1?(/医生|护士/.test(p.job)?'医务人员':'就医或探望者'):
+  p.inside!=null&&p.site===p.inside&&/工作|上课|诊病|教学/.test(p.action)?p.job:undefined
+ return {地点:place,情境:p.action,此刻身份:role,交谈空间:custody||(
+  p.inside===47?(p.hotelRoom?'同一客房':'酒店公共区'):
+  p.inside==null?'户外可被近处的人听见':houseId(p.inside)?'住家室内':'建筑室内'),
+  行动限制:custody?'仍在押，没有可自由使用的手机，不能自由离开。狱外生活只能按已知往事或将来打算谈。':undefined}
+}
+const yuanFormat=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2})
+export const formatYuan=amount=>'¥'+yuanFormat.format(Math.abs(amount))
+export const dialogueGroupLimit=value=>Math.max(1,Math.min(10,Math.round(Number(value)||2)))
 export function near(p,q,w){
   return p&&q&&p!==q&&[p,q].every(x=>!x.dead&&!x.emergency&&!x.duty&&x.action!=='睡觉'&&x.action!=='午睡')&&p.inside===q.inside&&(p.inside!=null||Math.hypot(p.x-q.x,p.y-q.y)<(w.weather===5?45:95))
  }
@@ -82,18 +101,38 @@ export function parkingLayoutFor(b){
  if(!big&&!home)return null
  const yaw=b.yaw||0,cosY=Math.cos(yaw),sinY=Math.sin(yaw)
  const toW=(lx,lz)=>[b.x+lx*cosY-lz*sinY,b.y+lx*sinY+lz*cosY]
- const bays=big?4:1,centerLocalXOffset=big?56:44
- let sideSign=1,[lx,lz]=toW(sideSign*centerLocalXOffset,6)
- if(!islandAt(lx,lz,24)||isInWater(lx,lz,14)){
-  sideSign=-1;[lx,lz]=toW(sideSign*centerLocalXOffset,6)
+ const candidates=big?[[4,104],[2,78]]:[[1,62]]
+ const lotClear=(lx,lz,w,d)=>{
+  const hw=w/2,hd=d/2
+  for(const ox of [-hw,0,hw])for(const oz of [-hd,0,hd]){
+   const px=lx+ox*cosY-oz*sinY,pz=lz+ox*sinY+oz*cosY
+   if(!islandAt(px,pz,16)||isInWater(px,pz,10)||nearestRoadInfo(px,pz).dist<30)return false
+  }
+  const minDist=Math.max(88,hw+54)
+  for(const other of buildings){
+   if(!other||other.id===b.id)continue
+   if(Math.hypot(other.x-lx,other.y-lz)<minDist)return false
+  }
+  for(const inst of agencies){
+   if(!inst)continue
+   if(Math.hypot(inst.x-lx,inst.y-lz)<minDist)return false
+  }
+  return true
  }
- if(!islandAt(lx,lz,18)||isInWater(lx,lz,10))return null
- const centerLocalX=sideSign*centerLocalXOffset
- const slots=Array.from({length:bays},(_,k)=>{
-  const localX=centerLocalX+(k-(bays-1)/2)*17,[x,z]=toW(localX,6)
-  return {x,z,yaw:-yaw,slot:k}
- })
- return {bays,width:bays*17+8,depth:26,sideSign,centerLocalX,x:lx,z:lz,yaw,slots}
+ for(const [bays,centerLocalXOffset] of candidates){
+  const width=bays*17+8,depth=26
+  for(const sideSign of [1,-1]){
+   const [lx,lz]=toW(sideSign*centerLocalXOffset,6)
+   if(!lotClear(lx,lz,width,depth))continue
+   const centerLocalX=sideSign*centerLocalXOffset
+   const slotsArr=Array.from({length:bays},(_,k)=>{
+    const localX=centerLocalX+(k-(bays-1)/2)*17,[x,z]=toW(localX,6)
+    return {x,z,yaw:-yaw,slot:k}
+   })
+   return {bays,width,depth,sideSign,centerLocalX,x:lx,z:lz,yaw,slots:slotsArr}
+  }
+ }
+ return null
 }
 export function parkingSlotsFor(b){return parkingLayoutFor(b)?.slots||[]}
 export function onBridgeCorridor(x,y){
@@ -321,9 +360,15 @@ for(let id=0;id<baseCount;id++){
  base[id]={...lot,id,name:names[id],district:islands[lot.island].name}
 }
 export function freeLots(plots,count=4){
- const used=new Set(plots.map(l=>l.slot))
- return slots.filter(l=>!reserved.has(l.slot)&&!used.has(l.slot)&&
-  !agencies.some(i=>Math.hypot(i.x-l.x,i.y-l.y)<(i.kind==='prison'?340:137)))
+ const used=new Set((plots||[]).map(l=>l.slot))
+ const existing=[...base,...(plots||[])].filter(Boolean)
+ return slots.filter(l=>
+  !reserved.has(l.slot)&&
+  !used.has(l.slot)&&
+  isFootprintClear(l.x,l.y,l.yaw||0)&&
+  !existing.some(e=>Math.hypot(e.x-l.x,e.y-l.y)<((e.id===4||e.id===5)?265:144))&&
+  !agencies.some(i=>Math.hypot(i.x-l.x,i.y-l.y)<(i.kind==='prison'?340:155))
+ )
 }
 export function prisonClearance(building){
  return [7,10].includes(building.id)||/公园|乐园|游乐|度假|娱乐城/.test(building.name||'')||building.industryKey==='pet_park'?340:244
@@ -331,11 +376,11 @@ export function prisonClearance(building){
 export const levels=['小学','初中','高中','专科','本科','硕士研究生','博士研究生']
 export const campuses=[2,50,51,52,52,52,52]
 export const projects=[
- {title:'林间木屋',price:260},{title:'花园洋房',price:410},{title:'合租公寓',price:530},
- {title:'烘焙厂',price:350,inputs:['面粉','鸡蛋'],product:'面包'},
- {title:'果干厂',price:320,inputs:['水果'],product:'果干'},
- {title:'木器厂',price:380,inputs:['木材'],product:'家具'},
- {title:'饲料厂',price:330,inputs:['面粉','蔬菜'],product:'宠物粮'}
+ {title:'林间木屋',price:95000},{title:'花园洋房',price:220000},{title:'合租公寓',price:280000},
+ {title:'烘焙厂',price:60000,inputs:['面粉','鸡蛋'],product:'面包'},
+ {title:'果干厂',price:45000,inputs:['水果'],product:'果干'},
+ {title:'木器厂',price:88000,inputs:['木材'],product:'家具'},
+ {title:'饲料厂',price:65000,inputs:['面粉','蔬菜'],product:'宠物粮'}
 ]
 Object.assign(items,{果干:9,宠物粮:10,原煤:14,钢材:28,建材:34})
 let plotted=''
@@ -374,7 +419,9 @@ export function townMap(plots,extra=[]){
  for(const lot of plots){
   let cell=slots[lot.slot]
   if(!cell||used.has(cell.slot))
-   cell=slots.find(c=>!used.has(c.slot))
+   cell=slots.find(c=>!used.has(c.slot)&&isFootprintClear(c.x,c.y,c.yaw||0)&&!agencies.some(i=>Math.hypot(i.x-c.x,i.y-c.y)<(i.kind==='prison'?340:155)))
+    ||slots.find(c=>!used.has(c.slot)&&!agencies.some(i=>Math.hypot(i.x-c.x,i.y-c.y)<140))
+    ||slots.find(c=>!used.has(c.slot))
   if(!cell)throw Error('可用地块不足，原存档保留')
   Object.assign(lot,cell);used.add(cell.slot)
  }
@@ -405,15 +452,19 @@ export function townMap(plots,extra=[]){
 // 建筑外观分类：酒吧不再是高楼，普通小房子与多层公寓明确区分
 export function buildingArch(b){
  if(!b)return 'house'
- const id=b.id,nm=String(b.name||'')
- if(id===47||/酒店|旅店|民宿/.test(nm))return 'hotel'
- if(id===42||b.industryKey==='ktv'||/酒吧|酒馆|Livehouse|KTV/i.test(nm))return 'bar'
- if(id===45||id===0||id===3||id===46||id===49||/咖啡|面包|茶|餐厅|小吃|早市|便利|超市|买手|服装|美甲|健康|影咖|书店|车行/.test(nm))return 'cafe'
+ const id=b.id,nm=String(b.name||''),ik=String(b.industryKey||'')
+ if(id===47||ik==='boutique_hotel'||ik==='bnb'||/酒店|旅店|民宿/.test(nm))return 'hotel'
+ if(id===42||ik==='ktv'||ik==='livehouse'||ik==='bar'||/酒吧|酒馆|Livehouse|KTV/i.test(nm))return 'bar'
+ if(id===46||ik==='yoga_studio'||ik==='gym'||ik==='spa_bath'||/健身|瑜伽|形体|汤泉|洗浴/.test(nm))return 'gym'
+ if(ik==='vehicle_dealer'||/车行|汽摩|4S|智行车业/.test(nm))return 'dealer'
+ if(ik==='office_tower'||ik==='tech_studio'||ik==='law_firm'||ik==='accounting'||ik==='media_agency'||/写字楼|科技大厦|商务中心|传媒中心/.test(nm))return 'office'
+ if(id===44||ik==='bookstore'||/图书|书吧|书店/.test(nm))return 'library'
+ if(id===45||id===0||id===3||id===49||/咖啡|面包|茶|餐厅|小吃|早市|便利|超市|买手|服装|美甲|健康|影咖|烘焙|私房|甜品/.test(nm))return 'cafe'
  if(id===1||/医院|急救|诊所/.test(nm))return 'hospital'
- if(id===53||id===54||id===8||id===9||id===2||id===50||id===51||id===52||id===44||/政务|监察|公安|派出|法院|学校|小学|初中|高中|大学|图书|银行/.test(nm))return 'civic'
- if(id===6||b.industryKey==='factory'||/厂|工坊|煤|钢|建材|矿|冶金|加工|农业/.test(nm))return 'factory'
+ if(id===53||id===54||id===8||id===9||id===2||id===50||id===51||id===52||/政务|监察|公安|派出|法院|学校|小学|初中|高中|大学|银行/.test(nm))return 'civic'
+ if(id===6||['steel_mill','building_mat','woodwork','coal_mine','dried_fruit','pet_feed','factory'].includes(ik)||/厂|工坊|煤|钢|建材|矿|冶金|加工|农业/.test(nm))return 'factory'
  if(outdoors.includes(id)||b.kind===-1||/公园|广场|墓园|农场|森林/.test(nm))return 'outdoor'
- // 住宅明确区分：高层/公寓楼（4人） vs 普通小房子（1人）
+ // 住宅明确区分：高层/公寓楼（4-8人） vs 普通小房子
  if(b.kind===2||/公寓|美寓|大厦|大楼|华府|公馆|花苑/.test(nm)||(id>=12&&id<42&&id%3===0))return 'apartment'
  return 'house'
 }
@@ -437,8 +488,8 @@ export function receptionCapacity(b){
 export function homeCapacity(b){
  const a=b?.arch||buildingArch(b)
  if(a==='hotel')return 8
- if(a==='apartment')return 4
- if(a==='house')return 1
+ if(a==='apartment')return 8
+ if(a==='house')return 6
  return 0
 }
 townMap([])
@@ -466,7 +517,7 @@ export function redLight(x,y,dx,dy,t){
 export function reserve(p){
  const v=p.values
  if(!v||p.age<6)return 0
- const base=10+Math.round(v.节俭*.65)
+ const base=ECONOMY.livingReserve+Math.round((v.节俭||50)*1.5)
  return p.aim?.kind==='save'?Math.max(base,p.aim.target):base
 }
 export const affordable=(p,cost)=>p.cash-cost>=reserve(p)

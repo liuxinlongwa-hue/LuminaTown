@@ -8,14 +8,47 @@ export function releaseParking(p){
  delete p.parkingSpot;delete p.parkingSlot;delete p.parkedAt
 }
 
+export function publicParkingSlots(w){
+ const lot=(w?.institutions||[]).find(i=>i.id==='parking_lot')
+ if(!lot)return []
+ const nr=nearestRoadInfo(lot.x,lot.y)
+ const yaw=Number.isFinite(lot.yaw)?lot.yaw:Math.atan2(-(nr.pt[0]-lot.x),nr.pt[1]-lot.y)
+ const c=Math.cos(yaw),s=Math.sin(yaw)
+ const out=[]
+ let idx=0
+ for(const lz of [-24,24]){
+  for(const lx of [-31.5,-10.5,10.5,31.5]){
+   out.push({x:lot.x+lx*c-lz*s,z:lot.y+lx*s+lz*c,yaw:-yaw+(lz<0?0:Math.PI),slot:idx++})
+  }
+ }
+ return out
+}
+
 export function assignParking(w,p,at,fallback=null){
  if(w&&p)parkingWorlds.set(p,w)
+ const pickPublic=()=>{
+  const pubSlots=publicParkingSlots(w)
+  if(!pubSlots.length)return null
+  const usedPub=new Set(w.people.filter(q=>q!==p&&!q.dead&&q.parkingSpot?.at==='parking_lot'&&q.parkingSpot.slot>=0).map(q=>q.parkingSpot.slot))
+  const free=pubSlots.find(s=>!usedPub.has(s.slot))
+  if(!free)return null
+  p.parkedAt='parking_lot';p.parkingSlot=free.slot
+  p.parkingSpot={at:'parking_lot',slot:free.slot,x:free.x,y:free.z,yaw:free.yaw,street:false}
+  return p.parkingSpot
+ }
+ if(at==='parking_lot')return pickPublic()
  const b=B[at];if(!b)return null
  const used=new Set(w.people.filter(q=>q!==p&&!q.dead&&q.parkingSpot?.at===at&&q.parkingSpot.slot>=0).map(q=>q.parkingSpot.slot))
  const slot=parkingSlotsFor(b).find(s=>!used.has(s.slot))
  if(slot){
   p.parkedAt=at;p.parkingSlot=slot.slot;p.parkingSpot={at,slot:slot.slot,x:slot.x,y:slot.z,yaw:slot.yaw,street:false}
   return p.parkingSpot
+ }
+ // 目的地自带车位满员且邻近公共停车场时，优先引导进公共停车场规范停放
+ const lot=(w?.institutions||[]).find(i=>i.id==='parking_lot')
+ if(lot&&Math.hypot(lot.x-b.x,lot.y-b.y)<650){
+  const pub=pickPublic()
+  if(pub)return pub
  }
  // 车位满了才停到路边临停带；不占用别人已经保存的固定车位。
  const x=Number(fallback?.x),y=Number(fallback?.y)

@@ -1,3 +1,4 @@
+import {ECONOMY} from './public/economy.mjs'
 import {buildings as B,route,walkRoute,affordable,privateTrafficBan} from './public/world.mjs'
 import {routePoint,routeDepartures,stationGate} from './world_engine.mjs'
 import {assignParking,releaseParking as releaseParkingForDrive} from './parking_state.mjs'
@@ -33,12 +34,12 @@ export function ensureTransit(w) {
   return w;
 }
 
-export function transitSystem(w, log, onCrimeAlert, advanceVehicle) {
+export function transitSystem(w, log, onCrimeAlert, advanceVehicle, financeFx) {
   ensureTransit(w);
   const P = w.people;
 
   function taxiFare(p,b){
-    return 10+Math.min(24,Math.ceil(Math.hypot((b?.x||p.x)-(p.x||0),(b?.y||p.y)-(p.y||0))/420)*2)
+    return ECONOMY.taxiStart+Math.min(24,Math.ceil(Math.hypot((b?.x||p.x)-(p.x||0),(b?.y||p.y)-(p.y||0))/420)*ECONOMY.taxiStep)
   }
   function requestTaxi(p, destName = '目的地', b = null) {
     if (!p || p.dead) return false;
@@ -49,6 +50,7 @@ export function transitSystem(w, log, onCrimeAlert, advanceVehicle) {
     if(busy>=2)return false;
     p.cash -= fare;
     w.shops[53].cash=(w.shops[53].cash||0)+fare;
+    financeFx?.(p,53,fare,'出租车车费');
     const wait=6+((p.id||0)%4);
     w.transit.taxis.active.push({ id:p.id, name:p.name, dest:destName, fare, until:w.t+wait, since:w.t });
     w.tokenSaved = (w.tokenSaved || 0) + 1;
@@ -94,8 +96,9 @@ export function transitSystem(w, log, onCrimeAlert, advanceVehicle) {
     let best=auto?direct*1.25/speed:Infinity,trip
     for(const r of w.routes){
       if(r.closed||!auto&&mode!==r.kind)continue
-      const fare={air:15,hsr:8,metro:3}[r.kind]
+      const fare={air:ECONOMY.air,hsr:ECONOMY.hsr,metro:ECONOMY.metro}[r.kind]
       if(!fare||p.cash<fare||auto&&!affordable(p,fare+(p.plan?.cost||0)))continue
+      const loop=Boolean(r.loop),n=r.stops.length
       const lowerBound=r.stops.map(st=>Math.hypot(p.x-(st.gateX??st.x),p.y-(st.gateY??st.y))/speed)
       const gates=new Map(),departures=r.kind==='hsr'?routeDepartures(r,w.t,450):null
       const gate=i=>{
@@ -103,11 +106,12 @@ export function transitSystem(w, log, onCrimeAlert, advanceVehicle) {
         return gates.get(i)
       }
       for(const [a,st] of r.stops.entries())for(const [z,end] of r.stops.entries()){
-        if(a===z||st.closed||end.closed)continue
+        const hops=loop?(z-a+n)%n:Math.abs(z-a)
+        if(!hops||st.closed||end.closed)continue
         const finalWalk=Math.hypot(b.x-(end.gateX??end.x),b.y-(end.gateY??end.y))/speed
-        const train=Math.abs(z-a)*(Math.ceil(1/r.speed)+8)-8
-        let minutes=lowerBound[a]+finalWalk+Math.abs(z-a)*(1/r.speed+8)+Math.max(8,(r.stops.length-1)*18)+fare*.65
-        if((departures?lowerBound[a]+finalWalk+train+fare*.65:minutes)>=best)continue
+        const train=loop?hops*(Math.ceil(1/r.speed)+7):hops*(Math.ceil(1/r.speed)+8)-8
+        let minutes=lowerBound[a]+finalWalk+hops*(1/r.speed+8)+Math.max(8,(r.stops.length-1)*18)+fare*.15
+        if((departures?lowerBound[a]+finalWalk+train+fare*.15:minutes)>=best)continue
         const entry=gate(a)
         if(!entry.road)continue
         const path=walkRoute(p,entry)
@@ -116,9 +120,9 @@ export function transitSystem(w, log, onCrimeAlert, advanceVehicle) {
           const exit=gate(z),onward=walkRoute({...p,x:exit.x,y:exit.y},b)
           if(!exit.road||!onward.length)continue
           const access=length(p,path)/speed,onwardTime=length(exit,onward)/speed
-          const departure=departures.find(d=>d.stop===a&&d.dir===Math.sign(z-a)&&d.t>w.t+Math.ceil(access))
+          const departure=departures.find(d=>d.stop===a&&(loop?d.dir===(r.dir<0?-1:1):d.dir===Math.sign(z-a))&&d.t>w.t+Math.ceil(access))
           if(!departure)continue
-          minutes=departure.t-w.t+onwardTime+train+fare*.65
+          minutes=departure.t-w.t+onwardTime+train+fare*.15
         }
         if(minutes<best){best=minutes;trip={r,a,z,fare,st,path}}
       }
@@ -170,9 +174,9 @@ export function transitSystem(w, log, onCrimeAlert, advanceVehicle) {
     if(j.phase==='wait'){
       const waitLimit=r.kind==='hsr'?2*(r.stops.length-1)*(Math.ceil(1/r.speed)+8)+10:230
       if(r.closed||!r.stops[j.a]||!r.stops[j.z]||r.stops[j.a].closed||r.stops[j.z].closed||p.cash<j.fare||w.t-j.since>waitLimit){finish(p);return true}
-      if(!r.dwell||r.stopIdx!==j.a||Math.sign(j.z-j.a)!==r.dir)return true
+      if(!r.dwell||r.stopIdx!==j.a||(!r.loop&&Math.sign(j.z-j.a)!==r.dir))return true
       if(P.filter(q=>q.journey?.route===r.id&&q.journey.phase==='ride').length>=24)return true
-      p.cash-=j.fare;w.shops[53].cash+=j.fare
+      p.cash-=j.fare;w.shops[53].cash+=j.fare;financeFx?.(p,53,j.fare,r.name+'车船票')
       j.phase='ride';p.ridingBike=false;p.usingPhone=false;p.action='乘坐'+r.name
       r.boarded=(r.boarded||0)+1
       log('交通',p.name+' 登乘'+r.name+'，支付 ¥'+j.fare,p)
@@ -191,16 +195,25 @@ export function transitSystem(w, log, onCrimeAlert, advanceVehicle) {
   }
   function manifest(){
     for(const p of P)if(p.dead||(!p.path&&p.journey?.phase!=='taxiWait')||p.emergency||p.inside!=null){delete p.journey;delete p.commandTrip}
+    const hsrLines=[]
     for(const r of w.routes){
       const t=w.transit[r.kind==='air'?'flight':r.kind]
       const group=P.filter(p=>p.journey?.route===r.id)
-      t.passengers=group.filter(p=>p.journey.phase==='ride').map(p=>p.name)
-      t.progress=r.pos;t.station=r.stops[r.stopIdx].name
-      t.status=r.closed?'停运':r.dwell?(r.kind==='air'?'登机停靠':'上下客'):'区间运行'
       r.stops.forEach((s,i)=>{
         s.passengers=group.filter(p=>p.journey.phase==='wait'&&p.journey.a===i).map(p=>p.name)
         s.waiting=s.passengers.length
       })
+      const status=r.closed?'停运':r.dwell?(r.kind==='air'?'登机停靠':'上下客'):'区间运行'
+      if(r.kind==='hsr'){
+       hsrLines.push({id:r.id,name:r.name,code:r.name.match(/\b[A-Z]+\d+\b/)?.[0]||r.id,status,station:r.stops[r.stopIdx]?.name||'',progress:r.pos,loop:!!r.loop,boarded:r.boarded||0,passengers:group.filter(p=>p.journey.phase==='ride').map(p=>p.name)})
+       continue
+      }
+      t.passengers=group.filter(p=>p.journey.phase==='ride').map(p=>p.name)
+      t.progress=r.pos;t.station=r.stops[r.stopIdx].name;t.status=status
+    }
+    if(hsrLines.length){
+     const before=w.transit.hsr||{}
+     w.transit.hsr={code:hsrLines.map(x=>x.code).join(' / '),status:`${hsrLines.filter(x=>x.status==='区间运行').length}/${hsrLines.length} 列车区间运行`,nextAt:before.nextAt??540,progress:hsrLines[0].progress,station:hsrLines.map(x=>x.station).join(' / '),passengers:hsrLines.flatMap(x=>x.passengers),boarded:hsrLines.reduce((s,x)=>s+x.boarded,0),lines:hsrLines}
     }
   }
 

@@ -1,11 +1,29 @@
-import {buildings as B,roads,route,sceneRoute,redLight,privateTrafficBan as privateBan,clearFootpath,doorPoint} from './public/world.mjs'
+import {buildings as B,roads,route,sceneRoute,walkRoute,redLight,privateTrafficBan as privateBan,clearFootpath,doorPoint} from './public/world.mjs'
 import {distToSeg,nearestRoadInfo,vehicleParked,vehiclePose} from './public/geography.mjs'
 const pick=a=>a[Math.floor(Math.random()*a.length)]
 function parked(at){return {at,x:B[at].road.x,y:B[at].road.y,path:[]}}
 export function traffic(w,log,die,go,observe){
  const P=w.people
  w.cars??=[0,4,8,44,45,52,49].map((id,i)=>({...parked(id),color:i%4,speed:32+(i%5)*2,plate:'拾A·'+(1024+i*137)}))
- w.cars.forEach((c,i)=>{if(c&&!c.plate)c.plate='拾A·'+(1024+i*137);if(c&&!c.kindLabel)c.kindLabel=i<2?'厢式货车':'私家轿车';if(c&&(c.speed||0)<28)c.speed=32+(i%5)*2})
+ w.cars.forEach((c,i)=>{
+  if(!c)return
+  if(!c.plate)c.plate='拾A·'+(1024+i*137)
+  if(!c.kindLabel)c.kindLabel=i<2?'厢式货车':'私家轿车'
+  if((c.speed||0)<28)c.speed=32+(i%5)*2
+  if(!c.driver||c.driver==='过境驾驶员'||c.driverId==null){
+   const roleWanted=c.kindLabel==='厢式货车'
+   const usedIds=new Set(w.cars.map(x=>x?.driverId).filter(x=>x!=null))
+   const pool=P.filter(p=>p&&!p.dead&&p.age>=18&&p.age<=66&&!(p.prison?.until>w.t)&&!usedIds.has(p.id))
+   const match=pool.find(p=>roleWanted?/货车|配送|物流|司机|快递/.test(p.job||''):/司机|车|出租|跑腿/.test(p.job||''))
+    ||pool.find(p=>roleWanted?(p.job==='待业'||p.site===0||p.site===6):(p.site!=null&&p.site!==11&&!p.instId))
+    ||pool[0]
+   if(match){
+    c.driverId=match.id;c.driver=match.name
+    if(roleWanted&&!/货车|配送|物流/.test(match.job||'')){match.job='货车司机';if(match.site==null||match.site===11)match.site=i===0?0:6}
+    else if(!roleWanted&&match.job==='待业'){match.job='专职驾驶员';if(match.site==null||match.site===11)match.site=c.at??11}
+   }
+  }
+ })
  w.rescue??={...parked(1),state:'待命',queue:[],plate:'拾A·1201',kindLabel:'120一号救护车'}
  w.rescue2??={...parked(1),state:'待命',plate:'拾A·1202',kindLabel:'120二号救护车'}
  const van=w.rescue,van2=w.rescue2
@@ -30,7 +48,7 @@ export function traffic(w,log,die,go,observe){
   const angle=nearestRoadInfo(v.x,v.y).yaw
   const [dx,dy]=doorPoint(b)
   v.parkingYaw=angle
-  v.parkingSide=(dx-v.x)*(-Math.sin(angle))+(dy-v.y)*Math.cos(angle)<0?1:-1
+  v.parkingSide=(dx-v.x)*(-Math.sin(angle))+(dy-v.y)*Math.cos(angle)<0?-1:1
  }
  if(w.car)bay(w.car,9)
  function send(v,id,job){
@@ -43,10 +61,22 @@ export function traffic(w,log,die,go,observe){
    v.driver='急救中心驾驶员';v.driverId=null;v.passengers=[]
    v.purpose=job?'120 现场急救':'送返医院'
   }else{
-   // 车流使用独立司机，不能把仍在家或步行的居民随机标成乘员。
-   v.driver=v.kindLabel==='厢式货车'?'配送司机':'过境驾驶员';v.driverId=null;v.passengers=[]
-   v.purpose=v.kindLabel==='厢式货车'?'采购配送':pick(['通勤上班','探亲访友','办事出行'])
-   if(v.purpose==='探亲访友')v.passengers=[{name:'随行访客',reason:'探亲访友'}]
+   // 所有车辆一律由城内真实居民担任司机（货车为货车/配送司机，绝不再出现虚构的「过境驾驶员」）
+   const cur=v.driverId!=null?P[v.driverId]:null
+   if(!cur||cur.dead||cur.prison?.until>w.t||v.driver==='过境驾驶员'){
+    const isTruck=v.kindLabel==='厢式货车'
+    const usedIds=new Set(w.cars.map(x=>x!==v&&x?.driverId).filter(x=>x!=null&&x!==false))
+    const pool=P.filter(p=>p&&!p.dead&&p.age>=18&&p.age<=66&&!(p.prison?.until>w.t)&&!usedIds.has(p.id))
+    const real=pool.find(p=>isTruck?/货车|配送|物流|司机/.test(p.job||''):/司机|出租/.test(p.job||''))
+     ||pool.find(p=>isTruck?(p.job==='待业'||p.site===0||p.site===6):(p.site!=null&&p.site!==11&&!p.instId))
+     ||pool[0]
+    if(real){
+     v.driverId=real.id;v.driver=real.name
+     if(isTruck&&!/货车|配送|物流/.test(real.job||'')){real.job='货车司机';if(real.site==null||real.site===11)real.site=0}
+    }
+   }
+   v.passengers=[]
+   v.purpose=v.kindLabel==='厢式货车'?'城内采购与货运配送':pick(['通勤上班','城内办事','采购采买','拜访亲友'])
    delete v.alight
   }
   return true
@@ -79,6 +109,7 @@ export function traffic(w,log,die,go,observe){
  const roadNodes=new Map(roads.flat().map(node=>[node.x+','+node.y,node]))
  const roadNode=(x,y)=>roadNodes.get(Math.round(x)+','+Math.round(y))
  const reservations=new Map()
+ const recoveryAt=new Map()
  let firstRoadNode=roads[0]?.[0]
  function reroute(v){
   if(w.t-(v.waitSince??w.t)<24||v.rerouteAfter>w.t||!B[v.dest]||v.state==='赶往现场')return false
@@ -92,6 +123,70 @@ export function traffic(w,log,die,go,observe){
   if(!path.length)return false
   v.path=path
   return true
+ }
+ // 在拥堵路段前一个节点重新规划：车辆先沿原路退回最近节点，再走真实替代道路，不瞬移。
+ function smoothDetour(v,{allowDestinationChange=false,force=false}={}){
+  if(!v||v.state==='赶往现场')return false
+  if(v.detourFailedUntil>w.t)return false
+  if(!force&&(v.detourUntil>w.t||v.rerouteAfter>w.t))return false
+  if(!force&&w.t-(v.waitSince??w.t)<28)return false
+  const prev=v.lastEdge?roadNode(v.lastEdge[0],v.lastEdge[1]):null
+  if(!prev)return false
+  const next=v.path?.[0],blockedNode=next?roadNode(next[0],next[1]):null
+  const blocked=blockedNode?n=>n===blockedNode&&n!==B[v.dest]?.road:null
+  const build=b=>{
+   if(!b?.road)return null
+   const coords=route(prev,b,true,null,blocked).slice(0,-1)
+   if(coords.length<2||Math.hypot(coords[0][0]-prev.x,coords[0][1]-prev.y)>.01)return null
+   return coords
+  }
+  let dest=B[v.dest],path=build(dest)
+  if(!path&&allowDestinationChange){
+   const candidates=Object.values(B).filter(b=>b?.road&&b.id!==v.dest&&b.id!==v.at&&!w.plots?.some(l=>l.id===b.id&&!l.open))
+   candidates.sort((a,b)=>Math.hypot(a.x-prev.x,a.y-prev.y)-Math.hypot(b.x-prev.x,b.y-prev.y))
+   for(const b of candidates){const p=build(b);if(p){dest=b;path=p;break}}
+  }
+  if(!path){v.detourFailedUntil=w.t+12;return false}
+  v.path=path
+  if(dest&&dest.id!==v.dest)v.dest=dest.id
+  v.detourUntil=w.t+180;v.rerouteAfter=w.t+90
+  v.wait=false;v.waitReason='';delete v.waitSince
+  v.detours=(v.detours||0)+1;v.lastDetourAt=w.t
+  return true
+ }
+ // 多车叠在路口中心时，按路口冷却逐个把一辆车导向空闲相邻道路，逐步解开死结。
+ function escapeJunction(v){
+  if(!v?.path?.length)return false
+  if(v.clearingUntil>w.t)return false
+  let here=null,hd=140
+  for(const node of roadNodes.values())if(node.links.length>=3){const d=Math.hypot(node.x-v.x,node.y-v.y);if(d<hd){hd=d;here=node}}
+  if(!here||w.t<(recoveryAt.get(here.x+','+here.y)||0))return false
+  const near=vehicles().filter(o=>o!==v&&reachable(o,w.t))
+  const next=v.path[0],personal=Boolean(v.journey?.phase==='drive'),ambient=!v.id&&!v.state&&v!==w.car&&v!==van&&v!==van2
+  const candidates=[...here.links].filter(n=>!next||Math.hypot(n.x-next[0],n.y-next[1])>1).map(n=>{
+   let clear=Infinity
+   for(const o of near){
+    if(Math.hypot(o.x-v.x,o.y-v.y)<18)continue
+    clear=Math.min(clear,distToSeg(o.x,o.y,v.x,v.y,n.x,n.y))
+   }
+   return {n,clear}
+  }).sort((a,b)=>b.clear-a.clear)
+  for(const {n} of candidates){
+   for(const target of [B[v.dest],...(ambient?Object.values(B).filter(b=>b?.road):[])].filter(Boolean)){
+    const routeNodes=route(n,target,true,[n,here],isEmergencyVehicle(v)?null:privateBan).slice(0,-1)
+    if(routeNodes.length<1)continue
+    if(personal&&target.id!==v.dest)continue
+    v.path=routeNodes
+    if(target.id!==v.dest)v.dest=target.id
+    v.detourUntil=w.t+120;v.rerouteAfter=w.t+60
+    v.wait=false;v.waitReason='';delete v.waitSince;delete v.yieldUntil
+    v.jamSince=w.t;v.clearingUntil=w.t+12
+    v.jamEscapes=(v.jamEscapes||0)+1
+    recoveryAt.set(here.x+','+here.y,w.t+6)
+    return true
+   }
+  }
+  return false
  }
  function axis(v, t, pose = vehiclePose(v,t)) {
   const inner = halfLength(v) - 8
@@ -109,9 +204,9 @@ export function traffic(w,log,die,go,observe){
   }
   return closest
  }
- function walkObstacle(p, x, y){
+ function walkObstacle(p, x, y, ignoreVehicle = null){
   for(const v of vehicles()){
-   if(v===p || !reachable(v,w.t) || Math.hypot(v.x-p.x,v.y-p.y)>100)continue
+   if(v===p || v===ignoreVehicle || !reachable(v,w.t) || Math.hypot(v.x-p.x,v.y-p.y)>100)continue
    const [[ax,ay],[bx,by]]=axis(v,w.t)
    const gap=distToSeg(p.x,p.y,ax,ay,bx,by)
    const after=distToSeg(x,y,ax,ay,bx,by)
@@ -135,8 +230,61 @@ export function traffic(w,log,die,go,observe){
   }
   return null
  }
+ const isEmergencyVehicle=v=>Boolean(v&&(v===van||v===van2||v===w.car||['赶往现场','送医中','出警中'].includes(v.state)))
+ // 应急车辆通过时主动把挡在车身走廊内的行人平稳推向路侧；让行状态会暂停其原路线数分钟，避免刚让开又走回来。
+ function clearPedestriansFor(v){
+  if(!v?.path?.length)return 0
+  const pose=vehiclePose(v,w.t),rx=-Math.sin(pose.yaw),ry=Math.cos(pose.yaw)
+  const [[ax,ay],[bx,by]]=axis(v,w.t,pose)
+  let moved=0
+  for(const p of P){
+   if(p.dead||p.emergency||p.duty||p.inside!=null||p.officer===v.officer||['ride','drive'].includes(p.journey?.phase)||aboard(p)||p.crowdYieldAt===w.t)continue
+   if(Math.hypot(p.x-v.x,p.y-v.y)>92)continue
+   const dist=distToSeg(p.x,p.y,ax,ay,bx,by)
+   if(dist>=16)continue
+   const cross=(p.x-pose.x)*rx+(p.y-pose.y)*ry
+   const first=cross<0?-1:cross>0?1:(p.id%2?1:-1)
+   for(const side of [first,-first])for(const step of [16,26,36]){
+    const nx=p.x+rx*side*step,ny=p.y+ry*side*step
+    if(distToSeg(nx,ny,ax,ay,bx,by)<=dist+.5||!clearFootpath([p.x,p.y],[nx,ny])||walkObstacle(p,nx,ny,v))continue
+    p.x=nx;p.y=ny;p.yieldedAt=w.t;p.crowdYieldAt=w.t;p.trafficYieldUntil=Math.max(p.trafficYieldUntil||0,w.t+6)
+    moved++;break
+   }
+  }
+  return moved
+ }
+ // 应急车辆鸣笛通行时，普通行驶车辆向路侧靠边让行几分钟；让行结束后会沿原路径自然归位。
+ function clearVehiclesFor(v){
+  if(!v?.path?.length)return 0
+  const pose=vehiclePose(v,w.t),ux=Math.cos(pose.yaw),uy=Math.sin(pose.yaw),rx=-uy,ry=ux
+  const back=halfLength(v)+8,front=halfLength(v)+58
+  const ax=pose.x-ux*back,ay=pose.y-uy*back,bx=pose.x+ux*front,by=pose.y+uy*front
+  let moved=0
+  for(const o of vehicles()){
+   const taxiDrive=o?.journey?.phase==='drive'&&o.journey.taxi
+   if(o===v||isEmergencyVehicle(o)||(!taxiDrive&&(!o?.path?.length||vehicleParked(o,w.t)))||Math.hypot(o.x-v.x,o.y-v.y)>145)continue
+   if(distToSeg(o.x,o.y,ax,ay,bx,by)>48)continue
+   const cross=(o.x-pose.x)*rx+(o.y-pose.y)*ry,first=cross<0?-1:cross>0?1:(Number(o.id)||0)%2?1:-1
+   let movedOne=false
+   for(const side of [first,-first])for(const step of [18,28,38]){
+    const nx=o.x+rx*side*step,ny=o.y+ry*side*step
+    if(nearestRoadInfo(nx,ny).dist>34||!clearFootpath([o.x,o.y],[nx,ny]))continue
+    if(vehicles().some(q=>q!==o&&Math.hypot(q.x-nx,q.y-ny)<44))continue
+    o.x=nx;o.y=ny;o.yieldUntil=Math.max(o.yieldUntil||0,w.t+5);moved++;movedOne=true;break
+   }
+   // 出租车在路口被围死且无法侧移时，让乘客在路边安全下车步行，出租车不再占道。
+   if(!movedOne&&taxiDrive){
+    const b=B[o.dest],walk=b?walkRoute(o,b):[]
+    delete o.journey;delete o.taxiBooking;delete o.wait;delete o.waitReason;delete o.waitSince;delete o.yieldUntil;delete o.lastEdge;delete o.rerouteAfter;delete o.detourUntil;delete o.detourFailedUntil
+    o.path=walk.length?walk:null;o.due=w.t;o.action='因拥堵提前下车，步行至'+(b?.name||'目的地');o.trafficYieldUntil=w.t+2
+    log('交通',`🚕 ${o.name} 乘坐的出租车被堵在路口，已在路边下车改为步行。`,o,null,o.at??11)
+    moved++
+   }
+  }
+  return moved
+ }
  function wait(v,reason) {
-  v.wait=true;v.waitReason=reason;v.waitSince??=w.t
+  v.wait=true;v.waitReason=reason;v.waitSince??=w.t;v.jamSince??=w.t
   return false
  }
  function backOff(v, near) {
@@ -201,10 +349,14 @@ export function traffic(w,log,die,go,observe){
   }
   const next=v.path?.[0]
   if(!next)return false
+  if(isEmergencyVehicle(v)){clearPedestriansFor(v);clearVehiclesFor(v)}
+  const clearing=v.clearingUntil>w.t
+  if(clearing)clearPedestriansFor(v)
+  if(!clearing&&v.jamSince&&w.t-v.jamSince>=28&&escapeJunction(v))return true
   const [x,y]=next,dx=x-v.x,dy=y-v.y,d=Math.hypot(dx,dy)
-  if(d<.05){v.x=x;v.y=y;v.path.shift();return true}
+  if(d<.05){v.x=x;v.y=y;v.path.shift();delete v.jamSince;return true}
   if(v.stop>w.t)return wait(v,'交通事故现场停车处置')
-  if(v.yieldUntil>w.t)return wait(v,'让出转角空间')
+  if(!clearing&&v.yieldUntil>w.t)return wait(v,'让出转角空间')
   const ux=dx/d,uy=dy/d,yaw=Math.atan2(uy,ux),near=vehicles()
   const flooded=w.cityRhythm?.pondingUntil>w.t&&Math.hypot(v.x-B[11].x,v.y-B[11].y)<120
   let step=Math.min(d,flooded?speed*.65:speed)
@@ -212,14 +364,18 @@ export function traffic(w,log,die,go,observe){
    if(!holder.path?.length||Math.hypot(node.x-holder.x,node.y-holder.y)>73||w.t-(holder.waitSince??w.t)>16)reservations.delete(node)
   }
   const node=roadNodes.get(x+','+y),junction=node?.links.length>=3?node:null
-  if(junction&&d<=92){
+  // 提前一个车身速度判断是否将进入路口，避免车速跨过 92px 判断线后停在路口中央。
+  const boxDistance=72
+  if(junction&&d-step<boxDistance){
    const holder=reservations.get(junction)
    const occupied=holder&&holder!==v
-   const red=!priority&&redLight(junction.x-ux*55,junction.y-uy*55,ux*55,uy*55,w.t)
-   if(occupied||red&&d>30){
-    step=Math.min(step,d-72)
+   // 只有已实际拿到该路口预约的车辆才在盒内继续驶离；不能仅凭距离把正在接近的车误判为已进入。
+   const insideBox=holder===v
+   const red=!priority&&!clearing&&!insideBox&&redLight(junction.x-ux*55,junction.y-uy*55,ux*55,uy*55,w.t)
+   if(!insideBox&&!clearing&&(occupied||red)){
+    step=Math.min(step,d-boxDistance)
     if(step<.05){
-     if(occupied&&holder.waitReason==='等候前车或路口清空'&&d<72&&backOff(v,near))return true
+     if(occupied&&holder.waitReason==='等候前车或路口清空'&&d<=boxDistance+1&&backOff(v,near))return true
      return wait(v,occupied?'等候路口车辆驶离':'等待红绿灯')
     }
    }
@@ -231,6 +387,18 @@ export function traffic(w,log,die,go,observe){
    const fromX=origin.x-ux*front,fromY=origin.y-uy*front,toX=target.x+ux*front,toY=target.y+uy*front
    for(const o of near){
     if(o===v || !reachable(o,w.t) || Math.hypot(o.x-v.x,o.y-v.y)>length+100)continue
+    if(clearing&&!isEmergencyVehicle(o))continue
+    // 若前方私家车/出租车在路上异常卡停 >= 10 分钟，自动将其引导驶入公共停车场/路边车位并转为步行，杜绝整条街死锁
+    if(o.journey?.phase==='drive'&&o.wait&&w.t-(o.waitSince??w.t)>=10){
+     const lot=(w.institutions||[]).find(i=>i.id==='parking_lot');
+     delete o.journey;delete o.wait;delete o.waitReason;delete o.waitSince;delete o.lotteryTrip;
+     o.parkedAt=lot?'parking_lot':(o.at??11);
+     o.path=o.dest!=null&&B[o.dest]?walkRoute(o,B[o.dest]):null;
+     o.action='已将车停入公共停车场，改为步行';
+     continue
+    }
+    // 后车等待前方停靠/卡停车辆 >= 4 分钟后主动借道绕行，不再死堵
+    if(w.t-(v.waitSince??w.t)>=4&&(vehicleParked(o,w.t)||(o.wait&&w.t-(o.waitSince??w.t)>=5)))continue
     const [[ax,ay],[bx,by]]=axis(o,w.t)
     const now=sweepGap(fromX,fromY,origin.x+ux*front,origin.y+uy*front,ax,ay,bx,by)
     const after=sweepGap(target.x-ux*front,target.y-uy*front,toX,toY,ax,ay,bx,by)
@@ -241,6 +409,34 @@ export function traffic(w,log,die,go,observe){
     if(swept<clearance && !(now<clearance && after>now+.05 && swept>=now-.1 &&
      (target.x-origin.x)*(origin.x-(ax+bx)/2)+(target.y-origin.y)*(origin.y-(ay+by)/2)>=-.05))return '等候前车或路口清空'
    }
+   // 1) 行人前瞻主动避让：提前 115 单位看到来车，立刻小跑闪避到路侧人行道，减少车辆生硬卡停
+   const rx=-uy, ry=ux
+   if(!clearing){
+    for(const p of P){
+     if(p===v || p.id===v.officer || p.dead || p.emergency || p.inside!=null || ['ride','drive'].includes(p.journey?.phase) || aboard(p) || p.yieldedAt===w.t)continue
+     if(v.job?.id===p.id && v.state==='赶往现场')continue
+     const relX=p.x-origin.x, relY=p.y-origin.y
+     const ahead=relX*ux+relY*uy
+     if(ahead<8 || ahead>115)continue
+     const lat=relX*rx+relY*ry
+     if(Math.abs(lat)>=22)continue
+     const side=lat<0?-1:lat>0?1:(p.id%2?1:-1)
+     for(const sDir of [side,-side]){
+      let dodged=false
+      for(const distStep of [22,16,28]){
+       const nx=p.x+rx*sDir*distStep, ny=p.y+ry*sDir*distStep
+       if(Math.abs((nx-origin.x)*rx+(ny-origin.y)*ry)<=Math.abs(lat)+4)continue
+       if(!clearFootpath([p.x,p.y],[nx,ny])||blocksWalk(p,nx,ny))continue
+       p.x=nx;p.y=ny;p.yieldedAt=w.t;p.dodged=w.t;p.trafficYieldUntil=w.t+2
+       p.velocity=Math.max(p.velocity||18,22)
+       if(!p.bubble && (w.t+p.id)%23===0){p.bubble='来车了，快让一让！';p.until=w.t+5}
+       dodged=true;break
+      }
+      if(dodged)break
+     }
+    }
+   }
+   // 2) 近身安全校验：若仍有行人挡道，当帧立即侧步让开；成功让出安全距离则车辆丝滑通行不再卡停
    let pedestrianBlocked=false
    for(const p of P){
     if(p===v || p.id===v.officer || p.dead || p.inside!=null || ['ride','drive'].includes(p.journey?.phase) || Math.hypot(p.x-v.x,p.y-v.y)>length+60 || aboard(p))continue
@@ -249,16 +445,24 @@ export function traffic(w,log,die,go,observe){
     const after=distToSeg(p.x,p.y,target.x-ux*front,target.y-uy*front,toX,toY)
     const swept=distToSeg(p.x,p.y,fromX,fromY,toX,toY)
     if(swept<13 && !(now<13 && after>now+.05 && swept>=now-.1)){
-     if(!p.emergency && w.t-(v.waitSince??w.t)>1 && p.yieldedAt!==w.t){
+     if(clearing)continue
+     let clearedNow=false
+     if(!p.emergency && p.yieldedAt!==w.t){
       const side=(p.x-origin.x)*(-uy)+(p.y-origin.y)*ux<0?-1:1
-      for(const [a,b] of [[0,side],[0,-side],[1,side],[-1,side],[1,-side],[-1,-side],[1,0],[-1,0]]){
-       const nx=p.x+(ux*a-uy*b)*12,ny=p.y+(uy*a+ux*b)*12
-       if(distToSeg(nx,ny,fromX,fromY,toX,toY)<=swept||!clearFootpath([p.x,p.y],[nx,ny])||blocksWalk(p,nx,ny))continue
-       p.x=nx;p.y=ny;p.yieldedAt=w.t;p.trafficYieldUntil=w.t+4
-       break
+      for(const distStep of [18,24,14]){
+       for(const [a,b] of [[0,side],[0,-side],[1,side],[-1,side],[1,-side],[-1,-side]]){
+        const nx=p.x+(ux*a-uy*b)*distStep,ny=p.y+(uy*a+ux*b)*distStep
+        const newDist=distToSeg(nx,ny,fromX,fromY,toX,toY)
+        if(newDist<=swept||!clearFootpath([p.x,p.y],[nx,ny])||blocksWalk(p,nx,ny))continue
+        p.x=nx;p.y=ny;p.yieldedAt=w.t;p.dodged=w.t;p.trafficYieldUntil=w.t+2
+        p.velocity=Math.max(p.velocity||18,22)
+        if(newDist>=13)clearedNow=true
+        break
+       }
+       if(clearedNow)break
       }
      }
-     pedestrianBlocked=true
+     if(!clearedNow)pedestrianBlocked=true
     }
    }
    return pedestrianBlocked?'礼让行人':''
@@ -267,14 +471,21 @@ export function traffic(w,log,die,go,observe){
   if(reason){
    while(step>4 && reason){step=Math.max(4,step-4);reason=available(step)}
    if(reason){
-    if(reroute(v))return wait(v,reason)
-    if(reason==='等候前车或路口清空'&&backOff(v,near))return true
+    if(w.t-(v.jamSince??w.t)>=28&&escapeJunction(v))return true
+    const urgent=isEmergencyVehicle(v)
+    if(!urgent&&!clearing&&reroute(v))return wait(v,reason)
+    if(!urgent&&!clearing&&smoothDetour(v)){
+     log('交通',`↪️ ${v.plate||v.name||'车辆'} 遇阻，退回上一节点后改走绕行路线`,null,null,v.dest)
+     return true
+    }
+    if(!urgent&&!clearing&&reason==='等候前车或路口清空'&&backOff(v,near))return true
     return wait(v,reason)
    }
   }
   if(!v.lastEdge||Math.abs(v.lastEdge[2]-ux)+Math.abs(v.lastEdge[3]-uy)>.02)v.lastEdge=[v.x,v.y,ux,uy]
   v.dirX=ux;v.dirY=uy;v.vertical=Math.abs(dx)<Math.abs(dy)
   v.wait=false;v.waitReason='';delete v.waitSince
+  delete v.jamSince
   if(junction&&d-step<72&&!reservations.has(junction))reservations.set(junction,v)
   v.x+=step*ux;v.y+=step*uy
   if(step>=d-.001){v.x=x;v.y=y;v.path.shift()}
@@ -304,7 +515,7 @@ export function traffic(w,log,die,go,observe){
   w.cases.push({eventId:event?.id,kind:'交通事故',site:p.at??11,t:w.t,victim:p.id,x:p.x,y:p.y,plate:v.plate})
   p.path=null;p.ridingBike=false;p.usingPhone=false
   for(const k of ['chat','reply','plan','order','jaywalking','journey','activity','queueFor','commandTrip','travelMode'])delete p[k]
-  if(severity<.22){die(p,causeLabel)}
+  if(severity<.14){die(p,causeLabel)}
   else{
    p.ill=severity<.38?'重伤':severity<.76?'骨折':'擦伤'
    p.emergency=true;p.action='倒地等待120 · '+p.ill;p.health=severity<.38?12:severity<.76?38:62
@@ -430,20 +641,53 @@ export function traffic(w,log,die,go,observe){
  }
  function tick(){
   for(let v of w.cars){
-   if(v.stop>w.t||v.parkUntil>w.t)continue
+   const drv=v.driverId!=null?P[v.driverId]:null
+   const drvUnavailable=!drv||drv.dead||drv.prison?.until>w.t||drv.ill||drv.emergency||drv.inside===1||
+    ['睡觉','午睡'].includes(drv.action)||drv.journey?.phase==='drive'||drv.journey?.phase==='ride'||
+    (drv.drivingTraffic&&drv.drivingTraffic!==v.plate)
+   if(drvUnavailable){
+    if(drv?.drivingTraffic===v.plate)delete drv.drivingTraffic
+    if(v.stop>w.t)continue
+    // 真实人车合一：驾驶员正在睡觉、生病住院、服刑或乘车时，车辆必须停靠等待，绝不允许“分身幽灵驾驶”！
+    v.wait=true;v.waitReason=drv&&!drv.dead?(drv.ill||drv.inside===1?'驾驶员就医中':['睡觉','午睡'].includes(drv.action)?'驾驶员休息中':'驾驶员暂离'):'暂无驾驶员'
+    v.state='停靠';v.parkUntil=Math.max(v.parkUntil||0,w.t+5)
+    continue
+   }
+   if(v.stop>w.t||v.parkUntil>w.t){
+    if(drv.drivingTraffic===v.plate)delete drv.drivingTraffic
+    continue
+   }
+   v.state='行驶中';v.waitReason=''
+  // 普通通勤车超过一小时仍未脱困时，允许改去更近的开放目的地并走真实道路绕行，绝不瞬移。
+  if(v.wait&&!(v.clearingUntil>w.t)&&w.t-(v.waitSince??w.t)>60){
+   if(escapeJunction(v))log('交通',`🧭 路口疏导：${v.plate} 已从拥堵节点改道驶离`,null,null,9)
+   else if(smoothDetour(v,{allowDestinationChange:true,force:true}))
+    log('交通',`🚦 交通疏导：${v.plate} 长时间拥堵，改走绕行路线前往${B[v.dest]?.name||'下一站'}`,null,null,9)
+  }
    if(!v.path.length){
+    if(drv.drivingTraffic===v.plate)delete drv.drivingTraffic
     let id=pick(B).id
     if(id===v.at||w.plots.some(l=>l.id===id&&!l.open))continue
-    send(v,id)
+    if(send(v,id)){
+     drv.drivingTraffic=v.plate;drv.path=null;drv.inside=null
+     drv.action=v.kindLabel==='厢式货车'?'驾驶货车 · 城内配送':'驾车 · '+(v.purpose||'城内出行')
+    }else continue
    }
    const x=v.x,y=v.y
    drive(v)
+   // 同步真实驾驶员本人位置到车内（人车合一，不再床上睡觉/街上分身）
+   if(v.path.length){
+    drv.drivingTraffic=v.plate;drv.x=v.x;drv.y=v.y;drv.at=v.at;drv.inside=null;drv.path=null
+    drv.action=v.kindLabel==='厢式货车'?'驾驶货车 · 城内配送':'驾车 · '+(v.purpose||'城内出行')
+   }else{
+    delete drv.drivingTraffic;v.state='停靠'
+   }
    if(v.wait||v.safe>w.t||x===v.x&&y===v.y)continue
    // 正常行人在人行道通行；但偶发急躁/赶时间横穿马路（靠近机动车道中心）时，若遇车极可能酿成车祸或身亡
    let near=P.find(p=>!p.dead&&(p.path||p.dodged===w.t)&&!p.journey&&!p.emergency&&!p.duty&&p.inside==null&&distToSeg(p.x,p.y,x,y,v.x,v.y)<11)
    if(near){
     const reckless=['冲动','粗心','急躁','冒险'].includes(near.trait)||near.ill||near.food<25
-    const prob=(near.usingPhone?3:1)*(reckless?2.2:1)*(w.weather===5?.018:[2,3,4,7].includes(w.weather)?.012:.0045)
+    const prob=(near.usingPhone?3:1)*(reckless?2.2:1)*(w.weather===5?.007:[2,3,4,7].includes(w.weather)?.005:.0018)
     if(Math.random()<prob){
      near.jaywalking=true
      accident(near,v);v.safe=w.t+240

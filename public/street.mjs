@@ -1,7 +1,32 @@
 // 拾光镇街景：低多边形车、宠物与公园设施（零依赖 ES module）
 const cos = Math.cos, sin = Math.sin;
-const CAR_COLORS = ['#e46458', '#6ba8de', '#f3c84c', '#f5f2ea', '#72c79f', '#ec8f4e'];
-const CAR_ACCENT = ['#e46458', '#6ba8de', '#f3c84c', '#c7ced6', '#72c79f', '#ec8f4e'];
+// 2D/3D 共用车辆外观库：同一居民或过境车辆始终得到同一车型与车色。
+export const VEHICLE_PAINTS = Object.freeze([
+  '#d95f4b', '#c84335', '#8a3045', '#e795a0', '#e58a45', '#e9bd3f',
+  '#f4eedc', '#e7edf0', '#78cbb5', '#3d8b67', '#7d9655', '#4f9fc4',
+  '#75b8e8', '#36558f', '#6d65b8', '#a88bd4', '#8b654c', '#aeb8c2',
+  '#3f4852',
+]);
+// 圆顶迷你车占三席，其余覆盖意式超跑、豪华行政车、长轴豪华车、旅行车、紧凑 SUV 与掀背车。
+export const VEHICLE_KINDS = Object.freeze([
+  'dome', 'dome', 'dome',
+  'dolphin', 'ferrari', 'audi_wagon', 'benz', 'rolls',
+  'chery_suv', 'kia_hatch', 'pickup', 'suv', 'sedan', 'wagon',
+]);
+const CAR_COLORS = VEHICLE_PAINTS;
+function mixVehicleHash(h) {
+  h ^= h >>> 16; h = Math.imul(h, 0x7feb352d);
+  h ^= h >>> 15; h = Math.imul(h, 0x846ca68b);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+export function vehicleLook(seed, kindOverride = '') {
+  const str = String(seed ?? 0);
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
+  const kind = kindOverride || VEHICLE_KINDS[h % VEHICLE_KINDS.length];
+  const colorIndex = mixVehicleHash(h ^ 0x9e3779b9) % VEHICLE_PAINTS.length;
+  return { kind, color: VEHICLE_PAINTS[colorIndex], colorIndex };
+}
 // 局部坐标绕 z 旋转 a 并平移到世界坐标
 function pt(x, y, a, lx, ly) {
   const c = cos(a), s = sin(a);
@@ -19,7 +44,7 @@ function wheel(pen, x, y, a, lx, ly) {
   rodAt(pen, x, y, a, lx, ly - 0.85, 3, lx, ly + 0.85, 3, 3, '#22262c');
   rodAt(pen, x, y, a, lx, ly - 0.92, 3, lx, ly + 0.92, 3, 1.35, '#b9c2cc');
 }
-export function car(pen, x, y, angle, type, color, t, night = false) {
+export function car(pen, x, y, angle, type, color, t, night = false, bodyStyle = 'sedan') {
   const draw=pen,s=1.28
   pen={
     box:(u,v,z,w,d,h,...args)=>draw.box(x+(u-x)*s,y+(v-y)*s,z*s,w*s,d*s,h*s,...args),
@@ -28,6 +53,11 @@ export function car(pen, x, y, angle, type, color, t, night = false) {
   }
   const a = angle || 0, ti = (((color | 0) % CAR_COLORS.length) + CAR_COLORS.length) % CAR_COLORS.length;
   const kind = type === 'ambulance' || type === 'police' || type === 'fire' ? type : 'auto';
+  const isDome = kind === 'auto' && bodyStyle === 'dome';
+  const isSports = kind === 'auto' && bodyStyle === 'ferrari';
+  const isTall = kind === 'auto' && ['chery_suv', 'suv', 'pickup'].includes(bodyStyle);
+  const isLuxury = kind === 'auto' && ['benz', 'rolls'].includes(bodyStyle);
+  const isLongRoof = kind === 'auto' && ['audi_wagon', 'wagon', 'dolphin', 'kia_hatch'].includes(bodyStyle);
   const base = kind === 'ambulance' ? '#f7f8fa' : kind === 'police' ? '#eef3f8' : kind === 'fire' ? '#dc453c' : CAR_COLORS[ti];
   const stripe = kind === 'ambulance' ? '#df433a' : kind === 'police' ? '#2c5da1' : kind === 'fire' ? '#f5cf4c' : null;
   const ballAt = (lx, ly, z, rx, ry, rz, c, mat = 'gloss') => {
@@ -52,11 +82,52 @@ export function car(pen, x, y, angle, type, color, t, night = false) {
     ballAt(-2.4, 0, 10.8, 9.6, 5.7, 1.2, base, 'gloss');
     ballAt(7.2, 0, 7.6, 2.6, 5.4, 2.6, '#9cd2f0', 'glass'); // 圆弧前风挡
     for (const sy of [5.75, -5.75]) place(pen, x, y, 8.6, 12.5, 0.3, 2.2, '#9cd2f0', a, -2.6, sy);
+  } else if (isDome) {
+    // MINI 风格圆角小车：直立座舱配整块平顶，不再画出椭圆/圆盘状车顶。
+    place(pen, x, y, 7.8, 11.2, 10.5, 2.8, base, a, -1.5, 0);
+    place(pen, x, y, 9.28, 10.4, 10.0, .36, '#39444c', a, -1.5, 0);
+    place(pen, x, y, 7.95, .42, 5.0, 1.9, '#9cd2f0', a, 4.1, 0);
+    place(pen, x, y, 7.95, .42, 4.8, 1.85, '#9cd2f0', a, -7.2, 0);
+    for (const sy of [5.38, -5.38]) for (const wx of [1.4, -3.8])
+      place(pen, x, y, 7.95, 4.2, .34, 1.8, '#9cd2f0', a, wx, sy);
+  } else if (isSports) {
+    // 低趴楔形超跑：短而低的座舱、长车头、尾部固定翼。
+    ballAt(-1.7, 0, 6.4, 8.2, 5.5, 2.35, base, 'gloss');
+    place(pen, x, y, 6.8, 11.8, 10.4, 1.8, base, a, -1.6, 0);
+    ballAt(4.3, 0, 6.5, 2.4, 4.8, 1.6, '#9cd2f0', 'glass');
+    ballAt(-8.4, 0, 6.5, 1.9, 4.6, 1.45, '#9cd2f0', 'glass');
+    for (const sy of [5.38, -5.38]) place(pen, x, y, 6.9, 5.2, 0.35, 1.35, '#24343f', a, -2.6, sy);
+    place(pen, x, y, 7.25, 1.3, 11.2, 0.5, '#333a42', a, -10.5, 0);
+    for (const sy of [4.1, -4.1]) place(pen, x, y, 6.0, 0.4, 0.8, 1.6, '#252d34', a, -6.2, sy);
+  } else if (isTall) {
+    // 直立 SUV / 皮卡座舱：更高的车顶、更方正的侧窗与车顶架。
+    ballAt(-2.0, 0, 8.35, 8.1, 5.5, 3.25, base, 'gloss');
+    place(pen, x, y, 8.5, 10.8, 10.5, 2.5, base, a, -2.1, 0);
+    ballAt(4.9, 0, 8.0, 2.3, 4.8, 1.8, '#9cd2f0', 'glass');
+    ballAt(-8.1, 0, 8.0, 1.8, 4.7, 1.7, '#9cd2f0', 'glass');
+    for (const sy of [5.45, -5.45]) for (const wx of [1.4, -4.3]) place(pen, x, y, 8.25, 4.4, 0.35, 1.75, '#9cd2f0', a, wx, sy);
+    for (const sy of [3.7, -3.7]) place(pen, x, y, 10.75, 11.8, 0.36, 0.35, '#b8c0c8', a, -2.1, sy);
+  } else if (isLuxury) {
+    // 长轴行政/豪华车：修长平顶、较直的后窗与大面积镀铬格栅。
+    ballAt(-2.2, 0, 7.9, 8.8, 5.6, 2.9, base, 'gloss');
+    place(pen, x, y, 8.05, 11.4, 10.3, 2.0, base, a, -2.4, 0);
+    ballAt(5.1, 0, 7.75, 2.2, 4.8, 1.55, '#9cd2f0', 'glass');
+    ballAt(-8.7, 0, 7.75, 1.7, 4.7, 1.5, '#9cd2f0', 'glass');
+    for (const sy of [5.42, -5.42]) for (const wx of [1.7, -4.4]) place(pen, x, y, 7.9, 4.5, 0.35, 1.45, '#9cd2f0', a, wx, sy);
+    place(pen, x, y, 4.9, 0.6, 5.2, 2.2, '#cbd2d8', a, 13.8, 0);
+  } else if (isLongRoof) {
+    // 旅行/海豚/掀背长车顶：后舱延伸、车顶线条更修长。
+    ballAt(-2.2, 0, 7.55, 8.9, 5.65, 3.05, base, 'gloss');
+    place(pen, x, y, 7.9, 12.1, 10.5, 2.2, base, a, -2.0, 0);
+    ballAt(4.7, 0, 7.8, 2.3, 4.8, 1.75, '#9cd2f0', 'glass');
+    ballAt(-8.5, 0, 7.8, 1.9, 4.75, 1.65, '#9cd2f0', 'glass');
+    for (const sy of [5.44, -5.44]) for (const wx of [1.5, -4.2]) place(pen, x, y, 7.95, 4.3, 0.35, 1.65, '#9cd2f0', a, wx, sy);
+    for (const sy of [3.3, -3.3]) place(pen, x, y, 10.15, 11.6, 0.32, 0.28, '#b8c0c8', a, -2.2, sy);
   } else {
     // 圆润流线型马卡龙小车座舱（椭圆弧顶 + 倾斜高反光玻璃）
     ballAt(-1.2, 0, 7.6, 8.6, 5.7, 3.4, base, 'gloss');
     place(pen, x, y, 7.9, 10.8, 10.6, 2.6, base, a, -1.2, 0);
-    ballAt(-1.2, 0, 9.4, 6.4, 5.1, 1.1, base, 'gloss');
+    place(pen, x, y, 8.48, 6.2, 4.9, .28, '#36424b', a, -1.2, 0);
     // 圆润前/后挡风玻璃与侧窗（自动命中 glass 高反光 PBR 材质）
     ballAt(4.9, 0, 7.8, 2.4, 4.9, 1.9, '#9cd2f0', 'glass');
     ballAt(-7.2, 0, 7.8, 2.2, 4.9, 1.8, '#9cd2f0', 'glass');
